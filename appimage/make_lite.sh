@@ -1,4 +1,6 @@
 #!/bin/sh
+# AppImage LEVE: so o app (nxb). Na primeira execucao o proprio app baixa/instala as ferramentas
+# (peanuts-tools.tar.zst) em ~/.local/share/peanuts, com tela de progresso.
 set -e
 W=/var/home/armada/Workspace
 A=$W/appimage-lite/AppDir
@@ -11,40 +13,9 @@ for so in /usr/lib64/libSDL2-2.0.so.0 /usr/lib64/libSDL2_ttf-2.0.so.0; do [ -f "
 
 cat > "$A/AppRun" <<'EOF'
 #!/bin/sh
-# Peanuts Native (leve): instala as ferramentas na primeira vez e roda o builder.
-RT="${XDG_DATA_HOME:-$HOME/.local/share}/peanuts"
-
-installed() { [ -d "$RT/peanuts-port/toolchain" ] && [ -d "$RT/peanuts-native" ]; }
-
-if ! installed; then
-  here="$(dirname "${APPIMAGE:-$0}")"
-  PKG=""
-  for c in "$here/peanuts-tools.tar.zst" "$HOME/peanuts-tools.tar.zst" \
-           "$HOME/Downloads/peanuts-tools.tar.zst" "$HOME/Área de Trabalho/peanuts-tools.tar.zst" \
-           /var/home/armada/Workspace/peanuts-tools.tar.zst /run/media/*/*/peanuts-tools.tar.zst; do
-    [ -f "$c" ] && { PKG="$c"; break; }
-  done
-  if [ -z "$PKG" ] && [ -n "$PEANUTS_TOOLS_URL" ]; then
-    mkdir -p "$RT"
-    echo "Baixando as ferramentas de $PEANUTS_TOOLS_URL ..."
-    if curl -L --fail -o "$RT/tools.part" "$PEANUTS_TOOLS_URL"; then
-      mv -f "$RT/tools.part" "$RT/tools.tar.zst"; PKG="$RT/tools.tar.zst"
-    else
-      echo "Falhou o download."; rm -f "$RT/tools.part"
-    fi
-  fi
-  if [ -n "$PKG" ]; then
-    echo "Instalando as ferramentas em $RT (isto leva ~1 minuto)..."
-    mkdir -p "$RT"
-    tar --zstd -xf "$PKG" -C "$RT" && touch "$RT/.ready" && echo "Ferramentas instaladas."
-  else
-    echo "Ferramentas nao encontradas."
-    echo "Coloque peanuts-tools.tar.zst ao lado do AppImage (ou no SD card) e abra de novo,"
-    echo "ou rode com PEANUTS_TOOLS_URL=<link> para baixar."
-  fi
-fi
-
-export PEANUTS_ROOT="$RT"
+# Peanuts Native (leve): o nxb baixa e instala as ferramentas na primeira execucao.
+: "${APPDIR:=$(cd "$(dirname "$0")" && pwd)}"
+: "${PEANUTS_ROOT:=${XDG_DATA_HOME:-$HOME/.local/share}/peanuts}"
 export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$APPDIR/usr/bin/nxb" "$@"
 EOF

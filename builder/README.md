@@ -73,18 +73,37 @@ builds/<Nome> [<titleID>][v<versão>]/
 - O builder continua lendo o formato antigo (`.nup` solto na pasta, saves em `builds/<titleID>/`) e o pack
   antigo em `peanuts-port/pack`, então nada do que já foi buildado precisa ser movido.
 
-## AppImage
+## AppImage (duas versões)
 
-`peanuts-native-complete.AppImage` (~412 MB) traz **player + toolchain** (repo com os perfis, python env, dotnet,
-cmake, zig, gcc, zlib e o `nxhost`). Na primeira execução ele extrai ~1,9 GB para
-`~/.local/share/peanuts/` e roda de lá — o AppImage é **somente leitura**, nada é gravado dentro dele.
-Depois disso compilar e jogar funcionam sem o Workspace (os jogos continuam fora, em Home/SD).
+O app é **somente leitura**: ele nunca grava nada dentro do AppImage. As ferramentas (repo com os perfis,
+python env, dotnet, cmake, zig, gcc, zlib e o `nxhost`) vão para `~/.local/share/peanuts/` (1,9 GB) na
+primeira execução, com **tela de progresso**. Os jogos ficam fora, em Home/SD.
 
-Gerar de novo: `sh /var/home/armada/Workspace/make_appimage.sh` (AppDir + runtime oficial + squashfs zstd).
+| versão | tamanho | primeira execução | precisa de internet |
+|---|---|---|---|
+| `peanuts-native-lite.AppImage` | ~470 KB | baixa `peanuts-tools.tar.zst` (~441 MB) e instala | sim (ou o pacote ao lado / no SD) |
+| `peanuts-native-complete.AppImage` | ~450 MB | extrai as ferramentas que vêm dentro dele | não (100% offline) |
 
-Versão leve (~25 MB) possível: o AppImage carrega só o player e baixa as ferramentas na primeira vez
-(`~/.local/share/peanuts/tools.tar.zst`) de um servidor ou de um arquivo local — só precisa de um lugar
-para hospedar o pacote; ainda não implementado.
+O **lite** procura o pacote, nesta ordem: `NXB_TOOLS_PKG`, ao lado do AppImage, `~/peanuts-tools.tar.zst`,
+`~/Downloads/peanuts-tools.tar.zst`, o Workspace, qualquer SD montado; se não achar, baixa de
+`PEANUTS_TOOLS_URL` (ou do endereço padrão do projeto). Para apontar outro servidor:
+
+```sh
+PEANUTS_TOOLS_URL=https://.../peanuts-tools.tar.zst ./peanuts-native-lite.AppImage
+```
+
+O **completo** é o mesmo app com o pacote embutido (`NXB_TOOLS_PKG` aponta para dentro do AppImage), então
+funciona sem rede e sem nenhum arquivo ao lado — é a versão portátil para levar no SD.
+
+Gerar de novo:
+
+```sh
+sh /var/home/armada/Workspace/make_lite.sh       # lite
+sh /var/home/armada/Workspace/make_complete.sh   # completo (usa peanuts-tools.tar.zst)
+```
+
+O `peanuts-tools.tar.zst` é gerado por `sh /var/home/armada/Workspace/make_tools.sh`.
+
 
 ## Observações
 - O build usa o pipeline do repo (`peanuts_build.py` → `nximport`/`pack_android.py`) com

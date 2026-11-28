@@ -210,6 +210,9 @@ static const char *pjoin(const char *root, const char *suffix) {
     return p;
 }
 
+// The build tools (repo + toolchain) installed under PEANUTS_ROOT, or missing (the app installs them).
+static int tools_ok(void) { return is_file(g_python) && is_dir(g_repo); }
+
 static char keys_path[1024];                    // the default (Settings) and the build's own below
 static char build_keys[1024];                   // the keys of the next build
 static char builds_dir[1024];
@@ -1013,6 +1016,7 @@ static int host_build_start(void) {
 
 // one dump's files (base + updates/DLC) are already in base_file/upd_sel when this is called
 static int build_start(void) {
+    if (!tools_ok()) { snprintf(msg, sizeof msg, "Ferramentas nao instaladas: abra o app de novo para instalar"); msg_until = sdl.GetTicks() + 7000; return 0; }
     if (bld.host_only) {   // the game is built: only its own host is missing
         if (!bld.final[0]) { snprintf(msg, sizeof msg, "Pasta do jogo nao encontrada"); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset();
@@ -1926,6 +1930,184 @@ static void shot_setup(const char *name) {
     }
 }
 
+// ------------------------------------------------------------------ tools installer
+// The AppImage is read-only: the tools live under PEANUTS_ROOT. The first run finds the package (next to the
+// AppImage, on an SD card, in ~/Downloads) or downloads it, then extracts it — with a progress screen.
+#ifndef TOOLS_URL_DEFAULT
+#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm-downloads/releases/download/v0.1.0/peanuts-tools.tar.zst"
+#endif
+
+static struct {
+    int active, extracting, downloaded;
+    pid_t pid; int fd;
+    uint64_t total, done;
+    char msg[300];
+    char pkg[1400];
+} inst;
+
+static void inst_find_pkg(void) {
+    inst.pkg[0] = 0;
+    if (getenv("NXB_FORCE_DOWNLOAD")) return;   // test the download path even with a package nearby
+    const char *env = getenv("NXB_TOOLS_PKG");
+    if (env && is_file(env)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", env); return; }
+    const char *ai = getenv("APPIMAGE");
+    if (ai) {
+        char d[1300]; snprintf(d, sizeof d, "%s", ai);
+        char *sl = strrchr(d, '/');
+        if (sl) { *sl = 0; snprintf(d, sizeof d, "%s/peanuts-tools.tar.zst", d); if (is_file(d)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", d); return; } }
+    }
+    const char *home = getenv("HOME"); if (!home) home = "/var/home/armada";
+    char c[1500];
+    snprintf(c, sizeof c, "%s/peanuts-tools.tar.zst", home);
+    if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
+    snprintf(c, sizeof c, "%s/Downloads/peanuts-tools.tar.zst", home);
+    if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
+    snprintf(c, sizeof c, "/var/home/armada/Workspace/peanuts-tools.tar.zst");
+    if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
+    DIR *u = opendir("/run/media");
+    if (!u) return;
+    struct dirent *eu;
+    while ((eu = readdir(u))) {
+        if (eu->d_name[0] == '.') continue;
+        char base[1200]; snprintf(base, sizeof base, "/run/media/%s", eu->d_name);
+        DIR *m = opendir(base);
+        if (!m) continue;
+        struct dirent *em;
+        while ((em = readdir(m))) {
+            if (em->d_name[0] == '.') continue;
+            snprintf(c, sizeof c, "%s/%s/peanuts-tools.tar.zst", base, em->d_name);
+            if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); closedir(m); closedir(u); return; }
+        }
+        closedir(m);
+    }
+    closedir(u);
+}
+
+static int inst_extract(void) {
+    mkdir_p(g_app);
+    int pfd[2];
+    if (pipe(pfd)) return 0;
+    pid_t p = fork();
+    if (p == 0) {
+        dup2(pfd[1], 1); dup2(pfd[1], 2);
+        close(pfd[0]); close(pfd[1]);
+        execlp("sh", "sh", "-c",
+               "tar --zstd -xf \"$1\" -C \"$2\" || zstd -dc \"$1\" | tar -xf - -C \"$2\"",
+               "sh", inst.pkg, g_app, (char *)NULL);
+        _exit(127);
+    }
+    if (p < 0) { close(pfd[0]); close(pfd[1]); return 0; }
+    close(pfd[1]);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    inst.pid = p; inst.fd = pfd[0]; inst.active = 1; inst.extracting = 1;
+    snprintf(inst.msg, sizeof inst.msg, "extraindo as ferramentas (1,9 GB)");
+    fprintf(stderr, "nxb: extraindo %s em %s\n", inst.pkg, g_app);
+    return 1;
+}
+
+static int inst_start(void) {
+    memset(&inst, 0, sizeof inst);
+    inst_find_pkg();
+    if (inst.pkg[0]) return inst_extract();
+    const char *url = getenv("PEANUTS_TOOLS_URL");
+    if (!url || !*url) url = TOOLS_URL_DEFAULT;
+    mkdir_p(g_app);
+    snprintf(inst.pkg, sizeof inst.pkg, "%s/tools.tar.zst", g_app);
+    char cmd[2600];
+    snprintf(cmd, sizeof cmd,
+             "curl -sIL '%s' 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\"{v=$2} END{print v}'", url);
+    FILE *pp = popen(cmd, "r");
+    if (pp) { char line[64] = ""; if (fgets(line, sizeof line, pp)) inst.total = strtoull(line, NULL, 10); pclose(pp); }
+    char part[1500]; snprintf(part, sizeof part, "%s.part", inst.pkg);
+    unlink(part);
+    int pfd[2];
+    if (pipe(pfd)) return 0;
+    pid_t p = fork();
+    if (p == 0) {
+        setpgid(0, 0);
+        dup2(pfd[1], 1); dup2(pfd[1], 2);
+        close(pfd[0]); close(pfd[1]);
+        execlp("curl", "curl", "-L", "--fail", "--retry", "3", "--retry-delay", "3", "-o", part, url, (char *)NULL);
+        _exit(127);
+    }
+    if (p < 0) { close(pfd[0]); close(pfd[1]); return 0; }
+    close(pfd[1]);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    inst.pid = p; inst.fd = pfd[0]; inst.active = 1; inst.extracting = 0; inst.downloaded = 1;
+    snprintf(inst.msg, sizeof inst.msg, "baixando as ferramentas");
+    fprintf(stderr, "nxb: baixando %s\n", url);
+    return 1;
+}
+
+static void inst_pump(void) {
+    if (!inst.active) return;
+    char buf[4096];
+    while (read(inst.fd, buf, sizeof buf) > 0) {}
+    int st = 0;
+    if (waitpid(inst.pid, &st, WNOHANG) == inst.pid) {
+        close(inst.fd); inst.fd = -1;
+        int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+        if (inst.extracting) {
+            inst.active = 0;
+            if (ok) {
+                if (inst.downloaded) unlink(inst.pkg);   // the 441 MB package is not needed after extracting
+                snprintf(inst.msg, sizeof inst.msg, "ferramentas instaladas");
+            } else {
+                snprintf(msg, sizeof msg, "Falhou ao extrair as ferramentas");
+            }
+            return;
+        }
+        if (ok) {
+            char part[1500]; snprintf(part, sizeof part, "%s.part", inst.pkg);
+            rename(part, inst.pkg);
+            if (!inst_extract()) {
+                inst.active = 0;
+                snprintf(msg, sizeof msg, "Falhou ao extrair as ferramentas");
+            }
+        } else {
+            inst.active = 0;
+            snprintf(msg, sizeof msg, "Falhou o download das ferramentas");
+        }
+        return;
+    }
+    if (!inst.extracting) {
+        char part[1500]; snprintf(part, sizeof part, "%s.part", inst.pkg);
+        struct stat stt;
+        if (stat(part, &stt) == 0 && stt.st_size > 0) inst.done = (uint64_t)stt.st_size;
+    }
+}
+static int inst_pct(void) {
+    if (inst.extracting || inst.total == 0) return -1;
+    int p = (int)(100.0 * (double)inst.done / (double)inst.total);
+    return p > 99 ? 99 : (p < 0 ? 0 : p);
+}
+static void screen_install(void) {
+    fill(0, 0, DW, DH, C_BG);
+    text(90, 150, F_TITLE, "Preparando o app", C_TEXT, 0);
+    text(90, 240, F_ROW, inst.msg, C_TEXT, DW - 180);
+    int p = inst_pct();
+    int bx = 90, bw = DW - 180, by = 330, bh = 20;
+    fill(bx, by, bw, bh, C_HEAD);
+    if (p >= 0) fill(bx, by, (int)((double)bw * p / 100.0), bh, C_ACCENT);
+    else if (inst.active) {                     // extracting: a segment moving across the bar
+        int seg = bw / 4;
+        int pos = (int)((sdl.GetTicks() / 8) % (uint32_t)(bw + seg)) - seg;
+        int x0 = bx + pos; if (x0 < bx) x0 = bx;
+        int w0 = seg; if (x0 + w0 > bx + bw) w0 = bx + bw - x0;
+        if (w0 > 0) fill(x0, by, w0, bh, C_ACCENT);
+    }
+    frame(bx, by, bw, bh, C_LINE);
+    char s[200];
+    if (p >= 0) snprintf(s, sizeof s, "%d%%   %llu / %llu MB", p,
+                         (unsigned long long)(inst.done >> 20), (unsigned long long)(inst.total >> 20));
+    else snprintf(s, sizeof s, "isto pode levar alguns minutos...");
+    text(bx, by + 34, F_SMALL, s, C_DIM, bw);
+    char foot[400];
+    snprintf(foot, sizeof foot, "as ferramentas ficam em %s (o AppImage nunca grava dentro dele)", g_app);
+    text(bx, by + 66, F_TINY, foot, C_DIM, bw);
+    fill(0, DH - 3, DW, 3, C_ACCENT);
+}
+
 // ------------------------------------------------------------------ main
 int main(int argc, char **argv) {
     paths_init();
@@ -1934,6 +2116,29 @@ int main(int argc, char **argv) {
     snprintf(builds_dir, sizeof builds_dir, "%s", g_default_builds);
     snprintf(host_path, sizeof host_path, "%s", g_host);
     snprintf(games_dir, sizeof games_dir, "%s", g_src);
+    // --install-test [root]: download/extract the tools with no window (CI / SSH test)
+    if (argc >= 2 && !strcmp(argv[1], "--install-test")) {
+        if (argc >= 3) { setenv("PEANUTS_ROOT", argv[2], 1); paths_init(); }
+        if (tools_ok()) { fprintf(stderr, "nxb: ferramentas ja instaladas em %s\n", g_app); return 0; }
+        if (!inst_start()) { fprintf(stderr, "nxb: nao conseguiu iniciar a instalacao\n"); return 1; }
+        int last = -2;
+        while (inst.active) {
+            inst_pump();
+            int p = inst_pct();
+            if (p != last) {
+                if (p >= 0)
+                    fprintf(stderr, "nxb: %s %d%% (%llu/%llu MB)\n", inst.msg, p,
+                            (unsigned long long)(inst.done >> 20), (unsigned long long)(inst.total >> 20));
+                else
+                    fprintf(stderr, "nxb: %s\n", inst.msg);
+                last = p;
+            }
+            usleep(200000);
+        }
+        int ok = tools_ok();
+        fprintf(stderr, "nxb: instalacao %s em %s\n", ok ? "ok" : "FALHOU", g_app);
+        return ok ? 0 : 1;
+    }
     if (!sdl_load()) return 1;
     // --prog-test: the progress parser on sample lines (no window needed)
     if (argc >= 2 && !strcmp(argv[1], "--prog-test")) {
@@ -1987,6 +2192,22 @@ int main(int argc, char **argv) {
     for (size_t i = 0; !font_file[0] && i < sizeof font_paths / sizeof *font_paths; i++) if (is_file(font_paths[i])) snprintf(font_file, sizeof font_file, "%s", font_paths[i]);
     if (!font_file[0]) { fprintf(stderr, "no TTF font\n"); return 1; }
     for (int i = 0; i < 5; i++) fonts[i] = sdl.TTF_OpenFont(font_file, font_sizes[i]);
+    // First run (or a machine without the Workspace): install the tools, with a progress screen.
+    const char *proot = getenv("PEANUTS_ROOT");
+    if (proot && *proot && !tools_ok() && !getenv("NXB_NO_TOOLS")) {
+        fprintf(stderr, "nxb: ferramentas ausentes, instalando\n");
+        if (inst_start()) {
+            while (inst.active) {
+                inst_pump();
+                screen_install();
+                SDL_Event ev;
+                while (sdl.PollEvent(&ev)) {}
+                sdl.RenderPresent(ren);
+                sdl.Delay(50);
+            }
+        }
+        if (!tools_ok()) fprintf(stderr, "nxb: ferramentas nao instaladas\n");
+    }
     load_config();
     mkdir_p(builds_dir);
     scan_library();

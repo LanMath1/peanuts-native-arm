@@ -15,16 +15,34 @@ O `nxb` é o app (SDL2, renderer software, tela cheia EWMH). Ele:
   pausando um build em andamento com `SIGSTOP`/`SIGCONT`;
 - mostra **`em bring-up`** para perfis que o port ainda não suporta por completo.
 
-## Instalação no console (AppImage leve)
+## Duas versões (na release)
 
-1. Baixe da *release*: `peanuts-native-lite.AppImage` (~470 KB) e `peanuts-tools.tar.zst` (~441 MB).
-2. Coloque os dois no console (SD, `~/Downloads` ou o Workspace).
-3. Adicione o `.AppImage` como jogo não-Steam e abra.
-4. Na primeira execução ele instala as ferramentas em `~/.local/share/peanuts/` (1,9 GB) e abre o builder.
-   Também aceita `PEANUTS_TOOLS_URL=<link>` para baixar o pacote.
+O AppImage é **somente leitura**: ele nunca grava nada dentro de si. As ferramentas vão para
+`~/.local/share/peanuts/` (1,9 GB) na primeira execução, com tela de progresso. Os jogos ficam fora,
+em Home ou no SD card.
 
-O AppImage é **somente leitura**: ele nunca grava nada dentro de si. Ferramentas, config (`nxb.ini`) e jogos
-ficam fora (o AppImage extrai/instala em `~/.local/share/peanuts`).
+| versão | tamanho | primeira execução | internet |
+|---|---|---|---|
+| `peanuts-native-lite.AppImage` | ~470 KB | baixa `peanuts-tools.tar.zst` (~441 MB) e instala | precisa (ou pacote ao lado / no SD) |
+| `peanuts-native-complete.AppImage` | ~450 MB | extrai as ferramentas que vêm dentro dele | não (offline/portátil) |
+
+O **lite** procura o pacote nesta ordem: `NXB_TOOLS_PKG`, ao lado do AppImage, `~/peanuts-tools.tar.zst`,
+`~/Downloads/peanuts-tools.tar.zst`, o Workspace, qualquer SD montado; se não achar, baixa de
+`PEANUTS_TOOLS_URL` (ou do endereço padrão do projeto):
+
+```sh
+PEANUTS_TOOLS_URL=https://.../peanuts-tools.tar.zst ./peanuts-native-lite.AppImage
+```
+
+O **completo** é o mesmo app com o pacote embutido (`NXB_TOOLS_PKG` aponta para dentro do AppImage):
+funciona sem rede e sem nenhum arquivo ao lado.
+
+Para testar só o instalador, sem abrir a janela:
+
+```sh
+./peanuts-native-lite.AppImage --install-test /caminho/da/raiz
+NXB_FORCE_DOWNLOAD=1 ./peanuts-native-lite.AppImage --install-test /tmp/peanuts-teste
+```
 
 ## Estrutura
 
