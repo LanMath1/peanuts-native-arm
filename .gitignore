@@ -1,0 +1,8 @@
+*.AppImage
+*.tar.zst
+*.log
+builds/
+gen/
+gen-*/
+obj/
+obj-*/

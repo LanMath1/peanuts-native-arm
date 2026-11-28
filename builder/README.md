@@ -1,0 +1,101 @@
+# Peanuts Native — Builder (nxb)
+
+Front end to build each game into a `.nup` + pack and play it, made for the console's Game Mode
+(Gamescope/Steam) and driven only by the controller.
+
+## Launch from Game Mode
+Add it once as a non-Steam game:
+
+1. Steam → **Biblioteca** → **Adicionar jogo** → **Adicionar jogo não-Steam** → **Procurar…**
+2. Selecione `/var/home/armada/Workspace/peanuts-builder/run.sh`
+3. Abra pelo card na biblioteca.
+
+Quando o app abre um jogo, ele o executa como **processo filho** e esconde a própria janela; o Gamescope
+mostra o jogo (mesma appID da Steam) em tela cheia e, quando o jogo fecha, o builder reaparece.
+
+## Abas
+- **Play** — os jogos já recompilados (um por pasta) e os que estão na fila de recompilação:
+  - `na fila` = marcado para recompilar; `recompilando 37%` = o que está sendo compilado agora (com a etapa embaixo);
+  `pausado` = o próximo da fila; `pronto` = pode jogar. **A** joga.
+  - Quando a fila termina um jogo, ela **pausa**: a primeira linha vira **Retomar fila (N restantes)**
+    (**A** continua do próximo jogo). Na aba Build a mesma opção aparece na linha de ação.
+  - Abaixo do jogo selecionado aparecem a pasta e o `run.sh` daquele jogo.
+- **Build** — seleção por pastas, como um instalador:
+  - **Games Folder**: pasta dos dumps (procura `.nsp/.xci/.nsz/.xcz`, inclusive em subpastas).
+  - **Update / DLCs Folder**: pasta dos updates e DLCs (se ficar vazia, usa a mesma pasta dos jogos).
+  - **prod.keys** e **Saida (builds)**: a saída abre um menu com **Home** (`<home>/peanuts-games`), **SD card**
+    (`<mount>/peanuts-games`, só aparece com cartão montado e gravável) e **Outra pasta...** para navegar.
+    Ao trocar de destino os saves do formato antigo são copiados junto.
+  - **Lista de jogos detectados**, com o que foi achado para cada um (`1 update`, `2 updates + 1 DLC`, `so o base`)
+    e o estado (`pronto` = já recompilado, `novo`).
+  - **A** nas linhas de pasta abre o seletor; **A** num jogo marca/desmarca; **X** marca/desmarca todos;
+    **Y** reescaneia. A linha **Recompilar selecionados (N)** roda a fila: compila um jogo, move para a pasta
+    dele e **pausa**; **Retomar fila (N)** continua do próximo.
+  - Durante o build a linha vira uma **barra de progresso com % e tempo restante estimado**, a etapa atual
+    (`importando base/romfs`, `shaders 620/1548 translating`, ...) e, em fila, `jogo X de Y`; **A** cancela.
+    O cabeçalho mostra o mesmo % com o tempo decorrido.
+- **Settings** — padrões usados pelo app:
+  - `prod.keys` padrão
+  - Pasta de builds (saída e biblioteca)
+  - Host (`nxhost`)
+  - Janela padrão (960x540 / 1280x720 / 1600x900 / 1920x1080) — padrão 1920x1080
+  - Fullscreen padrão (ligado), Volume padrão, FPS counter padrão
+  Esses padrões viram o `settings.ini` de cada jogo novo no build.
+- **Log** — o log do build (com **Jogar** se deu certo e **Limpar log**).
+
+## Controles
+| Ação | Botão |
+|---|---|
+| Navegar | D-pad / analógico esquerdo (segurar repete) |
+| Abrir / selecionar / marcar | **A** |
+| Voltar / subir pasta | **B** |
+| Abas | **L/R** |
+| Marcar/desmarcar todos (Build) | **X** |
+| Reescanear pastas (Build) | **Y** |
+| SD card no seletor | **LB** |
+| Home no seletor | **RB** |
+| ROMS no seletor | **Y** (dentro do seletor) |
+| Sair do app | **START** |
+
+Teclado (para teste): setas/WASD, Enter/Espaço = A, Esc/Backspace = B, Tab = próxima aba.
+
+## Formato de cada jogo (uma pasta por jogo)
+```
+builds/<Nome> [<titleID>][v<versão>]/
+  <Nome> [<titleID>][v<versão>].nup     dados do jogo (~5 GB)
+  <Nome> [<titleID>][v<versão>].png     ícone
+  <titleID>-work/android-pack/          código patchado + metadados (~200 MB)
+  save/                                 save do jogo + settings.ini
+  run.sh                                atalho standalone deste jogo
+```
+- `run.sh` sobe o `nxhost` com o pack, o `.nup` e o `save/` **daquela pasta**: adicionar esse arquivo como
+  jogo não-Steam (ou um `.desktop`) faz o jogo rodar sozinho, sem passar pelo builder.
+- O builder continua lendo o formato antigo (`.nup` solto na pasta, saves em `builds/<titleID>/`) e o pack
+  antigo em `peanuts-port/pack`, então nada do que já foi buildado precisa ser movido.
+
+## AppImage
+
+`peanuts-native-complete.AppImage` (~412 MB) traz **player + toolchain** (repo com os perfis, python env, dotnet,
+cmake, zig, gcc, zlib e o `nxhost`). Na primeira execução ele extrai ~1,9 GB para
+`~/.local/share/peanuts/` e roda de lá — o AppImage é **somente leitura**, nada é gravado dentro dele.
+Depois disso compilar e jogar funcionam sem o Workspace (os jogos continuam fora, em Home/SD).
+
+Gerar de novo: `sh /var/home/armada/Workspace/make_appimage.sh` (AppDir + runtime oficial + squashfs zstd).
+
+Versão leve (~25 MB) possível: o AppImage carrega só o player e baixa as ferramentas na primeira vez
+(`~/.local/share/peanuts/tools.tar.zst`) de um servidor ou de um arquivo local — só precisa de um lugar
+para hospedar o pacote; ainda não implementado.
+
+## Observações
+- O build usa o pipeline do repo (`peanuts_build.py` → `nximport`/`pack_android.py`) com
+  `DM_PATCH_TARGET=linux` e `DM_SLOT_TLS_NEG=0xca8`, no ambiente já montado em `peanuts-port/`.
+- O build acontece em `builds/.incoming/<titleID>` e só no fim vai para a pasta do jogo (o `.nup` de 5 GB
+  é movido, não copiado).
+- O primeiro build de um jogo traduz e valida os shaders (demora); os seguintes reaproveitam a biblioteca.
+- Updates: se houver mais de um update do mesmo jogo, o pipeline usa o mais recente; os DLCs entram todos.
+- Testes sem interface:
+  - `NXB_DRY=1 ./nxb --build-test <base.nsp> [update.nsp ...]` — um build em dry-run.
+  - `./nxb --queue-test <pasta dos jogos> [pasta de updates]` — detecção + fila inteira em dry-run.
+  - `./nxb --finish-test <pasta .incoming>` — exercita a montagem da pasta final.
+  - `SDL_RENDER_DRIVER=software ./nxb --shot <aba> /tmp/x.bmp` (`play`, `build`, `settings`, `log`,
+    `log_fail`, `picker`).
