@@ -28,7 +28,12 @@ em Home ou no SD card.
 
 O **lite** procura o pacote nesta ordem: `NXB_TOOLS_PKG`, ao lado do AppImage, `~/peanuts-tools.tar.zst`,
 `~/Downloads/peanuts-tools.tar.zst`, o Workspace, qualquer SD montado; se não achar, baixa de
-`PEANUTS_TOOLS_URL` (ou do endereço padrão do projeto):
+`PEANUTS_TOOLS_URL` (ou do endereço padrão do projeto). O download tenta `curl`, depois `wget`, depois
+`python3`.
+
+Se a instalação falhar, o app **não abre o builder em silêncio**: mostra o motivo, grava o log em
+`~/.local/share/peanuts/install.log` e deixa **A** tentar de novo (útil depois de colocar o
+`peanuts-tools.tar.zst` ao lado do AppImage ou num SD) ou **B** continuar sem as ferramentas.
 
 ```sh
 PEANUTS_TOOLS_URL=https://.../peanuts-tools.tar.zst ./peanuts-native-lite.AppImage

@@ -1936,13 +1936,17 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm-downloads/releases/download/v0.1.0/peanuts-tools.tar.zst"
 #endif
+#define NXB_VERSION "0.1.1"
 
 static struct {
-    int active, extracting, downloaded;
+    int active, extracting, downloaded, failed;
     pid_t pid; int fd;
     uint64_t total, done;
     char msg[300];
     char pkg[1400];
+    char logpath[1400];
+    FILE *logf;
+    char err[700];
 } inst;
 
 static void inst_find_pkg(void) {
@@ -1950,6 +1954,9 @@ static void inst_find_pkg(void) {
     if (getenv("NXB_FORCE_DOWNLOAD")) return;   // test the download path even with a package nearby
     const char *env = getenv("NXB_TOOLS_PKG");
     if (env && is_file(env)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", env); return; }
+    char c[1500];
+    snprintf(c, sizeof c, "%s/tools.tar.zst", g_app);
+    if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
     const char *ai = getenv("APPIMAGE");
     if (ai) {
         char d[1300]; snprintf(d, sizeof d, "%s", ai);
@@ -1957,7 +1964,6 @@ static void inst_find_pkg(void) {
         if (sl) { *sl = 0; snprintf(d, sizeof d, "%s/peanuts-tools.tar.zst", d); if (is_file(d)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", d); return; } }
     }
     const char *home = getenv("HOME"); if (!home) home = "/var/home/armada";
-    char c[1500];
     snprintf(c, sizeof c, "%s/peanuts-tools.tar.zst", home);
     if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
     snprintf(c, sizeof c, "%s/Downloads/peanuts-tools.tar.zst", home);
@@ -2005,13 +2011,33 @@ static int inst_extract(void) {
     return 1;
 }
 
+static void inst_read_err(void) {
+    inst.err[0] = 0;
+    FILE *f = fopen(inst.logpath, "r");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    long start = sz > 600 ? sz - 600 : 0;
+    fseek(f, start, SEEK_SET);
+    size_t n = fread(inst.err, 1, sizeof inst.err - 1, f);
+    inst.err[n] = 0;
+    fclose(f);
+    for (char *p = inst.err; *p; p++) if (*p == '\r' || *p == '\n') *p = ' ';
+}
+
 static int inst_start(void) {
     memset(&inst, 0, sizeof inst);
+    mkdir_p(g_app);
+    snprintf(inst.logpath, sizeof inst.logpath, "%s/install.log", g_app);
+    inst.logf = fopen(inst.logpath, "w");
+    if (inst.logf) { fprintf(inst.logf, "nxb: instalando as ferramentas em %s\n", g_app); fflush(inst.logf); }
     inst_find_pkg();
-    if (inst.pkg[0]) return inst_extract();
+    if (inst.pkg[0]) {
+        if (!strncmp(inst.pkg, g_app, strlen(g_app))) inst.downloaded = 1;   // remove it after extracting
+        return inst_extract();
+    }
     const char *url = getenv("PEANUTS_TOOLS_URL");
     if (!url || !*url) url = TOOLS_URL_DEFAULT;
-    mkdir_p(g_app);
     snprintf(inst.pkg, sizeof inst.pkg, "%s/tools.tar.zst", g_app);
     char cmd[2600];
     snprintf(cmd, sizeof cmd,
@@ -2027,7 +2053,13 @@ static int inst_start(void) {
         setpgid(0, 0);
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
-        execlp("curl", "curl", "-L", "--fail", "--retry", "3", "--retry-delay", "3", "-o", part, url, (char *)NULL);
+        execlp("sh", "sh", "-c",
+               "u=\"$1\"; o=\"$2\"; "
+               "if command -v curl >/dev/null 2>&1; then curl -L --fail --retry 3 --retry-delay 3 -sS -o \"$o\" \"$u\" && exit 0; fi; "
+               "if command -v wget >/dev/null 2>&1; then wget -q --tries=3 --timeout=30 -O \"$o\" \"$u\" && exit 0; fi; "
+               "if command -v python3 >/dev/null 2>&1; then python3 -c \"import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1],sys.argv[2])\" \"$u\" \"$o\" && exit 0; fi; "
+               "echo 'sem curl, wget ou python3 para baixar as ferramentas'; exit 127",
+               "sh", url, part, (char *)NULL);
         _exit(127);
     }
     if (p < 0) { close(pfd[0]); close(pfd[1]); return 0; }
@@ -2042,18 +2074,25 @@ static int inst_start(void) {
 static void inst_pump(void) {
     if (!inst.active) return;
     char buf[4096];
-    while (read(inst.fd, buf, sizeof buf) > 0) {}
+    ssize_t n;
+    while ((n = read(inst.fd, buf, sizeof buf - 1)) > 0) {
+        buf[n] = 0;
+        if (inst.logf) { fwrite(buf, 1, (size_t)n, inst.logf); fflush(inst.logf); }
+    }
     int st = 0;
     if (waitpid(inst.pid, &st, WNOHANG) == inst.pid) {
         close(inst.fd); inst.fd = -1;
         int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
         if (inst.extracting) {
+            if (inst.logf) { fclose(inst.logf); inst.logf = NULL; }
             inst.active = 0;
             if (ok) {
                 if (inst.downloaded) unlink(inst.pkg);   // the 441 MB package is not needed after extracting
                 snprintf(inst.msg, sizeof inst.msg, "ferramentas instaladas");
             } else {
-                snprintf(msg, sizeof msg, "Falhou ao extrair as ferramentas");
+                inst.failed = 1;
+                inst_read_err();
+                snprintf(inst.msg, sizeof inst.msg, "falhou ao extrair as ferramentas");
             }
             return;
         }
@@ -2061,12 +2100,17 @@ static void inst_pump(void) {
             char part[1500]; snprintf(part, sizeof part, "%s.part", inst.pkg);
             rename(part, inst.pkg);
             if (!inst_extract()) {
+                if (inst.logf) { fclose(inst.logf); inst.logf = NULL; }
                 inst.active = 0;
-                snprintf(msg, sizeof msg, "Falhou ao extrair as ferramentas");
+                inst.failed = 1;
+                snprintf(inst.msg, sizeof inst.msg, "falhou ao extrair as ferramentas");
             }
         } else {
+            if (inst.logf) { fclose(inst.logf); inst.logf = NULL; }
             inst.active = 0;
-            snprintf(msg, sizeof msg, "Falhou o download das ferramentas");
+            inst.failed = 1;
+            inst_read_err();
+            snprintf(inst.msg, sizeof inst.msg, "falhou o download das ferramentas");
         }
         return;
     }
@@ -2103,9 +2147,26 @@ static void screen_install(void) {
     else snprintf(s, sizeof s, "isto pode levar alguns minutos...");
     text(bx, by + 34, F_SMALL, s, C_DIM, bw);
     char foot[400];
-    snprintf(foot, sizeof foot, "as ferramentas ficam em %s (o AppImage nunca grava dentro dele)", g_app);
+    snprintf(foot, sizeof foot, "as ferramentas ficam em %s (nxb %s)", g_app, NXB_VERSION);
     text(bx, by + 66, F_TINY, foot, C_DIM, bw);
     fill(0, DH - 3, DW, 3, C_ACCENT);
+}
+
+static void screen_install_failed(void) {
+    fill(0, 0, DW, DH, C_BG);
+    text(90, 120, F_TITLE, "Nao consegui instalar as ferramentas", C_BAD, 0);
+    text(90, 210, F_ROW, inst.msg, C_TEXT, DW - 180);
+    text(90, 270, F_SMALL, "Motivo:", C_DIM, 0);
+    size_t len = strlen(inst.err);
+    const char *tail = len > 150 ? inst.err + (len - 150) : inst.err;
+    text(90, 305, F_SMALL, tail[0] ? tail : "(sem detalhes)", C_TEXT, DW - 180);
+    text(90, 390, F_SMALL, "Se o console nao tem internet, coloque peanuts-tools.tar.zst", C_DIM, DW - 180);
+    text(90, 425, F_SMALL, "ao lado do AppImage (ou num SD) e tente de novo.", C_DIM, DW - 180);
+    text(90, 540, F_ROW, "A: tentar de novo        B: continuar sem as ferramentas", C_TEXT, 0);
+    char l[1500];
+    snprintf(l, sizeof l, "log completo: %s", inst.logpath);
+    text(90, 600, F_TINY, l, C_DIM, DW - 180);
+    fill(0, DH - 3, DW, 3, C_BAD);
 }
 
 // ------------------------------------------------------------------ main
@@ -2136,6 +2197,7 @@ int main(int argc, char **argv) {
             usleep(200000);
         }
         int ok = tools_ok();
+        if (!ok) fprintf(stderr, "nxb: motivo: %s\n", inst.err[0] ? inst.err : "(sem detalhes)");
         fprintf(stderr, "nxb: instalacao %s em %s\n", ok ? "ok" : "FALHOU", g_app);
         return ok ? 0 : 1;
     }
@@ -2196,17 +2258,52 @@ int main(int argc, char **argv) {
     const char *proot = getenv("PEANUTS_ROOT");
     if (proot && *proot && !tools_ok() && !getenv("NXB_NO_TOOLS")) {
         fprintf(stderr, "nxb: ferramentas ausentes, instalando\n");
-        if (inst_start()) {
-            while (inst.active) {
+        if (!inst_start()) {
+            inst.failed = 1;
+            snprintf(inst.msg, sizeof inst.msg, "nao consegui iniciar a instalacao");
+        }
+        int skip = 0;
+        while (!skip) {
+            if (inst.active) {
                 inst_pump();
                 screen_install();
                 SDL_Event ev;
-                while (sdl.PollEvent(&ev)) {}
-                sdl.RenderPresent(ren);
-                sdl.Delay(50);
-            }
+                while (sdl.PollEvent(&ev)) if (ev.type == SDL_QUIT) { sdl.Quit(); return 0; }
+            } else if (inst.failed) {
+                screen_install_failed();
+                int retry = 0;
+                SDL_Event ev;
+                while (sdl.PollEvent(&ev)) {
+                    if (ev.type == SDL_QUIT) { sdl.Quit(); return 0; }
+                    if (ev.type == SDL_KEYDOWN) {
+                        if (ev.key.sym == SDLK_RETURN || ev.key.sym == SDLK_SPACE) retry = 1;
+                        else if (ev.key.sym == SDLK_ESCAPE) skip = 1;
+                    }
+                }
+                poll_pad();
+                if (cur.a && !prev.a) retry = 1;
+                if (cur.b && !prev.b) skip = 1;
+                if (retry) {
+                    fprintf(stderr, "nxb: tentando instalar de novo\n");
+                    if (!inst_start()) {
+                        inst.failed = 1;
+                        snprintf(inst.msg, sizeof inst.msg, "nao consegui iniciar a instalacao");
+                    }
+                    continue;
+                }
+            } else break;
+            sdl.RenderPresent(ren);
+            sdl.Delay(50);
         }
-        if (!tools_ok()) fprintf(stderr, "nxb: ferramentas nao instaladas\n");
+        if (tools_ok()) {
+            snprintf(msg, sizeof msg, "Ferramentas instaladas em %s", g_app);
+            msg_until = sdl.GetTicks() + 6000;
+            fprintf(stderr, "nxb: ferramentas instaladas em %s\n", g_app);
+        } else {
+            snprintf(msg, sizeof msg, "Ferramentas nao instaladas (log em %s)", inst.logpath);
+            msg_until = sdl.GetTicks() + 8000;
+            fprintf(stderr, "nxb: ferramentas nao instaladas (log %s)\n", inst.logpath);
+        }
     }
     load_config();
     mkdir_p(builds_dir);
