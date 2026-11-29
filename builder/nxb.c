@@ -1018,7 +1018,7 @@ static int host_build_start(void) {
 
 // one dump's files (base + updates/DLC) are already in base_file/upd_sel when this is called
 static int build_start(void) {
-    if (!tools_ok()) { snprintf(msg, sizeof msg, "Ferramentas nao instaladas: abra o app de novo para instalar"); msg_until = sdl.GetTicks() + 7000; return 0; }
+    if (!tools_ok()) { snprintf(msg, sizeof msg, "Ferramentas nao instaladas: Settings > Ferramentas de build (A)"); msg_until = sdl.GetTicks() + 7000; return 0; }
     if (bld.host_only) {   // the game is built: only its own host is missing
         if (!bld.final[0]) { snprintf(msg, sizeof msg, "Pasta do jogo nao encontrada"); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset();
