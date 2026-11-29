@@ -6,6 +6,8 @@
   instala 1,9 GB em `~/.local/share/peanuts/`, com tela de progresso; depois abre o builder.
 - Download com fallback (`curl` → `wget` → `python3`) e falha **visível**: mostra o motivo, grava
   `install.log` e deixa tentar de novo (A) ou continuar sem ferramentas (B).
+- Rodapé mostra a versão e o **nome do AppImage em execução**; **Settings → Ferramentas de build** mostra
+  `OK`/`ausentes` e permite instalar/reinstalar.
 - AppImage **completo**: traz o pacote de ferramentas dentro; instala offline na primeira execução.
 - Compilação real usando só as ferramentas instaladas pelo AppImage:
   Link's Awakening base+update → `.nup` 6,26 GB + pack 514 MB em ~6 min (`ok=1`).

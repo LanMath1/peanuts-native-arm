@@ -35,6 +35,10 @@ Se a instalação falhar, o app **não abre o builder em silêncio**: mostra o m
 `~/.local/share/peanuts/install.log` e deixa **A** tentar de novo (útil depois de colocar o
 `peanuts-tools.tar.zst` ao lado do AppImage ou num SD) ou **B** continuar sem as ferramentas.
 
+No rodapé aparece **`nxb 0.1.2 · <nome do AppImage>`** — serve para confirmar qual arquivo a Steam está
+abrindo. Em **Settings → Ferramentas de build** aparece `OK` ou `ausentes`; **A** instala/reinstala a
+qualquer momento.
+
 ```sh
 PEANUTS_TOOLS_URL=https://.../peanuts-tools.tar.zst ./peanuts-native-lite.AppImage
 ```

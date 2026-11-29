@@ -23,6 +23,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#define NXB_VERSION "0.1.2"
+
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
 typedef struct SDL_Renderer SDL_Renderer;
@@ -1310,10 +1312,12 @@ static void build_play_rows(void) {
     }
 }
 
+static void run_installer_ui(void);   // defined with the installer (needs the window)
+
 static int tab_rows(int t) {
     if (t == TAB_PLAY) { build_play_rows(); return (qpaused ? 1 : 0) + (nprows ? nprows : 1); }
     if (t == TAB_BUILD) return 5 + (ndet ? ndet : 1);   // folder x3, action, then the detected games
-    if (t == TAB_SETTINGS) return 7;
+    if (t == TAB_SETTINGS) return 8;
     return 2;   // Log: Jogar, Limpar
 }
 static void clamp_sel(void) { int n = tab_rows(tab); if (sel[tab] >= n) sel[tab] = n - 1; if (sel[tab] < 0) sel[tab] = 0; }
@@ -1342,7 +1346,13 @@ static void draw_tabs(void) {
 static void draw_footer(const char *hint) {
     int y = DH - 64;
     fill(0, y - 12, DW, 2, C_LINE);
-    text(70, y, F_SMALL, hint, C_DIM, DW - 140);
+    text(70, y, F_SMALL, hint, C_DIM, DW - 560);
+    const char *ai = getenv("APPIMAGE");
+    const char *nm = ai ? strrchr(ai, '/') : NULL;
+    nm = nm ? nm + 1 : (ai && *ai ? ai : "dev");
+    char v[320];
+    snprintf(v, sizeof v, "nxb %s · %s", NXB_VERSION, nm);
+    text_right(DW - 70, y, F_TINY, v, C_DIM);
 }
 static void draw_msg(void) {
     if (sdl.GetTicks() < msg_until && msg[0]) {
@@ -1524,11 +1534,11 @@ static void tab_settings(void) {
     int x = 90, y = 175, w = DW - 180, rh = 84;
     clamp_sel();
     char v[1300];
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         int ry = y + i * rh;
         if (i == sel[TAB_SETTINGS]) fill(x, ry - 8, w, rh - 6, C_SEL);
         const char *label = i == 0 ? "prod.keys padrao" : i == 1 ? "Pasta de builds" : i == 2 ? "Host (nxhost)" : i == 3 ? "Janela padrao" :
-                            i == 4 ? "Fullscreen padrao" : i == 5 ? "Volume padrao" : "FPS counter padrao";
+                            i == 4 ? "Fullscreen padrao" : i == 5 ? "Volume padrao" : i == 6 ? "FPS counter padrao" : "Ferramentas de build";
         text(x + 34, ry + 14, F_ROW, label, C_TEXT, 0);
         switch (i) {
             case 0: snprintf(v, sizeof v, "%s", keys_path); break;
@@ -1538,11 +1548,12 @@ static void tab_settings(void) {
             case 4: snprintf(v, sizeof v, "%s", def_fullscreen ? "On" : "Off"); break;
             case 5: snprintf(v, sizeof v, "%d%%", def_volume); break;
             case 6: snprintf(v, sizeof v, "%s", def_hud ? "On" : "Off"); break;
+            case 7: snprintf(v, sizeof v, "%s", tools_ok() ? "OK" : "ausentes - A instala"); break;
         }
-        text_right(x + w - 40, ry + 20, F_SMALL, v, C_DIM);
+        text_right(x + w - 40, ry + 20, F_SMALL, v, i == 7 ? (tools_ok() ? C_GOOD : C_BAD) : C_DIM);
     }
-    text(x + 10, y + 7 * rh + 20, F_SMALL, "Estes padroes sao gravados no settings.ini de cada jogo no primeiro Play.", C_DIM, w - 20);
-    draw_footer("A editar / alternar    Esq/Dir ajustar    L/R abas");
+    text(x + 10, y + 8 * rh + 20, F_SMALL, "Estes padroes sao gravados no settings.ini de cada jogo no primeiro Play.", C_DIM, w - 20);
+    draw_footer("A editar / alternar / instalar ferramentas    Esq/Dir ajustar    L/R abas");
 }
 static void tab_log(void) {
     int x = 90, y = 175, w = DW - 180;
@@ -1624,13 +1635,14 @@ static void handle(void) {
             break;
         }
         case TAB_SETTINGS: {
-            if (edge_up()) sel[TAB_SETTINGS] = (sel[TAB_SETTINGS] + 6) % 7;
-            if (edge_down()) sel[TAB_SETTINGS] = (sel[TAB_SETTINGS] + 1) % 7;
+            if (edge_up()) sel[TAB_SETTINGS] = (sel[TAB_SETTINGS] + 7) % 8;
+            if (edge_down()) sel[TAB_SETTINGS] = (sel[TAB_SETTINGS] + 1) % 8;
             int s = sel[TAB_SETTINGS];
             if (s == 3) { if (edge_left()) { def_window = (def_window + NWINDOWS - 1) % NWINDOWS; save_config(); } if (edge_right()) { def_window = (def_window + 1) % NWINDOWS; save_config(); } }
             else if (s == 4) { if (edge_left() || edge_right() || press_a()) { def_fullscreen = !def_fullscreen; save_config(); } }
             else if (s == 5) { if (edge_left()) { def_volume -= 5; if (def_volume < 0) def_volume = 0; save_config(); } if (edge_right()) { def_volume += 5; if (def_volume > 100) def_volume = 100; save_config(); } }
             else if (s == 6) { if (edge_left() || edge_right() || press_a()) { def_hud = !def_hud; save_config(); } }
+            else if (s == 7) { if (press_a()) { cache_clear(); run_installer_ui(); cache_clear(); } }
             else if (press_a()) {
                 if (s == 0) pick_start(PICK_SKEYS);
                 else if (s == 1) pick_start(PICK_BUILDS);
@@ -1936,7 +1948,6 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm-downloads/releases/download/v0.1.0/peanuts-tools.tar.zst"
 #endif
-#define NXB_VERSION "0.1.1"
 
 static struct {
     int active, extracting, downloaded, failed;
@@ -2028,6 +2039,14 @@ static void inst_read_err(void) {
 static int inst_start(void) {
     memset(&inst, 0, sizeof inst);
     mkdir_p(g_app);
+    if (!is_dir(g_app) || access(g_app, W_OK) != 0) {
+        inst.failed = 1;
+        snprintf(inst.msg, sizeof inst.msg, "sem permissao para gravar em %s", g_app);
+        snprintf(inst.err, sizeof inst.err,
+                 "a pasta existe mas nao aceita escrita; remova-a (ou rode o AppImage como o dono) e tente de novo");
+        inst.logpath[0] = 0;
+        return 1;
+    }
     snprintf(inst.logpath, sizeof inst.logpath, "%s/install.log", g_app);
     inst.logf = fopen(inst.logpath, "w");
     if (inst.logf) { fprintf(inst.logf, "nxb: instalando as ferramentas em %s\n", g_app); fflush(inst.logf); }
@@ -2163,10 +2182,63 @@ static void screen_install_failed(void) {
     text(90, 390, F_SMALL, "Se o console nao tem internet, coloque peanuts-tools.tar.zst", C_DIM, DW - 180);
     text(90, 425, F_SMALL, "ao lado do AppImage (ou num SD) e tente de novo.", C_DIM, DW - 180);
     text(90, 540, F_ROW, "A: tentar de novo        B: continuar sem as ferramentas", C_TEXT, 0);
-    char l[1500];
-    snprintf(l, sizeof l, "log completo: %s", inst.logpath);
-    text(90, 600, F_TINY, l, C_DIM, DW - 180);
+    if (inst.logpath[0]) {
+        char l[1500];
+        snprintf(l, sizeof l, "log completo: %s", inst.logpath);
+        text(90, 600, F_TINY, l, C_DIM, DW - 180);
+    }
     fill(0, DH - 3, DW, 3, C_BAD);
+}
+
+// The installer screen loop: progress, then the error screen with retry (A) or skip (B). Shared by the first
+// launch and the "Ferramentas de build" row in Settings.
+static void run_installer_ui(void) {
+    if (!inst_start()) {
+        inst.failed = 1;
+        snprintf(inst.msg, sizeof inst.msg, "nao consegui iniciar a instalacao");
+    }
+    int skip = 0;
+    while (!skip) {
+        if (inst.active) {
+            inst_pump();
+            screen_install();
+            SDL_Event ev;
+            while (sdl.PollEvent(&ev)) if (ev.type == SDL_QUIT) { sdl.Quit(); exit(0); }
+        } else if (inst.failed) {
+            screen_install_failed();
+            int retry = 0;
+            SDL_Event ev;
+            while (sdl.PollEvent(&ev)) {
+                if (ev.type == SDL_QUIT) { sdl.Quit(); exit(0); }
+                if (ev.type == SDL_KEYDOWN) {
+                    if (ev.key.sym == SDLK_RETURN || ev.key.sym == SDLK_SPACE) retry = 1;
+                    else if (ev.key.sym == SDLK_ESCAPE) skip = 1;
+                }
+            }
+            poll_pad();
+            if (cur.a && !prev.a) retry = 1;
+            if (cur.b && !prev.b) skip = 1;
+            if (retry) {
+                fprintf(stderr, "nxb: tentando instalar de novo\n");
+                if (!inst_start()) {
+                    inst.failed = 1;
+                    snprintf(inst.msg, sizeof inst.msg, "nao consegui iniciar a instalacao");
+                }
+                continue;
+            }
+        } else break;
+        sdl.RenderPresent(ren);
+        sdl.Delay(50);
+    }
+    if (tools_ok()) {
+        snprintf(msg, sizeof msg, "Ferramentas instaladas em %s", g_app);
+        msg_until = sdl.GetTicks() + 6000;
+        fprintf(stderr, "nxb: ferramentas instaladas em %s\n", g_app);
+    } else {
+        snprintf(msg, sizeof msg, "Ferramentas nao instaladas (log em %s)", inst.logpath[0] ? inst.logpath : g_app);
+        msg_until = sdl.GetTicks() + 8000;
+        fprintf(stderr, "nxb: ferramentas nao instaladas (log %s)\n", inst.logpath[0] ? inst.logpath : g_app);
+    }
 }
 
 // ------------------------------------------------------------------ main
@@ -2256,54 +2328,23 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 5; i++) fonts[i] = sdl.TTF_OpenFont(font_file, font_sizes[i]);
     // First run (or a machine without the Workspace): install the tools, with a progress screen.
     const char *proot = getenv("PEANUTS_ROOT");
+    if ((!proot || !*proot) && getenv("APPIMAGE")) {
+        const char *home = getenv("HOME");
+        if (home && *home) {
+            char d[1200];
+            snprintf(d, sizeof d, "%s/.local/share/peanuts", home);
+            setenv("PEANUTS_ROOT", d, 1);
+            paths_init();
+            proot = getenv("PEANUTS_ROOT");
+            fprintf(stderr, "nxb: PEANUTS_ROOT padrao %s\n", d);
+        }
+    }
+    fprintf(stderr, "nxb: %s root=%s repo=%s python=%s tools_ok=%d pkg=%s\n",
+            NXB_VERSION, proot ? proot : "-", g_repo, g_python, tools_ok(),
+            getenv("NXB_TOOLS_PKG") ? getenv("NXB_TOOLS_PKG") : "-");
     if (proot && *proot && !tools_ok() && !getenv("NXB_NO_TOOLS")) {
         fprintf(stderr, "nxb: ferramentas ausentes, instalando\n");
-        if (!inst_start()) {
-            inst.failed = 1;
-            snprintf(inst.msg, sizeof inst.msg, "nao consegui iniciar a instalacao");
-        }
-        int skip = 0;
-        while (!skip) {
-            if (inst.active) {
-                inst_pump();
-                screen_install();
-                SDL_Event ev;
-                while (sdl.PollEvent(&ev)) if (ev.type == SDL_QUIT) { sdl.Quit(); return 0; }
-            } else if (inst.failed) {
-                screen_install_failed();
-                int retry = 0;
-                SDL_Event ev;
-                while (sdl.PollEvent(&ev)) {
-                    if (ev.type == SDL_QUIT) { sdl.Quit(); return 0; }
-                    if (ev.type == SDL_KEYDOWN) {
-                        if (ev.key.sym == SDLK_RETURN || ev.key.sym == SDLK_SPACE) retry = 1;
-                        else if (ev.key.sym == SDLK_ESCAPE) skip = 1;
-                    }
-                }
-                poll_pad();
-                if (cur.a && !prev.a) retry = 1;
-                if (cur.b && !prev.b) skip = 1;
-                if (retry) {
-                    fprintf(stderr, "nxb: tentando instalar de novo\n");
-                    if (!inst_start()) {
-                        inst.failed = 1;
-                        snprintf(inst.msg, sizeof inst.msg, "nao consegui iniciar a instalacao");
-                    }
-                    continue;
-                }
-            } else break;
-            sdl.RenderPresent(ren);
-            sdl.Delay(50);
-        }
-        if (tools_ok()) {
-            snprintf(msg, sizeof msg, "Ferramentas instaladas em %s", g_app);
-            msg_until = sdl.GetTicks() + 6000;
-            fprintf(stderr, "nxb: ferramentas instaladas em %s\n", g_app);
-        } else {
-            snprintf(msg, sizeof msg, "Ferramentas nao instaladas (log em %s)", inst.logpath);
-            msg_until = sdl.GetTicks() + 8000;
-            fprintf(stderr, "nxb: ferramentas nao instaladas (log %s)\n", inst.logpath);
-        }
+        run_installer_ui();
     }
     load_config();
     mkdir_p(builds_dir);

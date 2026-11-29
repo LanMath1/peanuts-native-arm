@@ -97,6 +97,9 @@ Se a instalação falhar, o app **não abre o builder em silêncio**: mostra o m
 `peanuts-tools.tar.zst` ao lado do AppImage ou num SD) ou **B** continuar sem as ferramentas. O download
 tenta `curl`, depois `wget`, depois `python3`.
 
+O rodapé mostra **`nxb 0.1.2 · <nome do AppImage>`**, e **Settings → Ferramentas de build** mostra
+`OK`/`ausentes` com **A** para instalar/reinstalar.
+
 O **completo** é o mesmo app com o pacote embutido (`NXB_TOOLS_PKG` aponta para dentro do AppImage), então
 funciona sem rede e sem nenhum arquivo ao lado — é a versão portátil para levar no SD.
 
