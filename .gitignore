@@ -6,3 +6,11 @@ gen/
 gen-*/
 obj/
 obj-*/
+builder/peanuts-native/
+builder/peanuts-port/
+builder-test/
+builder/nxb
+builder/nxb.prev
+builder/nxb.new
+builder/nxb.ini
+builder/link7.sh

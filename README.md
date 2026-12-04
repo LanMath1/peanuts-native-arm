@@ -1,4 +1,4 @@
-# Peanuts Native — builder para ARM/Linux (AYN Odin 3 / armadaOS)
+# Peanuts Native — builder para ARM/Linux (AYN Odin 3 / armadaOS, AYN Odin 2 / Pocknix)
 
 Front end (controle apenas) para compilar e jogar ports do [peanuts-native](https://github.com/igawa6/peanuts-native)
 em Linux ARM64, feito para o Game Mode (Gamescope/Steam).

@@ -11,6 +11,9 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
+#include <pwd.h>
+#include <sys/statvfs.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -110,6 +113,10 @@ static struct {
     int (*TTF_Init)(void); void (*TTF_Quit)(void); TTF_Font *(*TTF_OpenFont)(const char *, int);
     void (*TTF_CloseFont)(TTF_Font *); SDL_Surface *(*TTF_RenderUTF8_Blended)(TTF_Font *, const char *, SDL_Color);
     int (*TTF_SizeUTF8)(TTF_Font *, const char *, int *, int *);
+    // the interface's extras (ui.c), each optional: blending and images
+    int (*SetRenderDrawBlendMode)(SDL_Renderer *, int); int (*SetTextureBlendMode)(SDL_Texture *, int);
+    int (*SetTextureAlphaMod)(SDL_Texture *, uint8_t);
+    SDL_Surface *(*CreateRGBSurfaceWithFormatFrom)(void *, int, int, int, int, uint32_t);
 } sdl;
 
 static int sdl_load(void) {
@@ -128,6 +135,10 @@ static int sdl_load(void) {
     L(GameControllerGetAxis); L(GameControllerName); L(CreateTextureFromSurface); L(FreeSurface); L(DestroyTexture);
     L(QueryTexture); L(RenderReadPixels);
     *(void **)(&sdl.GameControllerGetAttached) = dlsym(sdl.lib, "SDL_GameControllerGetAttached");
+    *(void **)(&sdl.SetRenderDrawBlendMode) = dlsym(sdl.lib, "SDL_SetRenderDrawBlendMode");
+    *(void **)(&sdl.SetTextureBlendMode) = dlsym(sdl.lib, "SDL_SetTextureBlendMode");
+    *(void **)(&sdl.SetTextureAlphaMod) = dlsym(sdl.lib, "SDL_SetTextureAlphaMod");
+    *(void **)(&sdl.CreateRGBSurfaceWithFormatFrom) = dlsym(sdl.lib, "SDL_CreateRGBSurfaceWithFormatFrom");
 #undef L
     sdl.ttflib = dlopen("libSDL2_ttf-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
     if (!sdl.ttflib) sdl.ttflib = dlopen("libSDL2_ttf-2.0.so", RTLD_NOW | RTLD_GLOBAL);
@@ -174,33 +185,137 @@ static void x11_refocus(void) {
 }
 
 // ------------------------------------------------------------------ paths and settings
-// Every path comes from one root: the workspace on the device, or the folder the AppImage extracts itself to.
+// Every path is found at run time, so the same binary works on any distribution and any user:
+//   root  = $PEANUTS_ROOT, else the first folder above this executable that holds peanuts-native/,
+//           else $XDG_DATA_HOME/peanuts (~/.local/share/peanuts, where the AppImage installs the tools)
+//   app   = the folder of nxb.ini and the default builds: the root under PEANUTS_ROOT (AppImage), else the
+//           executable's own folder
+//   tools = <root>/peanuts-port when it has them (the bundled toolchain), else the system's (PATH, ~/.dotnet)
 static int is_file(const char *p);
 static int is_dir(const char *p);
-static char g_app[1024]  = "/var/home/armada/Workspace/peanuts-builder";
-static char g_repo[1024] = "/var/home/armada/Workspace/peanuts-native";
-static char g_port[1024] = "/var/home/armada/Workspace/peanuts-port";
+static char g_root[1024], g_exe_dir[1024], g_home[1024];
+static char g_app[1024], g_repo[1100], g_port[1100];
 static char g_python[1200], g_builder[1200], g_host[1200], g_hostbuild[1200], g_config[1100], g_default_builds[1100];
-static char g_keys[1024] = "/var/home/armada/ROMS/UPDATES/KEYS/prod.keys";
-static char g_src[1024]  = "/var/home/armada/ROMS";
+static char g_dotnet[1200];   // the dotnet executable ("" = none found)
+static char g_keys[1200], g_src[1100];
+
+static int is_exec(const char *p) { return is_file(p) && access(p, X_OK) == 0; }
+// the first PATH entry that holds an executable <name>
+static int which(const char *name, char *out, size_t n) {
+    const char *path = getenv("PATH");
+    if (!path || !*path) path = "/usr/local/bin:/usr/bin:/bin";
+    char buf[4096]; snprintf(buf, sizeof buf, "%s", path);
+    for (char *save = NULL, *d = strtok_r(buf, ":", &save); d; d = strtok_r(NULL, ":", &save)) {
+        snprintf(out, n, "%s/%s", *d ? d : ".", name);
+        if (is_exec(out)) return 1;
+    }
+    out[0] = 0;
+    return 0;
+}
+static int root_ok(const char *r) {
+    char p[1300]; snprintf(p, sizeof p, "%s/peanuts-native/peanuts/scripts/peanuts_build.py", r);
+    return is_file(p);
+}
+// a prod.keys the user keeps somewhere usual (they pick another one in Settings / Build)
+static int find_keys_in(const char *dir, int depth, char *out, size_t n) {
+    if (!dir[0] || depth > 3) return 0;
+    char p[1400]; snprintf(p, sizeof p, "%s/prod.keys", dir);
+    if (is_file(p)) { snprintf(out, n, "%s", p); return 1; }
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e; int hit = 0;
+    while (!hit && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (is_dir(p)) hit = find_keys_in(p, depth + 1, out, n);
+    }
+    closedir(d);
+    return hit;
+}
 
 static void paths_init(void) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) { struct passwd *pw = getpwuid(getuid()); home = pw && pw->pw_dir ? pw->pw_dir : "/tmp"; }
+    snprintf(g_home, sizeof g_home, "%s", home);
+    char self[1024]; ssize_t sn = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (sn > 0) { self[sn] = 0; char *sl = strrchr(self, '/'); if (sl) *sl = 0; snprintf(g_exe_dir, sizeof g_exe_dir, "%s", self); }
+    else if (!getcwd(g_exe_dir, sizeof g_exe_dir)) snprintf(g_exe_dir, sizeof g_exe_dir, ".");
+
     const char *root = getenv("PEANUTS_ROOT");
-    if (root && *root) {
-        snprintf(g_repo, sizeof g_repo, "%s/peanuts-native", root);
-        snprintf(g_port, sizeof g_port, "%s/peanuts-port", root);
-        snprintf(g_app, sizeof g_app, "%s", root);
-        char k[1200]; snprintf(k, sizeof k, "%s/prod.keys", root);
-        if (is_file(k)) snprintf(g_keys, sizeof g_keys, "%s", k);
-        char s[1200]; snprintf(s, sizeof s, "%s/ROMS", root);
-        if (is_dir(s)) snprintf(g_src, sizeof g_src, "%s", s);
+    g_root[0] = 0;
+    if (root && *root) snprintf(g_root, sizeof g_root, "%s", root);
+    else {
+        char d[1024]; snprintf(d, sizeof d, "%s", g_exe_dir);
+        for (int up = 0; up < 4 && d[0]; up++) {
+            if (root_ok(d)) { snprintf(g_root, sizeof g_root, "%s", d); break; }
+            char *sl = strrchr(d, '/');
+            if (!sl || sl == d) break;
+            *sl = 0;
+        }
+        if (!g_root[0]) {
+            const char *xdg = getenv("XDG_DATA_HOME");
+            if (xdg && *xdg) snprintf(g_root, sizeof g_root, "%s/peanuts", xdg);
+            else snprintf(g_root, sizeof g_root, "%s/.local/share/peanuts", g_home);
+        }
     }
+    snprintf(g_repo, sizeof g_repo, "%s/peanuts-native", g_root);
+    snprintf(g_port, sizeof g_port, "%s/peanuts-port", g_root);
+    snprintf(g_app, sizeof g_app, "%s", (root && *root) ? g_root : g_exe_dir);
+
+    // python: the toolchain's env, else PEANUTS_PYTHON, else the system's python3
     snprintf(g_python, sizeof g_python, "%s/env/bin/python", g_port);
+    if (!is_exec(g_python)) {
+        const char *pp = getenv("PEANUTS_PYTHON");
+        if (pp && is_exec(pp)) snprintf(g_python, sizeof g_python, "%s", pp);
+        else if (!which("python3.14", g_python, sizeof g_python)) which("python3", g_python, sizeof g_python);
+    }
+    // dotnet: the toolchain's, else DOTNET_ROOT, else ~/.dotnet (dotnet-install.sh), else PATH
+    snprintf(g_dotnet, sizeof g_dotnet, "%s/dotnet/dotnet", g_port);
+    if (!is_exec(g_dotnet)) {
+        const char *dr = getenv("DOTNET_ROOT");
+        if (dr && *dr) snprintf(g_dotnet, sizeof g_dotnet, "%s/dotnet", dr);
+        if (!is_exec(g_dotnet)) snprintf(g_dotnet, sizeof g_dotnet, "%s/.dotnet/dotnet", g_home);
+        if (!is_exec(g_dotnet)) which("dotnet", g_dotnet, sizeof g_dotnet);
+    }
     snprintf(g_builder, sizeof g_builder, "%s/peanuts/scripts/peanuts_build.py", g_repo);
     snprintf(g_host, sizeof g_host, "%s/nxhost", g_port);
+    // host build script: beside nxb.ini (AppImage root), else host/ of this checkout
     snprintf(g_hostbuild, sizeof g_hostbuild, "%s/build_host.sh", g_app);
+    if (!is_file(g_hostbuild)) snprintf(g_hostbuild, sizeof g_hostbuild, "%s/../host/build_host.sh", g_exe_dir);
+    if (!is_file(g_hostbuild)) snprintf(g_hostbuild, sizeof g_hostbuild, "%s/build_host.sh", g_root);
     snprintf(g_config, sizeof g_config, "%s/nxb.ini", g_app);
     snprintf(g_default_builds, sizeof g_default_builds, "%s/builds", g_app);
+
+    // the dumps: <root>/ROMS, ~/ROMS, ~/Games, else home
+    const char *src_c[] = {"%s/ROMS", "%s/ROMS", "%s/Games", "%s"};
+    const char *src_b[] = {g_root, g_home, g_home, g_home};
+    g_src[0] = 0;
+    for (int i = 0; i < 4 && !g_src[0]; i++) {
+        char s[1100]; snprintf(s, sizeof s, src_c[i], src_b[i]);
+        if (is_dir(s)) snprintf(g_src, sizeof g_src, "%s", s);
+    }
+    // the keys: <root>/prod.keys, then the first prod.keys under the dumps folder, then ~/
+    snprintf(g_keys, sizeof g_keys, "%s/prod.keys", g_root);
+    if (!is_file(g_keys) && !find_keys_in(g_src, 0, g_keys, sizeof g_keys)) {
+        snprintf(g_keys, sizeof g_keys, "%s/prod.keys", g_home);
+        if (!is_file(g_keys)) snprintf(g_keys, sizeof g_keys, "%s/prod.keys", g_src);
+    }
+}
+
+// the first mounted removable medium (SD card, USB): /run/media/<user>/<label>, /media/..., /mnt/...
+static int first_removable(char *out, size_t n) {
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f) return 0;
+    char line[1400]; int hit = 0;
+    while (!hit && fgets(line, sizeof line, f)) {
+        char dev[300], mnt[1000], type[80], opts[400];
+        if (sscanf(line, "%299s %999s %79s %399s", dev, mnt, type, opts) != 4) continue;
+        if (strncmp(mnt, "/run/media/", 11) && strncmp(mnt, "/media/", 7) && strncmp(mnt, "/mnt/", 5)) continue;
+        snprintf(out, n, "%s", mnt);
+        hit = 1;
+    }
+    fclose(f);
+    return hit;
 }
 
 // "<root>" + "<suffix>" in a rotating buffer (a few per statement are safe)
@@ -229,12 +344,23 @@ static char font_file[512];
 static const char *WINDOWS[] = {"960x540", "1280x720", "1600x900", "1920x1080"};
 #define NWINDOWS ((int)(sizeof WINDOWS / sizeof *WINDOWS))
 static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
+// Settings › Controls, for every game (~/.config/peanuts/controls.env, which run.sh reads before the game's own game.env): rumble on,
+// its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), Xbox button labels (DM_XBOX_LABELS)
+static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
+static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
 
+// Fedora / armadaOS, Debian / Ubuntu, then Arch / Pocknix layouts
 static const char *font_paths[] = {
     "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
     "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
 };
 
 // ------------------------------------------------------------------ drawing
@@ -311,7 +437,7 @@ static int text_center(int cx, int y, int fi, const char *s, SDL_Color c) { int 
 static void text_right(int right, int y, int fi, const char *s, SDL_Color c) { int w = text_w(fi, s); text(right - w, y, fi, s, c, 0); }
 
 // ------------------------------------------------------------------ input
-typedef struct { int up, down, left, right, a, b, x, y, lb, rb, start; } pads_t;
+typedef struct { int up, down, left, right, a, b, x, y, lb, rb, lt, rt, start; } pads_t;   // lt / rt: the triggers (L2 / R2) pressed past half
 static pads_t cur, prev;
 static uint64_t rep_up, rep_down, rep_left, rep_right;
 static SDL_GameController *pad;
@@ -350,6 +476,8 @@ static void poll_pad(void) {
         cur.lb = b(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
         cur.rb = b(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
         cur.start = b(SDL_CONTROLLER_BUTTON_START);
+        cur.lt = ax(4) > 16000;   // SDL_CONTROLLER_AXIS_TRIGGERLEFT
+        cur.rt = ax(5) > 16000;   // SDL_CONTROLLER_AXIS_TRIGGERRIGHT
     }
 }
 static int dir_edge(int now, int was, uint64_t *next) {
@@ -369,11 +497,13 @@ static int press_y(void) { return cur.y && !prev.y; }
 static int press_lb(void) { return cur.lb && !prev.lb; }
 static int press_rb(void) { return cur.rb && !prev.rb; }
 static int press_start(void) { return cur.start && !prev.start; }
+static int press_lt(void) { return cur.lt && !prev.lt; }
+static int press_rt(void) { return cur.rt && !prev.rt; }
 
-static int k_up, k_down, k_left, k_right, k_a, k_b, k_start, k_rb;
+static int k_up, k_down, k_left, k_right, k_a, k_b, k_start, k_rb, k_lt, k_rt;
 static void keys_merge(pads_t *p) {
     p->up |= k_up; p->down |= k_down; p->left |= k_left; p->right |= k_right;
-    p->a |= k_a; p->b |= k_b; p->start |= k_start; p->rb |= k_rb;
+    p->a |= k_a; p->b |= k_b; p->start |= k_start; p->rb |= k_rb; p->lt |= k_lt; p->rt |= k_rt;
 }
 
 // ------------------------------------------------------------------ library
@@ -561,7 +691,7 @@ typedef struct {
     char tid[17];
     char app[14];
     int nadd; char add[40][1000];   // updates and DLC of the same application
-    int sel;            // marked for the "recompile all" queue
+    int sel;            // in the install queue: 0 no, else its place (the order it was added in: queue_mark)
     int done;           // already built (a game folder with this title id exists)
     int need_host;      // built, but its folder has no nxhost yet (the game's own host binary)
 } det_t;
@@ -572,10 +702,10 @@ static void auto_host_queue(void);
 static int cmp_det(const void *a, const void *b) { return strcasecmp(((const det_t *)a)->name, ((const det_t *)b)->name); }
 
 static void detect_games(void) {
-    static char sel_apps[MAXG][14];
+    static char sel_apps[MAXG][14]; static int sel_val[MAXG];
     int nsel = 0;
     for (int i = 0; i < ndet && nsel < MAXG; i++)
-        if (det[i].sel) snprintf(sel_apps[nsel++], sizeof sel_apps[0], "%s", det[i].app);
+        if (det[i].sel) { sel_val[nsel] = det[i].sel; snprintf(sel_apps[nsel++], sizeof sel_apps[0], "%s", det[i].app); }
     nroms = 0; ndet = 0;
     if (games_dir[0]) walk_roms(games_dir, 0);
     if (addons_dir[0] && strcmp(addons_dir, games_dir)) walk_roms(addons_dir, 0);
@@ -604,7 +734,7 @@ static void detect_games(void) {
                 }
                 break;
             }
-        for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = 1; break; }
+        for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = sel_val[k]; break; }   // its place in the queue too
         ndet++;
     }
     qsort(det, ndet, sizeof *det, cmp_det);
@@ -629,16 +759,60 @@ static void load_config(void) {
         else if (!strcmp(line, "fullscreen")) def_fullscreen = atoi(v) != 0;
         else if (!strcmp(line, "volume")) { def_volume = atoi(v); if (def_volume < 0) def_volume = 0; if (def_volume > 100) def_volume = 100; }
         else if (!strcmp(line, "hud")) def_hud = atoi(v) != 0;
+        else if (!strcmp(line, "lang")) ui_lang = !strcmp(v, "en");
+        else if (!strcmp(line, "view")) { lib_view = atoi(v); if (lib_view < 0 || lib_view > 2) lib_view = 0; }
+        else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
+        else if (!strcmp(line, "rumble")) ctl_rumble = atoi(v) != 0;
+        else if (!strcmp(line, "rumble_gain")) { ctl_rumble_gain = atoi(v); if (ctl_rumble_gain < 25) ctl_rumble_gain = 25; if (ctl_rumble_gain > 200) ctl_rumble_gain = 200; }
+        else if (!strcmp(line, "motion")) ctl_motion = atoi(v) != 0;
+        else if (!strcmp(line, "gyro_invert_h")) ctl_inv_h = atoi(v) != 0;
+        else if (!strcmp(line, "gyro_invert_v")) ctl_inv_v = atoi(v) != 0;
+        else if (!strcmp(line, "xbox_labels")) ctl_xbox = atoi(v) != 0;
     }
     fclose(f);
+    // an nxb.ini from another console (or user) names paths this one does not have: the detected ones replace them
+    if (!is_file(keys_path)) snprintf(keys_path, sizeof keys_path, "%s", g_keys);
+    if (!is_dir(games_dir)) snprintf(games_dir, sizeof games_dir, "%s", g_src);
+    if (addons_dir[0] && !is_dir(addons_dir)) addons_dir[0] = 0;
+    if (!is_file(host_path)) snprintf(host_path, sizeof host_path, "%s", g_host);
+    if (!is_dir(builds_dir)) {
+        char parent[1024]; snprintf(parent, sizeof parent, "%s", builds_dir);
+        char *sl = strrchr(parent, '/'); if (sl && sl != parent) *sl = 0;
+        if (!is_dir(parent)) snprintf(builds_dir, sizeof builds_dir, "%s", g_default_builds);
+    }
     snprintf(build_keys, sizeof build_keys, "%s", keys_path);
+}
+// the language for the games' in-game menu too (the host reads ~/.config/peanuts/lang: menu_linux.c lang_init)
+static void write_lang(void) {
+    char d[1100], p[1200]; snprintf(d, sizeof d, "%s/.config/peanuts", g_home); mkdir_p(d);
+    snprintf(p, sizeof p, "%s/lang", d);
+    FILE *l = fopen(p, "w"); if (l) { fprintf(l, "%s\n", ui_lang ? "en" : "pt"); fclose(l); }
+}
+// Settings › Controls as the host's switches, for every game: run.sh reads ~/.config/peanuts/controls.env, then the game's game.env
+// (the game page's own choice wins). Only what differs from the host's defaults is written
+static void write_controls(void) {
+    char d[1100], p[1200], t[1300]; snprintf(d, sizeof d, "%s/.config/peanuts", g_home); mkdir_p(d);
+    snprintf(p, sizeof p, "%s/controls.env", d); snprintf(t, sizeof t, "%s.tmp", p);
+    FILE *f = fopen(t, "w"); if (!f) return;
+    fprintf(f, "# Peanuts Native: Settings > Controls, for every game (the builder writes it; each game's run.sh reads it before game.env)\n");
+    if (!ctl_rumble) fprintf(f, "DM_RUMBLE=0\n");
+    if (ctl_rumble_gain != 100) fprintf(f, "DM_RUMBLE_GAIN=%d.%02d\n", ctl_rumble_gain / 100, ctl_rumble_gain % 100);
+    if (!ctl_motion) fprintf(f, "DM_MOTION=0\n");
+    if (ctl_inv_h || ctl_inv_v) fprintf(f, "DM_MOTION_INVERT=%s%s\n", ctl_inv_h ? "h" : "", ctl_inv_v ? "v" : "");
+    if (ctl_xbox) fprintf(f, "DM_XBOX_LABELS=1\n");
+    fclose(f); rename(t, p);
 }
 static void save_config(void) {
     FILE *f = fopen(g_config, "w");
     if (!f) return;
-    fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\n",
-            keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud);
+    fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
+            keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
+            ui_lang ? "en" : "pt", lib_view, wizard_done);
+    fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\n",
+            ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox);
     fclose(f);
+    write_lang();
+    write_controls();
 }
 // The default settings for a game that has none yet (the in-game menu then owns them)
 static void ensure_game_settings(game_t *g) {
@@ -654,16 +828,17 @@ static void ensure_game_settings(game_t *g) {
 // ------------------------------------------------------------------ picker
 typedef struct { char name[320]; int kind; } entry_t;   // 0 dir, 1 file, 2 "use this"
 static entry_t ent[512]; static int nent;
-enum { PICK_GAMES, PICK_ADDONS, PICK_BKEYS, PICK_SKEYS, PICK_BUILDS, PICK_HOST, PICK_N };
+enum { PICK_GAMES, PICK_ADDONS, PICK_BKEYS, PICK_SKEYS, PICK_BUILDS, PICK_HOST, PICK_COPYDEST, PICK_N };
 static const char *PICK_TITLE[] = {
-    "Games Folder (jogos)", "Update / DLCs Folder", "prod.keys do build", "prod.keys padrao",
-    "Pasta de builds", "Host (nxhost)"
+    "Pasta dos jogos  ·  Games folder", "Updates e DLCs  ·  Updates and DLC", "prod.keys", "prod.keys",
+    "Onde instalar os jogos  ·  Where games go", "Host (nxhost)", "Copiar / mover para  ·  Copy / move to"
 };
+void ui_copy_pick_done(const char *path);   // ui.c
 static int pick_mode;
 static int pick_active;
 static char pick_path[1200]; static int pick_sel, pick_top;
 
-static int pick_dir_mode(int m) { return m == PICK_GAMES || m == PICK_ADDONS || m == PICK_BUILDS; }
+static int pick_dir_mode(int m) { return m == PICK_GAMES || m == PICK_ADDONS || m == PICK_BUILDS || m == PICK_COPYDEST; }
 static int pick_file_ok(const char *name) {
     if (pick_mode == PICK_BKEYS || pick_mode == PICK_SKEYS) return keys_ext(name);
     if (pick_dir_mode(pick_mode)) return 0;   // folders only
@@ -738,6 +913,8 @@ static void pick_enter(void) {
             snprintf(builds_dir, sizeof builds_dir, "%s", pick_path); mkdir_p(builds_dir);
             migrate_saves(old, builds_dir);
             save_config(); scan_library(); detect_games(); pick_return();
+        } else if (pick_mode == PICK_COPYDEST) {
+            char p[1200]; snprintf(p, sizeof p, "%s", pick_path); pick_return(); ui_copy_pick_done(p);
         }
         return;
     }
@@ -791,11 +968,18 @@ static void build_append(const char *d, size_t n) {
 // ------------------------------------------------------------------ build progress
 // The tools already report progress: the importer prints "  [ 12.3s] base/romfs 2048 / 5500 MiB" (carriage
 // returns, once per MiB) and the packer prints "stage: <what>" and "stage: <what>: 123 of 456 MB".
+// The build's steps, in the order they run, and their share of the bar (about their share of a first build's time, shader
+// caches empty): the game's own host first (nxb), the import to .nup, the pack's steps, the shader translation, the end.
+enum { SEG_HOST, SEG_IMPORT, SEG_PACK, SEG_SHADERS, SEG_END, SEG_N };
+static const int SEG_LO[SEG_N + 1] = {0, 8, 30, 42, 96, 100};
 static struct {
     int pct;             // 0..100, only grows
     int eta_sec;         // -1 while unknown
     char stage[160];
     uint64_t start;      // SDL ticks of this build's start
+    int seg;             // the step now (SEG_*), -1 before the first
+    uint64_t seg_start;  // SDL ticks of its start
+    double seg_frac;     // how far into it, 0..1 (-1: the step tells no counts)
 } prog;
 static int qtotal;       // games started together in the queue (0 = a single build)
 static char pline[4096]; static size_t plen;   // the line being assembled from the child's output
@@ -803,41 +987,55 @@ static char pline[4096]; static size_t plen;   // the line being assembled from 
 static void prog_start(uint64_t now) {
     memset(&prog, 0, sizeof prog);
     prog.pct = 0; prog.eta_sec = -1; prog.start = now;
-    snprintf(prog.stage, sizeof prog.stage, "preparando");
+    prog.seg = -1; prog.seg_frac = -1;
+    snprintf(prog.stage, sizeof prog.stage, "%s", ui_lang ? "preparing" : "preparando");
     plen = 0;
 }
 static void prog_set(int pct, const char *stage) {
     if (pct > prog.pct) prog.pct = pct > 100 ? 100 : pct;
     if (stage && *stage) snprintf(prog.stage, sizeof prog.stage, "%s", stage);
 }
+// step seg, frac of the way through it (-1: no count), its text. A step never goes back: a later line of an earlier step
+// (the packer's own "wrote" lines, say) leaves the bar where it is
+static void prog_seg(int seg, double frac, const char *stage) {
+    if (seg < prog.seg) { if (stage && *stage) snprintf(prog.stage, sizeof prog.stage, "%s", stage); return; }
+    if (seg != prog.seg) { prog.seg = seg; prog.seg_start = sdl.GetTicks ? sdl.GetTicks() : 0; prog.seg_frac = -1; }
+    if (frac >= 0) prog.seg_frac = frac > 1 ? 1 : frac;
+    double f = prog.seg_frac < 0 ? 0 : prog.seg_frac;
+    prog_set(SEG_LO[seg] + (int)((SEG_LO[seg + 1] - SEG_LO[seg]) * f), stage);
+}
 // returns 1 when the line is only progress (the log then keeps it out: it would flood the buffer)
 static int prog_line(const char *ln) {
-    char step[160]; long long a = 0, b = 0;
+    char step[160], s[220]; long long a = 0, b = 0;
+#define T(pt, en) (ui_lang ? (en) : (pt))
+    // nxb: the game's own host, first (link7.sh compiles, then "LINK OK")
+    if (!strncmp(ln, "host: building", 14)) { prog_seg(SEG_HOST, 0, T("compilando o host do jogo", "building the game's host")); return 0; }
+    if (!strncmp(ln, "LINK OK", 7) || !strncmp(ln, "host: DM_SLOT_TLS_NEG", 21)) { prog_seg(SEG_HOST, 1, T("host do jogo pronto", "the game's host is ready")); return 0; }
+    // nximport_cli: "  [ 12.3s] base/romfs 2048 / 5500 MiB" (carriage returns, once per MiB), then "wrote <x>.nup in 95.2s"
     if (strstr(ln, "MiB") && sscanf(ln, " [%*[^]]] %159s %lld / %lld", step, &a, &b) == 3 && b > 0) {
-        char s[200]; snprintf(s, sizeof s, "importando %s", step);
-        prog_set(2 + (int)(38.0 * (double)a / (double)b), s);
+        snprintf(s, sizeof s, "%s %s  ·  %lld / %lld MiB", T("importando", "importing"), step, a, b);
+        prog_seg(SEG_IMPORT, (double)a / (double)b, s);
         return 1;
     }
-    /* vk_android_build.py: "progress 1234 1548 translating" */
+    if (strstr(ln, "importing into")) { prog_seg(SEG_IMPORT, 0, T("importando", "importing")); return 0; }
+    if (!strncmp(ln, "wrote ", 6) && strstr(ln, ".nup")) { prog_seg(SEG_IMPORT, 1, T("importação concluída", "import done")); return 0; }
+    // vk_android_build.py: "progress 1234 1548 translating"
     if (sscanf(ln, "progress %lld %lld %159s", &a, &b, step) == 3 && b > 0) {
-        char s[200]; snprintf(s, sizeof s, "shaders %lld/%lld %s", a, b, step);
-        prog_set(52 + (int)(32.0 * (double)a / (double)b), s);
+        snprintf(s, sizeof s, "%s  ·  %lld / %lld", T("traduzindo os shaders", "translating the shaders"), a, b);
+        prog_seg(SEG_SHADERS, (double)a / (double)b, s);
         return 1;
     }
-    /* the host build (link7.sh): "host 12/295" */
-    if (sscanf(ln, "host %lld / %lld", &a, &b) == 2 && b > 0) {
-        prog_set(84 + (int)(15.0 * (double)a / (double)b), "compilando o host do jogo");
-        return 1;
-    }
+    if (strstr(ln, "translating") || strstr(ln, "shader library")) { prog_seg(SEG_SHADERS, -1, T("traduzindo os shaders", "translating the shaders")); return 0; }
+    if (strstr(ln, "checking the saved shaders")) { prog_seg(SEG_SHADERS, -1, T("conferindo os shaders salvos", "checking the saved shaders")); return 0; }
+    // pack_android.py: "stage: <what>" and "stage: <what>: 123 of 456 MB"
     if (sscanf(ln, "stage: %159[^:]: %lld of %lld MB", step, &a, &b) == 3 && b > 0) {
-        prog_set(40 + (int)(12.0 * (double)a / (double)b), step);
+        prog_seg(SEG_PACK, (double)a / (double)b, step);
         return 0;
     }
-    if (strstr(ln, "importing into")) { prog_set(2, "importando"); return 0; }
-    if (strstr(ln, "translating") || strstr(ln, "shader library")) { prog_set(52, "traduzindo os shaders"); return 0; }
-    if (strstr(ln, "checking the saved shaders")) { prog_set(52, "conferindo os shaders salvos"); return 0; }
-    if (!strncmp(ln, "stage: ", 7)) { prog_set(prog.pct < 40 ? 40 : prog.pct, ln + 7); return 0; }
-    if (strstr(ln, "pack.tsv") || strstr(ln, "[ok]") || strstr(ln, "wrote ")) { prog_set(84, "finalizando"); return 0; }
+    if (!strncmp(ln, "stage: ", 7)) { prog_seg(SEG_PACK, -1, ln + 7); return 0; }
+    // the end of the pack (only after the shaders: the earlier steps write files too)
+    if (prog.seg >= SEG_SHADERS && (strstr(ln, "pack.tsv") || strstr(ln, "[ok]"))) { prog_seg(SEG_END, 0.5, T("finalizando", "finishing")); return 0; }
+#undef T
     return 0;
 }
 static void prog_feed(const char *d, size_t n) {   // split the child's output into lines (\n or \r)
@@ -861,8 +1059,16 @@ static void prog_tick(uint64_t now) {
     if (prog.pct <= 0 || prog.pct >= 100) return;
     uint32_t el = (uint32_t)((uint32_t)now - (uint32_t)prog.start) / 1000;
     if (el < 4 || prog.pct < 3) return;
-    double total = (double)el * 100.0 / (double)prog.pct;
-    double rest = total - (double)el;
+    double rest;
+    double seg_el = prog.seg >= 0 ? (double)((uint32_t)now - (uint32_t)prog.seg_start) / 1000.0 : 0;
+    if (prog.seg >= 0 && prog.seg_frac > 0.03 && seg_el >= 5) {
+        // the rest of this step at its own pace, then the steps after it at the pace of the build so far
+        double here = seg_el * (1.0 - prog.seg_frac) / prog.seg_frac;
+        double after = (double)(100 - SEG_LO[prog.seg + 1]) * (double)el / (double)prog.pct;
+        rest = here + after;
+    } else {
+        rest = (double)el * 100.0 / (double)prog.pct - (double)el;
+    }
     int eta = rest > 0 ? (int)(rest + 0.5) : 0;
     // smoothed: the phases have different speeds, a jumpy number is worse than a slightly wrong one
     prog.eta_sec = prog.eta_sec < 0 ? eta : (int)(0.7 * (double)prog.eta_sec + 0.3 * (double)eta);
@@ -905,27 +1111,122 @@ static void bld_reset(void) {
     bld.ok = 0; bld.err[0] = 0; bld.nup[0] = 0;
 }
 
-// A shortcut to this file runs the game on its own (its own .nup, pack, save and settings).
+static int copy_file(const char *src, const char *dst);
+static void build_env(void);
+// A game folder runs on its own, on this console or copied to another one: everything run.sh names is inside the
+// folder (the .nup, the pack, nxhost, save/, the font, cache/), so the folder needs no builder, no tools and no keys
+// (the host reads the .nup; only the DM_NSP_ROMFS diagnostic opens dumps with keys).
+//   fonts/<name>.ttf  the TrueType font the builder found, served as the console's standard shared font
+//   lib/              extra libraries the toolchain ships (copied when there are any)
+//   cache/            DM_TEMP: the Vulkan pipeline cache and the runtime's data, per game (the GPU driver checks
+//                     the cache's header, so a cache from the other console is dropped and made again)
+//   game.env          this game's options (the builder's game page): environment switches, exported before the host starts
+//   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
+//                     Steam has no other log (Steam drops a non-Steam shortcut's output)
+#define LAUNCHER_TAG "# nxb-launcher 5"
+static void game_folder_portable(const char *dir) {
+    char p[1600];
+    snprintf(p, sizeof p, "%s/fonts", dir);
+    const char *fb = strrchr(font_file, '/');
+    if (font_file[0] && fb) {
+        char dst[1800]; snprintf(dst, sizeof dst, "%s%s", p, fb);
+        if (!is_file(dst)) { mkdir_p(p); if (!copy_file(font_file, dst)) fprintf(stderr, "nxb: copy %s failed\n", font_file); }
+    }
+    char lib[1200]; snprintf(lib, sizeof lib, "%s/lib", g_port);
+    DIR *d = opendir(lib);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            char s[1500], t[1800]; snprintf(s, sizeof s, "%s/%s", lib, e->d_name);
+            snprintf(t, sizeof t, "%s/lib/%s", dir, e->d_name);
+            if (!is_file(s) || is_file(t)) continue;
+            snprintf(p, sizeof p, "%s/lib", dir); mkdir_p(p);
+            if (copy_file(s, t)) chmod(t, 0755);
+        }
+        closedir(d);
+    }
+    snprintf(p, sizeof p, "%s/cache", dir); mkdir_p(p);
+}
 static void write_game_launcher(const char *dir, const char *nupname, const char *tid) {
+    game_folder_portable(dir);
     char path[1400]; snprintf(path, sizeof path, "%s/run.sh", dir);
     FILE *f = fopen(path, "w");
     if (!f) return;
     fprintf(f,
             "#!/bin/sh\n"
-            "# runs this game on its own: a shortcut to this file behaves like any other game\n"
+            LAUNCHER_TAG "\n"
+            "# Runs this game on its own: a shortcut to this file behaves like any other game. The folder can be\n"
+            "# copied to another console as it is: every path below is inside it.\n"
             "D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n"
+            "cd \"$D\" || exit 1\n"
             "export DM_ROMFS=\"$D/%s\"\n"
             "export DM_SAVE=\"$D/save\"\n"
-            "export DM_NX_KEYS=\"%s\"\n"
-            "export LD_LIBRARY_PATH=\"%s/lib\"\n"
-            "export DM_SHARED_FONT=\"%s\"\n"
+            "export DM_TEMP=\"$D/cache\"\n"
+            "mkdir -p \"$DM_SAVE\" \"$DM_TEMP\"\n"
+            "[ -d \"$D/lib\" ] && export LD_LIBRARY_PATH=\"$D/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n"
+            "for F in \"$D\"/fonts/*.ttf; do [ -f \"$F\" ] && export DM_SHARED_FONT=\"$F\" && break; done\n"
             "export DM_X11_QUIT=1\n"
-            "H=\"$D/nxhost\"\n"
-            "[ -x \"$H\" ] || H=\"%s\"\n"
-            "exec \"$H\" \"$D/%s-work/android-pack\" \"$@\"\n",
-            nupname, keys_path, g_port, font_file, host_path, tid);
+            "# the controls for every game (the builder's Settings > Controls), then this game's options (its game page), which win\n"
+            "[ -f \"$HOME/.config/peanuts/controls.env\" ] && { set -a; . \"$HOME/.config/peanuts/controls.env\"; set +a; }\n"
+            "[ -f \"$D/game.env\" ] && { set -a; . \"$D/game.env\"; set +a; }\n"
+            "# the host's output: this run's and the one before (a run from Steam has no other log)\n"
+            "mkdir -p \"$D/logs\"\n"
+            "[ -f \"$D/logs/last-run.log\" ] && mv -f \"$D/logs/last-run.log\" \"$D/logs/previous-run.log\"\n"
+            "exec \"$D/nxhost\" \"$D/%s-work/android-pack\" \"$@\" > \"$D/logs/last-run.log\" 2>&1\n",
+            nupname, tid);
     fclose(f);
     chmod(path, 0755);
+}
+// run.sh of a folder built by an older nxb (absolute paths, keys outside the folder): rewritten once
+static void launcher_write(const game_t *g, int force) {
+    if (!g->dir[0] || !g->tid[0]) return;
+    char path[1400]; snprintf(path, sizeof path, "%s/run.sh", g->dir);
+    FILE *f = force ? NULL : fopen(path, "r");
+    if (f) {
+        char l1[200] = "", l2[200] = "";
+        if (!fgets(l1, sizeof l1, f) || !fgets(l2, sizeof l2, f)) l2[0] = 0;
+        fclose(f);
+        if (!strncmp(l2, LAUNCHER_TAG, strlen(LAUNCHER_TAG))) return;
+    }
+    // the pack's own folder name (<id>-work) can differ from the .nup's title id (find_pack)
+    char tid[64]; snprintf(tid, sizeof tid, "%s", g->tid);
+    size_t dl = strlen(g->dir);
+    if (!strncmp(g->pack, g->dir, dl) && g->pack[dl] == '/') {
+        const char *w = g->pack + dl + 1, *end = strstr(w, "-work/");
+        if (end && end - w < (int)sizeof tid) snprintf(tid, sizeof tid, "%.*s", (int)(end - w), w);
+    }
+    // switches a person added to the old run.sh by hand (export K=V lines) go on in game.env, which the new one reads
+    {
+        FILE *o = fopen(path, "r"); char ln[600], env[1400]; snprintf(env, sizeof env, "%s/game.env", g->dir);
+        if (o) {
+            FILE *e = NULL;
+            while (fgets(ln, sizeof ln, o)) {
+                char k[128], v[400];
+                if (sscanf(ln, "export %127[A-Z0-9_]=%399s", k, v) != 2) continue;
+                if (!strncmp(k, "DM_ROMFS", 8) || !strcmp(k, "DM_SAVE") || !strcmp(k, "DM_TEMP") || !strcmp(k, "DM_NX_KEYS") || !strcmp(k, "LD_LIBRARY_PATH")
+                    || !strcmp(k, "DM_SHARED_FONT") || !strcmp(k, "DM_X11_QUIT")) continue;   // the launcher's own
+                if (!e) e = fopen(env, "a");
+                if (e) { fprintf(e, "%s=%s\n", k, v); fprintf(stderr, "nxb: %s: %s kept in game.env\n", g->dir, k); }
+            }
+            if (e) fclose(e);
+            fclose(o);
+        }
+    }
+    const char *bn = strrchr(g->nup, '/');
+    write_game_launcher(g->dir, bn ? bn + 1 : g->nup, tid);
+    fprintf(stderr, "nxb: %s: run.sh made portable\n", g->dir);
+}
+static void launcher_upgrade(const game_t *g) { launcher_write(g, 0); }
+
+// the TrueType font of the menus and of the game folders: DM_SHARED_FONT, else the first of font_paths
+static int font_pick(void) {
+    font_file[0] = 0;
+    const char *envf = getenv("DM_SHARED_FONT");
+    if (envf && is_file(envf)) snprintf(font_file, sizeof font_file, "%s", envf);
+    for (size_t i = 0; !font_file[0] && i < sizeof font_paths / sizeof *font_paths; i++)
+        if (is_file(font_paths[i])) snprintf(font_file, sizeof font_file, "%s", font_paths[i]);
+    return font_file[0] != 0;
 }
 
 // The build happens in <builds>/.incoming/<titleID>; on success the .nup, the icon and the pack move to
@@ -962,6 +1263,31 @@ static void build_finish_output(void) {
     snprintf(work_src, sizeof work_src, "%s/%s-work", inc, tid);
     snprintf(work_dst, sizeof work_dst, "%s/%s-work", final, tid);
     if (is_dir(work_src)) { rm_rf(work_dst); if (rename(work_src, work_dst)) fprintf(stderr, "nxb: move %s failed\n", work_src); }
+    // the host built before the rewrite (build_start), and the slot offset the pack was rewritten for, beside the pack's files
+    {
+        char hs[1600], hd[1600], ks[1600], kd[1700];
+        snprintf(hs, sizeof hs, "%s/nxhost", inc); snprintf(hd, sizeof hd, "%s/nxhost", final);
+        if (is_file(hs)) { unlink(hd); if (rename(hs, hd)) fprintf(stderr, "nxb: move %s failed\n", hs); }
+        snprintf(ks, sizeof ks, "%s/slot_tls_neg", inc); snprintf(kd, sizeof kd, "%s/android-pack/slot_tls_neg", work_dst);
+        if (is_file(ks) && is_dir(work_dst)) { unlink(kd); if (rename(ks, kd)) fprintf(stderr, "nxb: move %s failed\n", ks); }
+    }
+    // the cover (the game's own icon, from its dump), in the folder: the library, the game page and a Steam shortcut use it,
+    // also after the folder is copied to another console
+    {
+        char base_tid[17] = "", cache[1300], cdst[1600], xb[1300];
+        if (tid_of(base_file, base_tid)) {
+            snprintf(cache, sizeof cache, "%s/.cache/peanuts/covers/%.13s000.png", g_home, base_tid);
+            snprintf(xb, sizeof xb, "%s/peanuts/.build/nximport/nximport_cli", g_repo);
+            if (!is_file(cache) && is_exec(xb) && is_file(build_keys)) {
+                char cd[1300]; snprintf(cd, sizeof cd, "%s/.cache/peanuts/covers", g_home); mkdir_p(cd);
+                pid_t c = fork();
+                if (c == 0) { int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execl(xb, xb, "--keys", build_keys, "icon", base_file, "-", cache, (char *)NULL); _exit(127); }
+                int st = 0; if (c > 0) while (waitpid(c, &st, 0) < 0 && errno == EINTR) {}
+            }
+            snprintf(cdst, sizeof cdst, "%s/cover.png", final);
+            if (is_file(cache) && !is_file(cdst)) copy_file(cache, cdst);
+        }
+    }
 
     char save[1500]; snprintf(save, sizeof save, "%s/save", final);
     mkdir_p(save);
@@ -1004,6 +1330,7 @@ static int host_build_start(void) {
         setpgid(0, 0);
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
+        build_env();
         execl("/bin/sh", "sh", g_hostbuild, bld.tid, own, (char *)NULL);
         _exit(127);
     }
@@ -1011,9 +1338,58 @@ static int host_build_start(void) {
     close(pfd[1]);
     fcntl(pfd[0], F_SETFL, O_NONBLOCK);
     bld.pid = p; bld.fd = pfd[0]; bld.active = 1; bld.phase = 1;
-    prog_set(84, "compilando o host do jogo");
+    // after a pack it is the last step; on its own (a folder made before hosts were per game) it is the first
+    prog_seg(prog.seg >= SEG_SHADERS ? SEG_END : SEG_HOST, 0, ui_lang ? "building the game's host" : "compilando o host do jogo");
     fprintf(stderr, "nxb: host do jogo: %s (%s)\n", own, bld.tid);
     return 1;
+}
+
+// The environment of the tools a build starts (in the child, before exec). Each piece of the bundled toolchain
+// (<root>/peanuts-port, the AppImage's) is used when it is there; what is missing comes from the system.
+static void build_env(void) {
+    setenv("PEANUTS_ROOT", g_root, 1);   // build_host.sh / link7.sh find the same root as nxb
+    const char *oldpath = getenv("PATH");
+    char path[4096] = "";
+    const char *sub[] = {"/bin", "/cmake/bin", "/dotnet", "/env/bin"};
+    for (size_t i = 0; i < sizeof sub / sizeof *sub; i++) {
+        char d[1300]; snprintf(d, sizeof d, "%s%s", g_port, sub[i]);
+        if (!is_dir(d)) continue;
+        size_t l = strlen(path); snprintf(path + l, sizeof path - l, "%s:", d);
+    }
+    if (g_dotnet[0]) {   // the dotnet found outside the toolchain (~/.dotnet, DOTNET_ROOT) goes on PATH too
+        char d[1200]; snprintf(d, sizeof d, "%s", g_dotnet);
+        char *sl = strrchr(d, '/'); if (sl) *sl = 0;
+        size_t l = strlen(path); snprintf(path + l, sizeof path - l, "%s:", d);
+        setenv("DOTNET_ROOT", d, 1);
+        setenv("PEANUTS_DOTNET_SDK", g_dotnet, 1);
+    }
+    { size_t l = strlen(path); snprintf(path + l, sizeof path - l, "%s", oldpath && *oldpath ? oldpath : "/usr/local/bin:/usr/bin:/bin"); }
+    setenv("PATH", path, 1);
+    setenv("PEANUTS_PYTHON", g_python, 1);
+    char t[1400];
+    snprintf(t, sizeof t, "%s/bin/ninja", g_port);
+    if (is_exec(t) || which("ninja", t, sizeof t)) setenv("CMAKE_GENERATOR", "Ninja", 1);
+    // the toolchain's compiler wrappers (zig cc), else the system's compilers (cmake finds them itself)
+    snprintf(t, sizeof t, "%s/bin/gcc", g_port);
+    if (is_exec(t)) {
+        setenv("CC", t, 1);
+        setenv("CXX", pjoin(g_port, "/bin/c++"), 1);
+        setenv("AR", pjoin(g_port, "/bin/ar"), 1);
+        setenv("RANLIB", pjoin(g_port, "/bin/ranlib"), 1);
+    }
+    // zlib built for the toolchain's compiler, else the system's headers and library
+    snprintf(t, sizeof t, "%s/zlib-install", g_port);
+    if (is_dir(t)) {
+        setenv("CMAKE_PREFIX_PATH", t, 1);
+        setenv("ZLIB_ROOT", t, 1);
+        char cflags[1500], ldflags[1500];
+        snprintf(cflags, sizeof cflags, "-I%s/include", t);
+        snprintf(ldflags, sizeof ldflags, "-L%s/lib", t);
+        setenv("CFLAGS", cflags, 1);
+        setenv("LDFLAGS", ldflags, 1);
+    }
+    setenv("PYTHONUNBUFFERED", "1", 1);
+    setenv("PYTHONUTF8", "1", 1);
 }
 
 // one dump's files (base + updates/DLC) are already in base_file/upd_sel when this is called
@@ -1023,6 +1399,7 @@ static int build_start(void) {
         if (!bld.final[0]) { snprintf(msg, sizeof msg, "Pasta do jogo nao encontrada"); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset();
         bld.phase = 1;
+        prog_start(sdl.GetTicks());
         int h = host_build_start();
         if (h != 1) {
             bld.active = 0;
@@ -1050,28 +1427,31 @@ static int build_start(void) {
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
         chdir(g_repo);
-        const char *oldpath = getenv("PATH");
-        char path[4096];
-        snprintf(path, sizeof path, "%s/bin:%s/cmake/bin:%s/dotnet:%s/env/bin:%s", g_port, g_port, g_port, g_port, oldpath ? oldpath : "/usr/bin:/bin");
-        setenv("PATH", path, 1);
-        setenv("PEANUTS_PYTHON", g_python, 1);
-        setenv("DOTNET_ROOT", pjoin(g_port, "/dotnet"), 1);
-        setenv("PEANUTS_DOTNET_SDK", pjoin(g_port, "/dotnet/dotnet"), 1);
+        build_env();
         setenv("NX_KEYS", build_keys, 1);
         setenv("DM_PATCH_TARGET", "linux", 1);
-        setenv("DM_SLOT_TLS_NEG", "0xca8", 1);
-        setenv("CMAKE_GENERATOR", "Ninja", 1);
-        setenv("CC", pjoin(g_port, "/bin/gcc"), 1);
-        setenv("CXX", pjoin(g_port, "/bin/c++"), 1);
-        setenv("AR", pjoin(g_port, "/bin/ar"), 1);
-        setenv("RANLIB", pjoin(g_port, "/bin/ranlib"), 1);
-        setenv("CMAKE_PREFIX_PATH", pjoin(g_port, "/zlib-install"), 1);
-        setenv("ZLIB_ROOT", pjoin(g_port, "/zlib-install"), 1);
-        char cflags[1500], ldflags[1500];
-        snprintf(cflags, sizeof cflags, "-I%s/zlib-install/include", g_port);
-        snprintf(ldflags, sizeof ldflags, "-L%s/zlib-install/lib", g_port);
-        setenv("CFLAGS", cflags, 1);
-        setenv("LDFLAGS", ldflags, 1);
+        // The rewritten code reads the host's thread slots at tpidr_el0 + K (patch_nso.py --target linux), and K is where the linker put
+        // g_slots_tls in that nxhost's TLS block: it moves whenever the host's thread variables change (0xca8 before Peanuts Native
+        // 0.1.10, 0xe48 after; a stale K crashed Mario at its first guest call). So the game's own host is built first, here, and asked:
+        // the pack and the nxhost of one game folder always agree. The value goes into the pack (slot_tls_neg), which the host checks
+        {
+            char hb[1500], kf[1500], cmd[1800], k[64] = "";
+            snprintf(hb, sizeof hb, "%s/nxhost", bld.inc);
+            snprintf(kf, sizeof kf, "%s/slot_tls_neg", bld.inc);
+            printf("host: building the game's nxhost first (its thread slot offset goes into the rewrite)\n"); fflush(stdout);
+            pid_t hp = fork();
+            if (hp == 0) { execl("/bin/sh", "sh", g_hostbuild, tid, hb, (char *)NULL); _exit(127); }
+            int hs = 0; while (hp > 0 && waitpid(hp, &hs, 0) < 0 && errno == EINTR) {}
+            if (hp < 0 || !WIFEXITED(hs) || WEXITSTATUS(hs) || !is_exec(hb)) { printf("[RED] the game's nxhost did not build (see above)\n"); fflush(stdout); _exit(3); }
+            snprintf(cmd, sizeof cmd, "'%s' --slot-tls-neg", hb);
+            FILE *q = popen(cmd, "r");
+            if (q) { if (!fgets(k, sizeof k, q)) k[0] = 0; pclose(q); }
+            k[strcspn(k, "\r\n ")] = 0;
+            if (strncmp(k, "0x", 2)) { printf("[RED] the game's nxhost did not tell its thread slot offset (--slot-tls-neg): \"%s\"\n", k); fflush(stdout); _exit(3); }
+            setenv("DM_SLOT_TLS_NEG", k, 1);
+            FILE *w = fopen(kf, "w"); if (w) { fprintf(w, "%s\n", k); fclose(w); }
+            printf("host: DM_SLOT_TLS_NEG=%s (from the game's own nxhost)\n", k); fflush(stdout);
+        }
         setenv("PYTHONUNBUFFERED", "1", 1);
         setenv("PYTHONUTF8", "1", 1);
         char *argv[32]; int a = 0;
@@ -1098,11 +1478,22 @@ static int build_start(void) {
 // ---------------------------------------------------------------- build queue (the marked games, one after the other)
 static int qactive;
 static char qapp[14];   // application id of the game the queue is building (so it leaves the queue when done)
-static int queue_next(void) {
-    for (int i = 0; i < ndet; i++) if (det[i].sel) return i;   // marked games are built again on purpose
-    return -1;
+// The queue is the marked games, built in the order they were added. It can change while a game builds: a game marked
+// then joins the end, an unmarked one leaves (the one building now stays until it ends or is cancelled: queue_skip).
+static int qseq;        // the last place handed out
+static int qdone;       // games this queue has finished (or skipped): "game 2 of 4" is qdone + 1 of qdone + queue_left()
+static int queue_next(void) {   // the marked game added first (marked games are built again on purpose)
+    int best = -1;
+    for (int i = 0; i < ndet; i++) if (det[i].sel && (best < 0 || det[i].sel < det[best].sel)) best = i;
+    return best;
 }
 static int queue_left(void) { int n = 0; for (int i = 0; i < ndet; i++) if (det[i].sel) n++; return n; }
+static void queue_mark(int i, int on) { if (i >= 0 && i < ndet) det[i].sel = on ? (det[i].sel ? det[i].sel : ++qseq) : 0; }
+static int queue_pos(int i) {   // 1 for the next (or the one building), 2 after it...; 0 not queued
+    if (i < 0 || i >= ndet || !det[i].sel) return 0;
+    int n = 1; for (int k = 0; k < ndet; k++) if (det[k].sel && det[k].sel < det[i].sel) n++;
+    return n;
+}
 static int queue_prepare(int i) {
     if (i < 0 || i >= ndet) return 0;
     snprintf(base_file, sizeof base_file, "%s", det[i].path);
@@ -1129,7 +1520,7 @@ static int queue_start(void) {
         return 0;
     }
     if (!queue_prepare(i)) return 0;
-    qactive = 1;
+    qactive = 1; qdone = 0;
     qtotal = queue_left();
     return build_start();
 }
@@ -1178,14 +1569,31 @@ static void auto_host_queue(void) {
     queue_start();
 }
 
+static int qskip;       // the build was cancelled on its own: the queue goes on with the next game
 static void build_cancel(void) {
     if (!bld.active) return;
     bld.canceled = 1;
     qactive = 0;
     qpaused = 0;
     qtotal = 0;
-    kill(-bld.pid, SIGTERM);
+    qskip = 0;
+    for (int i = 0; i < ndet; i++) det[i].sel = 0;   // the whole queue goes
+    kill(-bld.pid, SIGTERM); kill(-bld.pid, SIGCONT);   // a stopped group only takes the TERM once it runs
     bld.killed = sdl.GetTicks() + 1500;
+}
+// cancel only the game building now; the rest of the queue goes on
+static void queue_skip(void) {
+    if (!bld.active) return;
+    bld.canceled = 1; qskip = 1;
+    kill(-bld.pid, SIGTERM); kill(-bld.pid, SIGCONT);
+    bld.killed = sdl.GetTicks() + 1500;
+}
+// a game added from anywhere (the install list, a game page's Rebuild): it joins the queue, which starts when idle
+static int queue_add(int i) {
+    if (i < 0 || i >= ndet) return 0;
+    queue_mark(i, 1);
+    if (bld.active || qactive) return 1;
+    return queue_start();
 }
 static void build_pump(void) {
     if (bld.pid > 0 && !bld.active && bld.killed && sdl.GetTicks() >= bld.killed) { kill(-bld.pid, SIGKILL); bld.killed = 0; }
@@ -1222,7 +1630,10 @@ static void build_pump(void) {
         scan_library();
         detect_games();   // refreshes "done" and keeps the marks
         for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) det[i].sel = 0;   // this one is done with
-        if (qactive && !bld.canceled) {
+        if (qactive) qdone++;
+        int skipped = bld.canceled && qskip; qskip = 0;
+        if (skipped && bld.inc[0]) rm_rf(bld.inc);   // the cancelled game's half-made files
+        if (qactive && (!bld.canceled || skipped)) {
             if (queue_left() > 0) {
                 build_append("\n", 1);
                 queue_advance();   // the queue goes on by itself
@@ -1245,20 +1656,28 @@ static void build_pump(void) {
 static int play_game(game_t *g) {
     if (!g->playable) { snprintf(msg, sizeof msg, "Pack ausente para este .nup"); msg_until = sdl.GetTicks() + 4000; return 0; }
     ensure_game_settings(g);
-    setenv("DM_ROMFS", g->nup, 1);
-    setenv("DM_NX_KEYS", keys_path, 1);
-    setenv("DM_SAVE", g->save, 1);
-    setenv("LD_LIBRARY_PATH", pjoin(g_port, "/lib"), 1);
-    setenv("DM_SHARED_FONT", font_file, 1);
-    setenv("DM_X11_QUIT", "1", 1);
-    // the game's own host (its profile compiled in), else the shared one
+    // A game folder with its own host starts through its run.sh: the same start as a Steam shortcut to it, or as
+    // the folder copied to another console. The old layouts (no folder, or no host of its own yet) start as before.
     const char *host = host_path;
-    char own[1500];
+    char own[1500], launcher[1500] = "";
     if (g->dir[0]) {
         snprintf(own, sizeof own, "%s/nxhost", g->dir);
-        if (is_file(own)) host = own;
+        if (is_file(own)) {
+            host = own;
+            launcher_upgrade(g);
+            snprintf(launcher, sizeof launcher, "%s/run.sh", g->dir);
+            if (!is_file(launcher)) launcher[0] = 0;
+        }
     }
-    fprintf(stderr, "nxb: launching %s (%s)\n", host, g->pack);
+    if (!launcher[0]) {
+        setenv("DM_ROMFS", g->nup, 1);
+        setenv("DM_NX_KEYS", keys_path, 1);
+        setenv("DM_SAVE", g->save, 1);
+        setenv("LD_LIBRARY_PATH", pjoin(g_port, "/lib"), 1);
+        setenv("DM_SHARED_FONT", font_file, 1);
+        setenv("DM_X11_QUIT", "1", 1);
+    }
+    fprintf(stderr, "nxb: launching %s (%s)\n", launcher[0] ? launcher : host, g->pack);
     // A build running now is frozen while the player is in the game, and resumed after it.
     int was_building = bld.active;
     if (was_building) kill(-bld.pid, SIGSTOP);
@@ -1267,7 +1686,8 @@ static int play_game(game_t *g) {
     if (sdl.HideWindow) sdl.HideWindow(win);
     pid_t p = fork();
     if (p == 0) {
-        execl(host, host, g->pack, (char *)NULL);
+        if (launcher[0]) execl("/bin/sh", "sh", launcher, (char *)NULL);
+        else execl(host, host, g->pack, (char *)NULL);
         _exit(127);
     }
     if (p < 0) {
@@ -1279,6 +1699,8 @@ static int play_game(game_t *g) {
     int st = 0;
     while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
     fprintf(stderr, "nxb: game exited (status %d)\n", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+    // the build frozen above goes on (its whole process group: the host build, the importer, the packer, the translators)
+    if (was_building && bld.active && bld.pid > 0) { kill(-bld.pid, SIGCONT); fprintf(stderr, "nxb: build resumed\n"); }
     cache_clear();
     if (sdl.ShowWindow) sdl.ShowWindow(win);
     if (sdl.RaiseWindow) sdl.RaiseWindow(win);
@@ -1679,8 +2101,7 @@ static void dest_add(const char *path, const char *label) {
 }
 static void dest_open(void) {
     dest_n = 0; dest_sel = 0;
-    const char *home = getenv("HOME");
-    if (!home || !*home) home = "/var/home/armada";
+    const char *home = g_home;
     char p[1024], l[200];
     snprintf(p, sizeof p, "%s/peanuts-games", home);
     snprintf(l, sizeof l, "Home  (%s)", home);
@@ -1800,8 +2221,14 @@ static void picker_handle(void) {
         scan_pick(); cache_clear();
     }
     if (press_y()) { snprintf(pick_path, sizeof pick_path, "%s", g_src); scan_pick(); cache_clear(); }
-    if (press_lb()) { snprintf(pick_path, sizeof pick_path, "/run/media/armada/SDCARD"); if (!is_dir(pick_path)) snprintf(pick_path, sizeof pick_path, "/run/media/armada"); scan_pick(); cache_clear(); }
-    if (press_rb()) { snprintf(pick_path, sizeof pick_path, "/var/home/armada"); scan_pick(); cache_clear(); }
+    if (press_lb()) {   // the SD card (the first removable medium mounted), else the folder media mounts under
+        if (!first_removable(pick_path, sizeof pick_path)) {
+            snprintf(pick_path, sizeof pick_path, "/run/media/%s", getenv("USER") ? getenv("USER") : "");
+            if (!is_dir(pick_path)) snprintf(pick_path, sizeof pick_path, "/run/media");
+        }
+        scan_pick(); cache_clear();
+    }
+    if (press_rb()) { snprintf(pick_path, sizeof pick_path, "%s", g_home); scan_pick(); cache_clear(); }
 }
 static void screen_pick(void) {
     fill(0, 0, DW, DH, C_BG);
@@ -1823,6 +2250,15 @@ static void screen_pick(void) {
                                          : "A abrir / selecionar    B subir / voltar    START cancelar    LB SD    RB Home    Y ROMS");
     draw_msg();
 }
+
+// ------------------------------------------------------------------ the interface (ui.c) and its images (stb, from the repo: build.sh)
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#include "stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+#include "ui.c"
 
 static void render(void) {
     fill(0, 0, DW, DH, C_BG);
@@ -1870,7 +2306,7 @@ static int write_bmp(const char *path, const uint32_t *px, int w, int h, int pit
     return 1;
 }
 static int shot_save(const char *path) {
-    render();
+    ui_render();
     int w = 0, h = 0;
     sdl.GetRendererOutputSize(ren, &w, &h);
     if (w <= 0 || h <= 0) return 0;
@@ -1882,6 +2318,26 @@ static int shot_save(const char *path) {
     return ok;
 }
 static void shot_setup(const char *name) {
+    // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, game, gameset, saves, copy, settings, wizard0..5, confirm
+    if (getenv("NXB_LANG")) ui_lang = !strcmp(getenv("NXB_LANG"), "en");
+    if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
+    if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
+    if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; return; }
+    if (!strcmp(name, "install")) { scr = SCR_INSTALL; if (ndet) det[0].sel = 1; return; }
+    if (!strcmp(name, "install_busy") && ndet >= 4) {   // a queue that changed while it ran: game 2 builds, 4 then 3 were added
+        scr = SCR_INSTALL; qactive = 1; qdone = 1; bld.active = 1;
+        queue_mark(1, 1); queue_mark(3, 1); queue_mark(2, 1);
+        snprintf(qapp, sizeof qapp, "%s", det[1].app);
+        prog_start(sdl.GetTicks()); prog_seg(SEG_SHADERS, 0.4, "traduzindo os shaders  ·  11200 / 27984"); prog.eta_sec = 1500;
+        return;
+    }
+    if (!strcmp(name, "game") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; scr = SCR_GAME; return; }
+    if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_load(&games[cur_game]); scr = SCR_GAMESET; return; }
+    if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
+    if (!strcmp(name, "copy") && ngames) { cur_game = 0; dest_for = 1; scr = SCR_DEST; return; }
+    if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; return; }
+    if (!strncmp(name, "wizard", 6)) { scr = SCR_WIZARD; wiz_step = atoi(name + 6); return; }
+    if (!strcmp(name, "confirm")) { scr = SCR_LIB; ask(ui_lang ? "Remove \"Super Mario Odyssey\"? Its folder and save will be deleted." : "Remover \"Super Mario Odyssey\"? A pasta e o save dele serão apagados.", NULL); return; }
     if (!strcmp(name, "play")) { tab = TAB_PLAY; sel[TAB_PLAY] = 0; }
     else if (!strcmp(name, "build")) {
         tab = TAB_BUILD; sel[TAB_BUILD] = 5;
@@ -1974,12 +2430,15 @@ static void inst_find_pkg(void) {
         char *sl = strrchr(d, '/');
         if (sl) { *sl = 0; snprintf(d, sizeof d, "%s/peanuts-tools.tar.zst", d); if (is_file(d)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", d); return; } }
     }
-    const char *home = getenv("HOME"); if (!home) home = "/var/home/armada";
+    const char *home = g_home;
     snprintf(c, sizeof c, "%s/peanuts-tools.tar.zst", home);
     if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
     snprintf(c, sizeof c, "%s/Downloads/peanuts-tools.tar.zst", home);
     if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
-    snprintf(c, sizeof c, "/var/home/armada/Workspace/peanuts-tools.tar.zst");
+    // beside nxb, or one folder up (the workspace a checkout lives in)
+    snprintf(c, sizeof c, "%s/peanuts-tools.tar.zst", g_exe_dir);
+    if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
+    snprintf(c, sizeof c, "%s/../peanuts-tools.tar.zst", g_exe_dir);
     if (is_file(c)) { snprintf(inst.pkg, sizeof inst.pkg, "%s", c); return; }
     DIR *u = opendir("/run/media");
     if (!u) return;
@@ -2249,6 +2708,51 @@ int main(int argc, char **argv) {
     snprintf(builds_dir, sizeof builds_dir, "%s", g_default_builds);
     snprintf(host_path, sizeof host_path, "%s", g_host);
     snprintf(games_dir, sizeof games_dir, "%s", g_src);
+    // --paths: what this console detected (no window)
+    if (argc >= 2 && !strcmp(argv[1], "--paths")) {
+        load_config();
+        font_pick();
+        printf("nxb %s\n", NXB_VERSION);
+        printf("exe dir   %s\nroot      %s%s\nrepo      %s%s\nport      %s%s\napp       %s\n", g_exe_dir,
+               g_root, getenv("PEANUTS_ROOT") ? "  (PEANUTS_ROOT)" : "",
+               g_repo, is_dir(g_repo) ? "" : "  (missing)", g_port, is_dir(g_port) ? "" : "  (missing)", g_app);
+        printf("config    %s%s\nbuilds    %s\ngames     %s\nkeys      %s%s\n", g_config, is_file(g_config) ? "" : "  (none yet)",
+               builds_dir, games_dir, keys_path, is_file(keys_path) ? "" : "  (not found)");
+        printf("python    %s%s\ndotnet    %s%s\nhost bld  %s%s\nfont      %s\ntools_ok  %d\n",
+               g_python, is_exec(g_python) ? "" : "  (missing)", g_dotnet[0] ? g_dotnet : "-", g_dotnet[0] && is_exec(g_dotnet) ? "" : "  (missing)",
+               g_hostbuild, is_file(g_hostbuild) ? "" : "  (missing)", font_file[0] ? font_file : "(none)", tools_ok());
+        char sd[1024]; printf("sd card   %s\n", first_removable(sd, sizeof sd) ? sd : "-");
+        return 0;
+    }
+    // --make-portable <game folder>...: rewrite run.sh and copy the font into folders built by an older nxb
+    if (argc >= 3 && !strcmp(argv[1], "--make-portable")) {
+        font_pick();
+        int rc = 0;
+        for (int i = 2; i < argc; i++) {
+            char dir[1024]; snprintf(dir, sizeof dir, "%s", argv[i]);
+            size_t dl = strlen(dir); while (dl > 1 && dir[dl - 1] == '/') dir[--dl] = 0;
+            ngames = 0; add_game_folder(dir);
+            if (!ngames || !games[0].playable) { fprintf(stderr, "nxb: %s: no .nup with its pack here\n", dir); rc = 1; continue; }
+            launcher_write(&games[0], 1);
+            char own[1200]; snprintf(own, sizeof own, "%s/nxhost", dir);
+            if (!is_file(own)) { fprintf(stderr, "nxb: %s: no nxhost of its own yet (the builder makes it)\n", dir); rc = 1; }
+        }
+        return rc;
+    }
+    // --steam-self: a Steam shortcut "Peanuts Native" to this builder's run.sh (Steam reads it at its next start)
+    if (argc >= 2 && !strcmp(argv[1], "--steam-self")) {
+        char err[300] = "", run[1200]; uint32_t id = 0;
+        snprintf(run, sizeof run, "%s/run.sh", g_exe_dir);
+        int r = steam_add_entry("Peanuts Native", run, g_exe_dir, NULL, &id, err, sizeof err);
+        fprintf(stderr, "nxb: steam-self: %s (appid %u)\n", r == 2 ? "added" : r == 1 ? "already there" : err, id);
+        return r ? 0 : 1;
+    }
+    // --steam-remove-under <dir>: the Steam shortcuts whose program is inside dir go (games deleted by hand)
+    if (argc >= 3 && !strcmp(argv[1], "--steam-remove-under")) {
+        char err[300] = ""; int r = steam_remove_under(argv[2], err, sizeof err);
+        fprintf(stderr, "nxb: steam-remove-under %s: %d removed%s%s\n", argv[2], r < 0 ? 0 : r, r < 0 ? ", " : "", r < 0 ? err : "");
+        return r < 0;
+    }
     // --install-test [root]: download/extract the tools with no window (CI / SSH test)
     if (argc >= 2 && !strcmp(argv[1], "--install-test")) {
         if (argc >= 3) { setenv("PEANUTS_ROOT", argv[2], 1); paths_init(); }
@@ -2277,15 +2781,23 @@ int main(int argc, char **argv) {
     // --prog-test: the progress parser on sample lines (no window needed)
     if (argc >= 2 && !strcmp(argv[1], "--prog-test")) {
         prog_start(0);
-        const char *lines[] = {
+        const char *lines[] = {   // a first build's lines, in their order
+            "host: building the game's nxhost first (its thread slot offset goes into the rewrite)",
+            "LINK OK",
+            "host: DM_SLOT_TLS_NEG=0xe48 (from the game's own nxhost)",
+            "importing into /x/game.nup",
             "  [   0.1s] probe                         0 / 0 MiB",
             "  [   5.2s] base/romfs                 1024 / 5500 MiB",
             "  [  40.1s] base/romfs                 5500 / 5500 MiB",
-            "importing into /x/game.nup",
+            "wrote /x/game.nup in 95.2s",
             "stage: reading the game's code",
             "stage: making the game data: 123 of 456 MB",
-            "progress 620 1548 translating",
             "stage: translating the shaders",
+            "progress 620 1548 translating",
+            "wrote /x/shaders/lib.bin",
+            "progress 18880 27984 translate",
+            "progress 27984 27984 translate",
+            "[ok] pack.tsv",
             NULL };
         for (int i = 0; lines[i]; i++) { int noise = prog_line(lines[i]); printf("%3d%%  %-38s  %s\n", prog.pct, prog.stage, noise ? "(progress)" : ""); }
         prog.start = sdl.GetTicks() - 60000;
@@ -2300,8 +2812,9 @@ int main(int argc, char **argv) {
     }
     // A real fullscreen window (EWMH _NET_WM_STATE_FULLSCREEN): that is what makes gamescope/Steam hand the
     // screen over to the app in Game Mode, exactly like the game's own window. The plain window is the fallback.
-    win = sdl.CreateWindow("Peanuts Builder", 0, 0, 1920, 1080, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_SHOWN);
-    if (!win) win = sdl.CreateWindow("Peanuts Builder", 0, 0, 1920, 1080, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_SHOWN);
+    int windowed = getenv("NXB_WINDOWED") != NULL;   // screenshots without a display (--shot): a plain 1920x1080 window
+    if (!windowed) win = sdl.CreateWindow("Peanuts Builder", 0, 0, 1920, 1080, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_SHOWN);
+    if (!win && !windowed) win = sdl.CreateWindow("Peanuts Builder", 0, 0, 1920, 1080, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_SHOWN);
     if (!win) win = sdl.CreateWindow("Peanuts Builder", 0, 0, 1920, 1080, SDL_WINDOW_SHOWN);
     if (!win) { fprintf(stderr, "CreateWindow: %s\n", sdl.GetError()); return 1; }
     if (sdl.RaiseWindow) sdl.RaiseWindow(win);
@@ -2320,11 +2833,7 @@ int main(int argc, char **argv) {
                 getenv("DISPLAY") ? getenv("DISPLAY") : "-", getenv("WAYLAND_DISPLAY") ? getenv("WAYLAND_DISPLAY") : "-");
     }
     if (sdl.TTF_Init() != 0) { fprintf(stderr, "TTF_Init: %s\n", sdl.GetError()); return 1; }
-    font_file[0] = 0;
-    const char *envf = getenv("DM_SHARED_FONT");
-    if (envf && is_file(envf)) snprintf(font_file, sizeof font_file, "%s", envf);
-    for (size_t i = 0; !font_file[0] && i < sizeof font_paths / sizeof *font_paths; i++) if (is_file(font_paths[i])) snprintf(font_file, sizeof font_file, "%s", font_paths[i]);
-    if (!font_file[0]) { fprintf(stderr, "no TTF font\n"); return 1; }
+    if (!font_pick()) { fprintf(stderr, "no TTF font\n"); return 1; }
     for (int i = 0; i < 5; i++) fonts[i] = sdl.TTF_OpenFont(font_file, font_sizes[i]);
     // First run (or a machine without the Workspace): install the tools, with a progress screen.
     const char *proot = getenv("PEANUTS_ROOT");
@@ -2347,10 +2856,17 @@ int main(int argc, char **argv) {
         run_installer_ui();
     }
     load_config();
+    write_controls();   // the games' controls file matches the settings (and exists) before any game starts
     mkdir_p(builds_dir);
     scan_library();
+    // every game folder's run.sh up to this launcher now: a Steam shortcut starts it without passing through Play
+    for (int i = 0; i < ngames; i++) {
+        char own[1500]; snprintf(own, sizeof own, "%s/nxhost", games[i].dir);
+        if (games[i].dir[0] && is_file(own)) launcher_upgrade(&games[i]);
+    }
     detect_games();
     auto_host_queue();
+    ui_start();
     fprintf(stderr, "nxb: font %s, %d build(s), %d jogo(s) na pasta\n", font_file, ngames, ndet);
     if (argc >= 4 && !strcmp(argv[1], "--shot")) {
         shot_setup(argv[2]);
@@ -2407,7 +2923,7 @@ int main(int argc, char **argv) {
             else if (e.type == SDL_WINDOWEVENT) {
                 if (e.win.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     fprintf(stderr, "nxb: window focus lost\n");
-                    k_up = k_down = k_left = k_right = k_a = k_b = k_start = k_rb = 0;
+                    k_up = k_down = k_left = k_right = k_a = k_b = k_start = k_rb = k_lt = k_rt = 0;
                 } else if (e.win.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                     fprintf(stderr, "nxb: window focus gained\n");
                 } else if (e.win.event == SDL_WINDOWEVENT_CLOSE) {
@@ -2431,6 +2947,8 @@ int main(int argc, char **argv) {
                 else if (s == SDLK_RETURN || s == SDLK_SPACE) k_a = down;
                 else if (s == SDLK_ESCAPE || s == SDLK_BACKSPACE) k_b = down;
                 else if (s == SDLK_TAB) k_rb = down;
+                else if (s == '[') k_lt = down;   // keyboard stand-ins for L2 / R2 (the settings' sub-tabs)
+                else if (s == ']') k_rt = down;
                 else if (s == 'q' || s == 'Q') k_start = down;   // keyboard stand-in for START
                 if (down) fprintf(stderr, "nxb: key %d\n", s);
             }
@@ -2456,13 +2974,13 @@ int main(int argc, char **argv) {
         }
         poll_pad();
         if (bld.active) build_pump();
-        keys_merge(&cur);   // the keyboard works in the tabs and in the picker alike
+        keys_merge(&cur);   // the keyboard works in the screens and in the picker alike
         if (dest_active) { dest_handle(); }
         else if (pick_active) { picker_handle(); }
-        else handle();
+        else ui_handle();
         now = sdl.GetTicks();
-        if (tab != TAB_BUILD || now - last_build_render > 180) {
-            last_build_render = now; render();
+        if (now - last_build_render > 30) {   // about 30 frames a second: enough for a menu, light on the software renderer
+            last_build_render = now; ui_render();
             static int first;
             if (!first) {
                 first = 1;

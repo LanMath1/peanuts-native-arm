@@ -7,7 +7,7 @@ Front end to build each game into a `.nup` + pack and play it, made for the cons
 Add it once as a non-Steam game:
 
 1. Steam → **Biblioteca** → **Adicionar jogo** → **Adicionar jogo não-Steam** → **Procurar…**
-2. Selecione `/var/home/armada/Workspace/peanuts-builder/run.sh`
+2. Selecione o `run.sh` desta pasta (`builder/run.sh`; ou o AppImage)
 3. Abra pelo card na biblioteca.
 
 Quando o app abre um jogo, ele o executa como **processo filho** e esconde a própria janela; o Gamescope
@@ -106,11 +106,43 @@ funciona sem rede e sem nenhum arquivo ao lado — é a versão portátil para l
 Gerar de novo:
 
 ```sh
-sh /var/home/armada/Workspace/make_lite.sh       # lite
-sh /var/home/armada/Workspace/make_complete.sh   # completo (usa peanuts-tools.tar.zst)
+sh appimage/make_appimage.sh   # AppDir com as ferramentas (base do pacote)
+sh appimage/make_tools.sh      # peanuts-tools.tar.zst
+sh appimage/make_lite.sh       # lite
+sh appimage/make_complete.sh   # completo (usa peanuts-tools.tar.zst)
 ```
 
-O `peanuts-tools.tar.zst` é gerado por `sh /var/home/armada/Workspace/make_tools.sh`.
+Os arquivos saem na raiz (`OUTDIR` muda o destino).
+
+## Caminhos (detectados sozinhos)
+
+Nada é fixo para um usuário ou distribuição: o mesmo `nxb` roda no armadaOS (Fedora) e no Pocknix (Arch).
+
+| o que | de onde vem |
+|---|---|
+| raiz (`peanuts-native/`, `peanuts-port/`) | `PEANUTS_ROOT`; senão a primeira pasta acima do `nxb` que tem `peanuts-native/`; senão `~/.local/share/peanuts` |
+| `nxb.ini` e a saída padrão `builds/` | a raiz (AppImage) ou a pasta do `nxb` |
+| ferramentas | as de `peanuts-port/` quando existem; senão as do sistema (`python3.14`, `~/.dotnet`, `cmake`, `ninja`) |
+| jogos e `prod.keys` | `ROMS` da raiz ou do home, `~/Games`, o home; o primeiro `prod.keys` nessas pastas |
+| fonte | Adwaita, Liberation, DejaVu ou Noto, no caminho de cada distribuição |
+| SD card | o primeiro meio removível montado (`/run/media`, `/media`, `/mnt`) |
+
+`./nxb --paths` mostra o que foi detectado. Um `nxb.ini` copiado de outro console tem os caminhos que não existem
+aqui trocados pelos detectados.
+
+Ferramentas numa máquina nova (sem root; zig, venv Python 3.14 com capstone/lz4/zbic, zlib e, se faltar, .NET 10):
+
+```sh
+sh host/setup_tools.sh
+sh builder/build.sh
+```
+
+## Pasta de cada jogo (portátil)
+
+Cada jogo é uma pasta que roda sozinha e pode ser copiada para outro console: o `run.sh` só usa caminhos de dentro
+dela (`.nup`, pack, `nxhost`, `save/`, a fonte em `fonts/` e `cache/`, que é o `DM_TEMP` do jogo: cache de pipelines
+Vulkan e dados do runtime). O jogo não lê o `prod.keys` (ele lê o `.nup`); as chaves só são usadas no build.
+Pastas feitas por um nxb antigo são convertidas no primeiro Play, ou com `./nxb --make-portable <pasta do jogo>`.
 
 
 ## Observações

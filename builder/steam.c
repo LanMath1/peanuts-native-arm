@@ -1,0 +1,193 @@
+// Steam shortcuts (included by ui.c): a game folder's run.sh as a non-Steam game, with its art, in Steam's binary shortcuts.vdf.
+// The file: 0x00 "shortcuts" 0x00, then one map a shortcut (0x00 "<index>" 0x00, its fields, 0x08), then 0x08 0x08. A field is
+// 0x01 key 0x00 string 0x00, or 0x02 key 0x00 int32, or 0x00 key 0x00 (a map, as "tags") ... 0x08. The shortcut's app id is
+// crc32(exe + name) | 0x80000000, as Steam makes it; its art goes to config/grid/<app id>p.png (capsule), <app id>.png (header),
+// <app id>_hero.png and <app id>_icon.png. Steam reads the file when it starts: a shortcut added while it runs shows after a restart.
+
+static uint32_t crc32_of(const unsigned char *p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1))); }
+    return c ^ 0xFFFFFFFFu;
+}
+// the Steam user whose files are newest (userdata/<id>/config), "" when Steam has none
+static int steam_user_dir(char *out, size_t n) {
+    char base[1100]; snprintf(base, sizeof base, "%s/.local/share/Steam/userdata", g_home);
+    if (!is_dir(base)) snprintf(base, sizeof base, "%s/.steam/steam/userdata", g_home);
+    DIR *d = opendir(base); if (!d) return 0;
+    struct dirent *e; time_t best = 0; out[0] = 0;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "0") || !isdigit((unsigned char)e->d_name[0])) continue;
+        char cfg[1400]; snprintf(cfg, sizeof cfg, "%s/%s/config", base, e->d_name);
+        struct stat st; char lc[1500]; snprintf(lc, sizeof lc, "%s/localconfig.vdf", cfg);
+        time_t t = !stat(lc, &st) ? st.st_mtime : (!stat(cfg, &st) ? st.st_mtime : 0);
+        if (is_dir(cfg) && t >= best) { best = t; snprintf(out, n, "%s", cfg); }
+    }
+    closedir(d);
+    return out[0] != 0;
+}
+typedef struct { unsigned char *p; size_t n, cap; } buf_t;
+static void bput(buf_t *b, const void *d, size_t n) {
+    if (b->n + n > b->cap) { b->cap = (b->n + n) * 2 + 256; b->p = realloc(b->p, b->cap); }
+    memcpy(b->p + b->n, d, n); b->n += n;
+}
+static void bstr(buf_t *b, const char *k, const char *v) { unsigned char t = 1; bput(b, &t, 1); bput(b, k, strlen(k) + 1); bput(b, v, strlen(v) + 1); }
+static void bint(buf_t *b, const char *k, uint32_t v) { unsigned char t = 2; bput(b, &t, 1); bput(b, k, strlen(k) + 1); unsigned char le[4] = {v, v >> 8, v >> 16, v >> 24}; bput(b, le, 4); }
+// one level of a map from pos; returns the position after its 0x08, or 0 on a malformed file. At depth 1 (the shortcuts) each entry's
+// index, start, end and Exe are reported
+typedef struct { int index; size_t start, end; char exe[1200]; } vdf_ent;
+static size_t vdf_map(const unsigned char *p, size_t n, size_t pos, int depth, vdf_ent *ents, int *ne, int max) {
+    while (pos < n) {
+        unsigned char t = p[pos++];
+        if (t == 0x08) return pos;
+        const char *key = (const char *)p + pos; size_t kl = strnlen(key, n - pos); if (pos + kl >= n) return 0; pos += kl + 1;
+        if (t == 0x00) {
+            size_t s = pos - kl - 2, e;
+            int me = depth == 1 && *ne < max ? (*ne)++ : -1;
+            if (me >= 0) { ents[me].index = atoi(key); ents[me].start = s; ents[me].exe[0] = 0; }
+            if (!(e = vdf_map(p, n, pos, depth + 1, ents, ne, max))) return 0;
+            if (me >= 0) ents[me].end = e;
+            pos = e;
+        } else if (t == 0x01) {
+            const char *v = (const char *)p + pos; size_t vl = strnlen(v, n - pos); if (pos + vl >= n) return 0;
+            if (depth == 2 && *ne > 0 && !strcasecmp(key, "exe")) snprintf(ents[*ne - 1].exe, sizeof ents[0].exe, "%s", v);
+            pos += vl + 1;
+        } else if (t == 0x02) pos += 4;
+        else if (t == 0x07) pos += 8;
+        else return 0;
+    }
+    return 0;
+}
+static unsigned char *read_all(const char *path, size_t *n) {
+    FILE *f = fopen(path, "rb"); if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+    unsigned char *p = sz > 0 ? malloc((size_t)sz) : NULL;
+    if (p && fread(p, 1, (size_t)sz, f) != (size_t)sz) { free(p); p = NULL; }
+    fclose(f); *n = p ? (size_t)sz : 0; return p;
+}
+static void steam_exe_of(const game_t *g, char *out, size_t n) { snprintf(out, n, "\"%s/run.sh\"", g->dir); }
+static int steam_has(const game_t *g) {
+    static char last_dir[700]; static int last_has; static uint32_t last_t;
+    if (!strcmp(last_dir, g->dir) && sdl.GetTicks() - last_t < 3000) return last_has;
+    snprintf(last_dir, sizeof last_dir, "%s", g->dir); last_t = sdl.GetTicks(); last_has = 0;
+    char cfg[1400]; if (!steam_user_dir(cfg, sizeof cfg)) return 0;
+    char path[1500]; snprintf(path, sizeof path, "%s/shortcuts.vdf", cfg);
+    size_t n; unsigned char *p = read_all(path, &n); if (!p) return 0;
+    char exe[1300]; steam_exe_of(g, exe, sizeof exe);
+    vdf_ent ents[256]; int ne = 0;
+    if (n > 11 && p[0] == 0 && !memcmp(p + 1, "shortcuts", 10) && vdf_map(p, n, 11, 1, ents, &ne, 256))
+        for (int i = 0; i < ne; i++) if (!strcmp(ents[i].exe, exe)) last_has = 1;
+    free(p);
+    return last_has;
+}
+// art: the cover over a darkened, enlarged copy of itself, W x H, written as PNG
+static int art_compose(const char *cover, int W, int H, int icon_pct, const char *out) {
+    int w, h, ch; unsigned char *src = stbi_load(cover, &w, &h, &ch, 4); if (!src) return 0;
+    unsigned char *dst = malloc((size_t)W * H * 4); if (!dst) { stbi_image_free(src); return 0; }
+    int bs = W > H ? W : H;   // the background: the cover scaled to cover the image, darkened
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        int sx = (x + (bs - W) / 2) * w / bs, sy = (y + (bs - H) / 2) * h / bs;
+        const unsigned char *s = src + ((size_t)sy * w + sx) * 4; unsigned char *d = dst + ((size_t)y * W + x) * 4;
+        d[0] = s[0] * 40 / 100; d[1] = s[1] * 40 / 100; d[2] = s[2] * 45 / 100; d[3] = 255;
+    }
+    int is = (W < H ? W : H) * icon_pct / 100, ox = (W - is) / 2, oy = (H - is) / 2;
+    for (int y = 0; y < is; y++) for (int x = 0; x < is; x++) {
+        const unsigned char *s = src + ((size_t)(y * h / is) * w + x * w / is) * 4; unsigned char *d = dst + ((size_t)(y + oy) * W + x + ox) * 4;
+        d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
+    }
+    int ok = stbi_write_png(out, W, H, 4, dst, W * 4);
+    free(dst); stbi_image_free(src); return ok;
+}
+// the shortcuts.vdf of the newest Steam user, read and checked: p NULL with ok when the file does not exist yet
+static int vdf_load(char *path, size_t pn, unsigned char **p, size_t *n, vdf_ent *ents, int *ne, char *err, size_t en) {
+    char cfg[1400];
+    if (!steam_user_dir(cfg, sizeof cfg)) { snprintf(err, en, "%s", L("Steam não encontrada neste aparelho", "Steam was not found on this device")); return 0; }
+    snprintf(path, pn, "%s/shortcuts.vdf", cfg);
+    *p = read_all(path, n); *ne = 0;
+    if (*p && !(*n > 11 && (*p)[0] == 0 && !memcmp(*p + 1, "shortcuts", 10) && vdf_map(*p, *n, 11, 1, ents, ne, 256))) {
+        free(*p); *p = NULL; snprintf(err, en, "%s", L("shortcuts.vdf da Steam em formato desconhecido: nada mudado", "Steam's shortcuts.vdf has an unknown format: nothing changed")); return 0;
+    }
+    return 1;
+}
+static int vdf_write(const char *path, const unsigned char *d, size_t n, char *err, size_t en) {
+    char bak[1600]; snprintf(bak, sizeof bak, "%s.peanuts-bak", path);
+    if (is_file(path)) copy_file(path, bak);   // the file as it was, once per change
+    char tmp[1600]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb"); int ok = f && fwrite(d, 1, n, f) == n; if (f && fclose(f)) ok = 0;
+    if (!ok || rename(tmp, path)) { unlink(tmp); snprintf(err, en, "%s", L("Não consegui gravar o shortcuts.vdf da Steam", "Could not write Steam's shortcuts.vdf")); return 0; }
+    return 1;
+}
+// a shortcut for any program: 0 failed, 1 there already, 2 added (appid_out: its id, for the art)
+static int steam_add_entry(const char *name, const char *exe_path, const char *start_dir, const char *icon, uint32_t *appid_out, char *err, size_t en) {
+    char path[1500]; unsigned char *p; size_t n; vdf_ent ents[256]; int ne;
+    if (!vdf_load(path, sizeof path, &p, &n, ents, &ne, err, en)) return 0;
+    char exe[1300], start[1300], key[1600];
+    snprintf(exe, sizeof exe, "\"%s\"", exe_path); snprintf(start, sizeof start, "\"%s\"", start_dir);
+    snprintf(key, sizeof key, "%s%s", exe, name);
+    uint32_t appid = crc32_of((const unsigned char *)key, strlen(key)) | 0x80000000u;
+    if (appid_out) *appid_out = appid;
+    for (int i = 0; i < ne; i++) if (!strcmp(ents[i].exe, exe)) { free(p); return 1; }
+    int idx = 0; for (int i = 0; i < ne; i++) if (ents[i].index >= idx) idx = ents[i].index + 1;
+    buf_t b = {0};
+    if (p && n >= 2) bput(&b, p, n - 2); else { unsigned char h0 = 0; bput(&b, &h0, 1); bput(&b, "shortcuts", 10); }
+    unsigned char z = 0, e8 = 8; char is[16]; snprintf(is, sizeof is, "%d", idx);
+    bput(&b, &z, 1); bput(&b, is, strlen(is) + 1);
+    // the field names and order Steam writes itself (lower-case appname / exe, sortas); on Pocknix its game launcher wraps the
+    // command, as for the shortcuts Pocknix makes (its per-game fan, cores and driver settings then apply too)
+    const char *opts = is_exec("/usr/bin/pocknix-game-launch") ? "pocknix-game-launch %command%" : "";
+    bint(&b, "appid", appid); bstr(&b, "appname", name); bstr(&b, "exe", exe); bstr(&b, "StartDir", start);
+    bstr(&b, "icon", icon && is_file(icon) ? icon : ""); bstr(&b, "ShortcutPath", ""); bstr(&b, "LaunchOptions", opts);
+    bint(&b, "IsHidden", 0); bint(&b, "AllowDesktopConfig", 1); bint(&b, "AllowOverlay", 1); bint(&b, "OpenVR", 0); bint(&b, "Devkit", 0);
+    bstr(&b, "DevkitGameID", ""); bint(&b, "DevkitOverrideAppID", 0); bint(&b, "LastPlayTime", 0); bstr(&b, "FlatpakAppID", ""); bstr(&b, "sortas", "");
+    bput(&b, &z, 1); bput(&b, "tags", 5); bput(&b, &e8, 1);   // tags: an empty map
+    bput(&b, &e8, 1);                                        // the entry's end
+    bput(&b, &e8, 1); bput(&b, &e8, 1);                      // the shortcuts' and the file's end
+    free(p);
+    int ok = vdf_write(path, b.p, b.n, err, en);
+    free(b.p);
+    if (ok) fprintf(stderr, "nxb: steam shortcut %u \"%s\" -> %s\n", appid, name, exe);
+    return ok ? 2 : 0;
+}
+// the shortcuts whose program is inside dir go (games deleted by hand); returns how many, -1 on an error
+static int steam_remove_under(const char *dir, char *err, size_t en) {
+    char path[1500]; unsigned char *p; size_t n; vdf_ent ents[256]; int ne;
+    if (!vdf_load(path, sizeof path, &p, &n, ents, &ne, err, en)) return -1;
+    if (!p) return 0;
+    char pre[1200]; snprintf(pre, sizeof pre, "\"%s/", dir);
+    buf_t b = {0}; size_t at = 11; int gone = 0, idx = 0;
+    bput(&b, p, 11);
+    for (int i = 0; i < ne; i++) {
+        if (!strncmp(ents[i].exe, pre, strlen(pre))) { fprintf(stderr, "nxb: steam shortcut removed: %s\n", ents[i].exe); gone++; at = ents[i].end; continue; }
+        // the entry, renumbered so the indices stay 0..n-1
+        size_t keylen = strlen((const char *)p + ents[i].start + 1) + 2;
+        unsigned char z = 0; char is[16]; snprintf(is, sizeof is, "%d", idx++);
+        bput(&b, &z, 1); bput(&b, is, strlen(is) + 1);
+        bput(&b, p + ents[i].start + keylen, ents[i].end - ents[i].start - keylen);
+        at = ents[i].end;
+    }
+    bput(&b, p + at, n - at);   // the closing 0x08 0x08
+    int ok = !gone || vdf_write(path, b.p, b.n, err, en);
+    free(b.p); free(p);
+    return ok ? gone : -1;
+}
+// a game's shortcut, with its art from the game's cover: 0 failed (err says why), 1 the shortcut was there (art refreshed), 2 added
+static int steam_add(const game_t *g, char *err, size_t en) {
+    if (!g->dir[0]) { snprintf(err, en, "%s", L("Este jogo não tem pasta própria", "This game has no folder of its own")); return 0; }
+    char cfg[1400], run[1300], name[256], icon[1300];
+    if (!steam_user_dir(cfg, sizeof cfg)) { snprintf(err, en, "%s", L("Steam não encontrada neste aparelho", "Steam was not found on this device")); return 0; }
+    snprintf(run, sizeof run, "%s/run.sh", g->dir); pretty_name(g->name, name, sizeof name);
+    const char *cov = cover_of(g->tid, g->dir);
+    snprintf(icon, sizeof icon, "%s/cover.png", g->dir);
+    if (cov && strcmp(cov, icon)) copy_file(cov, icon);
+    uint32_t appid = 0;
+    int r = steam_add_entry(name, run, g->dir, icon, &appid, err, en);
+    if (!r) return 0;
+    char grid[1500]; snprintf(grid, sizeof grid, "%s/grid", cfg); mkdir_p(grid);
+    if (is_file(icon)) {   // the capsule, the header, the hero and the icon
+        char o[1700];
+        snprintf(o, sizeof o, "%s/%up.png", grid, appid); art_compose(icon, 600, 900, 86, o);
+        snprintf(o, sizeof o, "%s/%u.png", grid, appid); art_compose(icon, 920, 430, 86, o);
+        snprintf(o, sizeof o, "%s/%u_hero.png", grid, appid); art_compose(icon, 1920, 620, 70, o);
+        snprintf(o, sizeof o, "%s/%u_icon.png", grid, appid); copy_file(icon, o);
+    }
+    return r;
+}
