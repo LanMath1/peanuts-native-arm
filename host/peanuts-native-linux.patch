@@ -1,7 +1,3 @@
-Peanuts Native Linux port: the host's changes (dm/host/plat/*_linux.c, the in-game menu, input, the preparing step, Vulkan on Linux, docs).
-Base: peanuts-native commit 7fa6ddbf4ac60422320c04c3a48672d3fb11f92c (branch linux-port-0.1.10).
-Apply: cd peanuts-native && git checkout 7fa6ddbf4ac60422320c04c3a48672d3fb11f92c && git apply --index <this file>
-
 diff --git a/dm/games/0100000000010000/README.md b/dm/games/0100000000010000/README.md
 index 1ff63bfe..5e9c13bb 100644
 --- a/dm/games/0100000000010000/README.md
@@ -55,6 +51,82 @@ index f30583a1..37edc1f7 100644
  #include "nvn_mtl.h"
  #include "nvn_obj.h"
  #include "nvn_capture.h"
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+index c5fed3b4..d95c1f63 100644
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -461,7 +461,7 @@ static uint64_t g_shk_n[SHK_N], g_shk_b[SHK_N]; static int g_shp_over;   // (und
+ static int g_shp_place = -1, g_shp_log;   // DM_VK_PLACE_SHADER_POOLS, DM_VK_SHPOOL_LOG
+ static int shp_on(void) {
+     if (g_shp_place < 0) {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(DM_VK_REPLAY)   /* the Vulkan replay: Android and Linux */
+         enum { SHP_PLACE_DEFAULT = 0 };   // (the Vulkan replay: the GPU never reads shader code)
+ #else
+         enum { SHP_PLACE_DEFAULT = 1 };   // (Metal: every pool is a buffer from mtl_pool_add on; nothing to save)
+@@ -841,7 +841,7 @@ static void ft_add(const tex_t *t) {
+     pthread_mutex_lock(&g_ft_mu);
+     if (g_nft == g_cft && !(g_ft = realloc(g_ft, (g_cft = g_cft ? 2 * g_cft : 1024) * sizeof *g_ft))) die("flush_tex allocation failed");
+     uint64_t st = nvn_dirty_now();
+-#ifndef __ANDROID__   // PEANUTS: Android write-protects a tex_dirty_upload texture at its first use instead (vka_tex.c storage_mode, dirty_first)
++#if !defined(__ANDROID__) && !defined(DM_VK_REPLAY)   /* Metal only */   // PEANUTS: Android write-protects a tex_dirty_upload texture at its first use instead (vka_tex.c storage_mode, dirty_first)
+     if (DM_GAME_TEX_DIRTY_UPLOAD) nvn_dirty_protect(t->mem, t->L.size);   // see nvn_ft_written
+ #endif
+     g_ft[g_nft++] = (flush_tex){t->mem, t->L.size, *t, st, nvn_dirty_span(t->mem, t->L.size)};
+@@ -882,7 +882,7 @@ int nvn_ft_tracked(uint64_t serial) {   // registered and not resolved yet: its
+ // Checking every texture at every submission cost TOTK 0.4 ms of submit CPU per frame on the Mac; this way a texture is picked up a few submissions later at most
+ enum { FT_POLL_BYTES = 128 << 20 };
+ void nvn_ft_poll(void) {
+-#ifdef __ANDROID__   // PEANUTS: nothing protected at registration on Android, so nothing to poll
++#if defined(__ANDROID__) || defined(DM_VK_REPLAY)   /* the Vulkan replay: Android and Linux */   // PEANUTS: nothing protected at registration on Android, so nothing to poll
+     return;   // Android tracks tex_dirty_upload from first use in vka_tex.c (avoids pre-fill SIGSEGV faults and redundant re-uploads)
+ #else
+     if (!DM_GAME_TEX_DIRTY_UPLOAD) return;
+@@ -1613,7 +1613,7 @@ static void rec_draw(NVNcommandBuffer *c, p_draw d) { shp_bind(SHK_IND, d.ind, 1
+ static void rec_draw_idx(NVNcommandBuffer *c, p_draw_idx d) {
+     shp_bind(SHK_IBUF, d.ibuf, d.ind || d.count <= 0 ? 0 : (uint64_t)d.count << (d.itype == 0 ? 0 : d.itype == 1 ? 1 : 2)); shp_bind(SHK_IND, d.ind, 20); shp_bind(SHK_IND, d.mdi_cnt, 4);
+     size_t n = d.ind || d.mdi_cnt ? sizeof d : offsetof(p_draw_idx, ind); memcpy(rec(c, OP_DRAW_IDX, n), &d, n); }
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(DM_VK_REPLAY)
+ // NVN2 mesh draw: count task workgroups (or mesh workgroups when the program has no task shader) from first, with the bound program's task and mesh shaders. A draw like the
+ // others (it opens and joins render passes the same way); the Vulkan replay draws it with vkCmdDrawMeshTasksEXT (vka_draw.c). The signature is the game's calls' (switch2mac
+ // hle_nvn.c, MIT: x1 = 0, x2 = workgroups in Mario Kart World). Indirect draw: arguments (groupCountX, Y, Z) read from ind by GPU. The 3D and multi-draw variants keep the unimplemented stub.
+@@ -1726,7 +1726,7 @@ static p_bind_handles *bind_handles(NVNcommandBuffer *c, int op, int st, int fir
+     // The driver writes each handle into the c2 table as a 32-bit word (texture ID in bits 0-19, sampler ID in bits 20-31), so the GPU never sees the upper half of the 64-bit handle.
+     // EA SPORTS FC 27 binds separate textures with bit 32 set (0x1000001d1): read whole, its sampler ID was 4096, beyond any pool, where the GPU reads sampler 0
+     for (int i = 0; i < n; i++) r->h[i] = (uint32_t)h[i];
+-#ifndef __ANDROID__   // PEANUTS(upstream-candidate)
++#if !defined(__ANDROID__) && !defined(DM_VK_REPLAY)   /* Metal only */   // PEANUTS(upstream-candidate)
+     {   // this command buffer may have bound a pool other than the first: move its IDs to that pool's part of the table (handle: texture ID in bits 0-19, sampler ID from bit 20)
+         int tb = CB(c)->tex_base, sb = CB(c)->samp_base;
+         for (int i = 0; i < n && (tb || sb); i++) {
+@@ -2434,7 +2434,7 @@ static int thermal_capped(void) {
+     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+     static int on = -1, capped; static uint64_t last, calm_since;
+     pthread_mutex_lock(&mu);
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(DM_VK_REPLAY)   /* the Vulkan replay: Android and Linux */
+     if (on < 0) { const char *e = getenv("DM_THERMAL_CAP"); on = e && *e && strcmp(e, "0") != 0; }   // PEANUTS: opt-in on Android (a profile's thermal_cap 1 sets DM_THERMAL_CAP=1; vka_perf.c dm_thermal_now)
+ #else
+     if (on < 0) { const char *e = getenv("DM_THERMAL_CAP"); on = !(e && !strcmp(e, "0")); }
+@@ -3422,7 +3422,7 @@ NVN(nvnCommandBufferCallCommands, void, NVNcommandBuffer *c, int n, const NVNcom
+ // Combined texture handle (texture id | sampler id << 20) is recorded into the texture slot as is: the replay layer takes the texture from the low 20 bits and the sampler from the high bits (nvn_mtl.m NVN_RB_SAMPT)
+ // One combined handle: recorded as the hardware lays the command out, the handle 16 bytes in, where Luigi's Mansion 3 patches it after recording (nvn_obj.h p_bind_tex1)
+ NVN(nvnCommandBufferBindTexture, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNtextureHandle h) {
+-#ifndef __ANDROID__   // PEANUTS(upstream-candidate)
++#if !defined(__ANDROID__) && !defined(DM_VK_REPLAY)   /* Metal only */   // PEANUTS(upstream-candidate)
+     int32_t tb = CB(c)->tex_base, sb = CB(c)->samp_base;
+     if (tb || sb) { *REC(c, OP_BIND_TEX1, p_bind_tex1) = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; return; }
+ #endif
+@@ -3436,7 +3436,7 @@ NVN(nvnCommandBufferBindTextures, void, NVNcommandBuffer *c, NVNshaderStage st,
+ NVN_NOPROTO(nvnCommandBufferBindTexturesDeferred, void, NVNcommandBuffer *c, NVNshaderStage st, int first, int n, const NVNtextureHandle *h) {
+     p_bind_handles *r = bind_handles(c, OP_BIND_TEX, st, first, n, (const uint64_t *)h);
+     if (r && h) { r->defer = 1; r->src = (uint64_t)(uintptr_t)h; }
+-#ifndef __ANDROID__   // PEANUTS(upstream-candidate)
++#if !defined(__ANDROID__) && !defined(DM_VK_REPLAY)   /* Metal only */   // PEANUTS(upstream-candidate)
+     if (CB(c)->tex_base || CB(c)->samp_base) ONCE_LOG("[RED] deferred-bound handles are read only at replay: the numbering base of this command buffer's bound descriptor pools is not added (pools %d / %d)", CB(c)->tex_base, CB(c)->samp_base);
+ #endif
+ }
 diff --git a/dm/gfx/vk_android/vka.h b/dm/gfx/vk_android/vka.h
 index 52212eb6..65c0ee89 100644
 --- a/dm/gfx/vk_android/vka.h
@@ -366,19 +438,20 @@ index 00000000..85245af1
 +void vka_gpu_floor(void) { }
 +#endif
 diff --git a/dm/gfx/vk_android/vka_present.c b/dm/gfx/vk_android/vka_present.c
-index d63e33be..d93fcaca 100644
+index d63e33be..e950ca59 100644
 --- a/dm/gfx/vk_android/vka_present.c
 +++ b/dm/gfx/vk_android/vka_present.c
-@@ -7,7 +7,7 @@
+@@ -7,7 +7,8 @@
  // the compositor. Pacing: FIFO, and with VK_GOOGLE_display_timing each image is shown for at least its present period (a 30 fps game on a 60 Hz panel, a 60 fps game on a
  // 120 Hz one); the window also gets the game's frame rate (ANativeWindow_setFrameRate), so the system may run the panel at it. The same extension gives the presented times
  // hle_nvn.c's frame statistics read (mtl_presented_time)
 -#if defined(__ANDROID__)
 +#if defined(__ANDROID__) || defined(DM_VK_REPLAY)
++#include <errno.h>
  #include "vka.h"
  #include <stdio.h>
  #include "vk_android.h"
-@@ -23,6 +23,7 @@
+@@ -23,6 +24,7 @@
  #include "vka_ovl.h"
  #include "vka_panel.h"   // PEANUTS: the panel's measured refresh grid (DM_VK_PACE_PANEL, DM_VK_PRESENT_GRID)
  #include <android/native_window.h>
@@ -386,7 +459,34 @@ index d63e33be..d93fcaca 100644
  #include <dlfcn.h>
  #include <math.h>
  #include <stdlib.h>
-@@ -832,6 +833,15 @@ static void window_take(void) {   // g_pmu held
+@@ -786,12 +788,25 @@ static int swap_create(void) {
+     else if (rot && !rot_quarter(pre)) ext = (VkExtent2D){ext.height, ext.width};
+     if (!ext.width || !ext.height) return 0;
+     uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount; if (n > MAXIMG) n = MAXIMG;
++    // PEANUTS: DM_VK_SWAP_IMAGES=<n> (default 3): fewer images queue fewer frames between the host and the screen (the latency lat_note measures), never under the surface's minimum.
++    // DM_VK_PRESENT_MODE=fifo|mailbox|immediate|relaxed (default fifo): a mode the surface does not offer falls back to FIFO
++    { int want_n = VKA_ENV("DM_VK_SWAP_IMAGES", 0); if (want_n > 0) { n = (uint32_t)want_n < caps.minImageCount ? caps.minImageCount : (uint32_t)want_n; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount; if (n > MAXIMG) n = MAXIMG; } }
++    VkPresentModeKHR pmode = VK_PRESENT_MODE_FIFO_KHR;
++    { const char *e = getenv("DM_VK_PRESENT_MODE"); VkPresentModeKHR w = VK_PRESENT_MODE_FIFO_KHR;
++      if (e && !strcmp(e, "mailbox")) w = VK_PRESENT_MODE_MAILBOX_KHR; else if (e && !strcmp(e, "immediate")) w = VK_PRESENT_MODE_IMMEDIATE_KHR; else if (e && !strcmp(e, "relaxed")) w = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
++      if (w != VK_PRESENT_MODE_FIFO_KHR) {
++          VkPresentModeKHR modes[16]; uint32_t nm = 16;
++          if (vk.vkGetPhysicalDeviceSurfacePresentModesKHR && vk.vkGetPhysicalDeviceSurfacePresentModesKHR(V.pd, g_surf, &nm, modes) >= 0)
++              for (uint32_t i = 0; i < nm; i++) if (modes[i] == w) pmode = w;
++          if (pmode != w) VRED("DM_VK_PRESENT_MODE=%s: the surface does not offer it, FIFO", e);
++      } }
++    LOG("[vk] swapchain request: %u images (surface min %u, max %u), present mode %d%s", n, caps.minImageCount, caps.maxImageCount, (int)pmode, pmode == VK_PRESENT_MODE_FIFO_KHR ? " (FIFO)" : "");
+     VkCompositeAlphaFlagBitsKHR ca = caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR :
+                                      caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR : (VkCompositeAlphaFlagBitsKHR)(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
+     VkSwapchainKHR old = g_swap;
+     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_surf, .minImageCount = n, .imageFormat = pick.format, .imageColorSpace = pick.colorSpace,
+         .imageExtent = ext, .imageArrayLayers = 1, .imageUsage = usage, .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+-        .preTransform = pre, .compositeAlpha = ca, .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE, .oldSwapchain = old};
++        .preTransform = pre, .compositeAlpha = ca, .presentMode = pmode, .clipped = VK_TRUE, .oldSwapchain = old};   // PEANUTS: pmode (DM_VK_PRESENT_MODE)
+     if (old) { vka_queue_idle(); }
+     VkSwapchainKHR sw; r = vk.vkCreateSwapchainKHR(V.dev, &ci, NULL, &sw);
+     if (old) {
+@@ -832,12 +847,24 @@ static void window_take(void) {   // g_pmu held
          if (r || !ok) { VRED("surface on window %p: %d, present support %d", (void *)w, r, ok); if (!r) vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
          else swap_create();
      }
@@ -396,14 +496,43 @@ index d63e33be..d93fcaca 100644
 +        VkResult r = vk.vkCreateXlibSurfaceKHR(V.inst, &si, NULL, &g_surf); VkBool32 ok = VK_FALSE;
 +        if (!r) vk.vkGetPhysicalDeviceSurfaceSupportKHR(V.pd, V.qf, g_surf, &ok);
 +        if (r || !ok) { VRED("xlib surface on window %lu: %d, present support %d", front_x11_window(), r, ok); if (!r) vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
-+        else { LOG("x11: surface %lux%u up", (unsigned)front_x11_width(), (unsigned)front_x11_height()); swap_create(); }
++        else { LOG("x11: surface %ux%u up", (unsigned)front_x11_width(), (unsigned)front_x11_height()); swap_create(); }
 +    }
 +#endif
      pthread_mutex_lock(&g_pmu);
      g_win_ack = gen; pthread_cond_broadcast(&g_pcv);
  }
-@@ -849,7 +859,14 @@ static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
+ 
+ // ---------- The present queue ----------
+ typedef struct { tex_t t; double period; int crop[4], has_crop; uint64_t ticket, fence; vka_img *src; double hold; } pq_item;   // src, hold: a generated frame (vka_framegen.c)
++// PEANUTS: the last frame taken from the queue (under g_pmu), shown again while nxhost_present_repeat(1)
++static pq_item g_last; static int g_last_ok; static _Atomic int g_repeat;
++void nxhost_present_repeat(int on) { atomic_store(&g_repeat, on); pthread_mutex_lock(&g_pmu); pthread_cond_broadcast(&g_pcv); pthread_mutex_unlock(&g_pmu); }
+ static pq_item g_pq[PQ];
+ static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved, taken by the present thread, shown; filled (a ticket is reserved by the game's present, filled when the replay reaches it: vka_worker.c)
+ 
+@@ -847,11 +874,36 @@ static vkpanel g_panel; static vkgrid g_grid;
+ static _Atomic uint64_t g_panel_ns, g_panel_seed;
+ static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
  static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
++// PEANUTS: how long a frame waits to be seen. For each ticket: when the game presented it (vka_present_reserve) and when it went to vkQueuePresentKHR;
++// the display timing feedback gives when it reached the screen (the same CLOCK_MONOTONIC). Every 300 frames: p50 / p90 of game present -> screen,
++// split into the host part (game present -> QueuePresent: the replay, the present queue, the copy) and the compositor part (QueuePresent -> screen)
++static struct { uint64_t tk, game, queue; } g_lat[PRING];
++static float g_lat_all[300], g_lat_host[300], g_lat_comp[300]; static unsigned g_lat_n;
++static int lat_cmp(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return x < y ? -1 : x > y; }
++static void lat_pct(float *v, unsigned n, float *p50, float *p90) { qsort(v, n, sizeof *v, lat_cmp); *p50 = v[n / 2]; *p90 = v[n * 9 / 10]; }
++static void lat_note(uint64_t id, uint64_t actual) {
++    if (!id || !actual || g_lat[id % PRING].tk != id || !g_lat[id % PRING].game || !g_lat[id % PRING].queue) return;
++    uint64_t g = g_lat[id % PRING].game, q = g_lat[id % PRING].queue; g_lat[id % PRING].tk = 0;
++    if (actual < q || q < g || actual - g > 1000000000ull) return;
++    g_lat_all[g_lat_n] = (actual - g) / 1e6f; g_lat_host[g_lat_n] = (q - g) / 1e6f; g_lat_comp[g_lat_n] = (actual - q) / 1e6f;
++    if (++g_lat_n < 300) return;
++    float a50, a90, h50, h90, c50, c90; lat_pct(g_lat_all, 300, &a50, &a90); lat_pct(g_lat_host, 300, &h50, &h90); lat_pct(g_lat_comp, 300, &c50, &c90);
++    VLOG("latency over 300 frames: game present -> on screen p50/p90 %.1f/%.1f ms = host (present queue, replay, copy) %.1f/%.1f + compositor (QueuePresent -> screen) %.1f/%.1f",
++         a50, a90, h50, h90, c50, c90);
++    g_lat_n = 0;
++}
  static void timing_poll(void) {
      if (!V.display_timing || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
 -    VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
@@ -416,8 +545,53 @@ index d63e33be..d93fcaca 100644
 +    if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, NULL) < 0 || !n) return;
 +    if (n > 16) n = 16;
      if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
-     for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+-    for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
++    for (uint32_t i = 0; i < n; i++) { pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9); lat_note(pt[i].presentID, pt[i].actualPresentTime); }   // PEANUTS: lat_note
      // PEANUTS: raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
+     if (VKA_ENV("DM_VK_PRESENT_TRACE", 0)) for (uint32_t i = 0; i < n; i++)
+         VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
+@@ -1137,6 +1189,7 @@ static int present_one(const pq_item *it) {
+                         pt.presentID, (unsigned long long)now_ns(), (unsigned long long)want, (unsigned long long)grid,
+                         (unsigned long long)g_panel.period, (unsigned long long)period, (unsigned long long)(th1 - th0),
+                         (unsigned long long)atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed));
++        if (it->ticket && g_lat[it->ticket % PRING].tk == it->ticket) g_lat[it->ticket % PRING].queue = now_ns();   // PEANUTS: latency (lat_note)
+         pr = vk.vkQueuePresentKHR(V.q, &pi);
+         if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
+     }
+@@ -1161,10 +1214,21 @@ static void *present_main(void *arg) {
+     uint64_t prev_acq_ns = 0, prev_gpu_ns = 0;   // PEANUTS(upstream-candidate)
+     for (;;) {
+         uint64_t pq_t0 = now_ns();
+-        while (g_pq_read == g_pq_fill && g_win_ack == g_win_gen) pthread_cond_wait(&g_pcv, &g_pmu);
++        // PEANUTS: while the host holds the game still for its own screen (nxhost_present_repeat: the text box of the keyboard applet), the last frame is shown again
++        // every 50 ms with the overlay over it: the game, waiting for the text, presents nothing, and the overlay is drawn only into a present
++        while (g_pq_read == g_pq_fill && g_win_ack == g_win_gen) {
++            if (!atomic_load(&g_repeat) || !g_last_ok) { pthread_cond_wait(&g_pcv, &g_pmu); continue; }
++            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 50000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
++            if (pthread_cond_timedwait(&g_pcv, &g_pmu, &ts) != ETIMEDOUT || g_pq_read != g_pq_fill || g_win_ack != g_win_gen || !atomic_load(&g_repeat)) continue;
++            pq_item again = g_last; again.ticket = 0; again.src = NULL; again.hold = 0.05;
++            pthread_mutex_unlock(&g_pmu);
++            if (g_surf) present_one(&again);
++            pthread_mutex_lock(&g_pmu);
++        }
+         uint64_t pq_wait_ns = now_ns() - pq_t0;
+         if (g_win_ack != g_win_gen) { window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
+         pq_item it = g_pq[g_pq_read % PQ]; g_pq_read++;
++        g_last = it; g_last_ok = 1;   // PEANUTS: the frame nxhost_present_repeat shows again
+         pthread_mutex_unlock(&g_pmu);
+         vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0;   // frame generation: the images shown before this frame, each for hold seconds
+         if (vka_rs_on()) pthread_mutex_lock(&vka_rs_mu);   // PEANUTS: DM_RES_SCALE: frame generation reads the window texture's size and handle too (present_one)
+@@ -1204,8 +1268,10 @@ void vka_present_init(void) {
+ uint64_t vka_present_reserve(void) {
+     pthread_mutex_lock(&g_pmu);
+     if (!g_thread_up) { uint64_t tk = ++g_pq_in; g_pq_read = g_pq_done = g_pq_fill = tk; pres_note(tk, -1); pthread_mutex_unlock(&g_pmu); return tk; }
++    uint64_t t_game = now_ns();   // PEANUTS: latency: the game presents now (a full queue makes it wait below, and that wait is part of what the player feels)
+     while (g_pq_in - g_pq_read >= PQ) pthread_cond_wait(&g_pcv, &g_pmu);
+     uint64_t tk = ++g_pq_in;
++    g_lat[tk % PRING].tk = tk; g_lat[tk % PRING].game = t_game; g_lat[tk % PRING].queue = 0;
+     pthread_mutex_unlock(&g_pmu);
+     return tk;
+ }
 diff --git a/dm/gfx/vk_android/vka_pso.c b/dm/gfx/vk_android/vka_pso.c
 index 51b77179..d0b6e3cd 100644
 --- a/dm/gfx/vk_android/vka_pso.c
@@ -548,6 +722,19 @@ index 421f10d5..6fda5b68 100644
  #include "vka.h"
  #include "vka_qsched.h"
  #include "../nvn/nvn_mtl.h"
+diff --git a/dm/host/hle_audio.c b/dm/host/hle_audio.c
+index 5e7143fc..22517da4 100644
+--- a/dm/host/hle_audio.c
++++ b/dm/host/hle_audio.c
+@@ -518,7 +518,7 @@ static void *au_watchdog(void *p) {
+             aout *a = g_aos[i]; if (!a || !a->au) continue;
+             uint64_t n = atomic_load_explicit(&a->cb_n, memory_order_relaxed);
+             int lost = 0;
+-#if PLAT_ANDROID
++#if !PLAT_APPLE   // PEANUTS: the AAudio output (Android, and Linux's AAudio on ALSA, plat/android_api_linux.c): its error callback marks the stream lost
+             if (a->au && atomic_load(&((struct aa_out *)a->au)->lost)) lost = 1;
+ #endif
+             if (a->backend != BK_AU || g_suspended) {
 diff --git a/dm/host/loader.c b/dm/host/loader.c
 index 585a816d..33f9a967 100644
 --- a/dm/host/loader.c
@@ -575,38 +762,128 @@ index 585a816d..33f9a967 100644
      arena_reserve(g_mod, n, dir);   // PEANUTS: module arena (see above)
 diff --git a/dm/host/plat/aac_linux.c b/dm/host/plat/aac_linux.c
 new file mode 100644
-index 00000000..545546a2
+index 00000000..86dba58c
 --- /dev/null
 +++ b/dm/host/plat/aac_linux.c
-@@ -0,0 +1,22 @@
-+// AAC audio for the movie decoder on Linux: not yet (MediaCodec has no counterpart here; FFmpeg/libfdk-aac comes next).
-+// maac_new() returns NULL, which hle_movie.c already treats as "no audio track": the movie plays silent.
+@@ -0,0 +1,112 @@
++// AAC for the movie decoder on Linux through the system's FFmpeg (ff_linux.h), with the interface aac_android.h gives on AMediaCodec: raw AAC frames in, with the
++// AudioSpecificConfig (made from the track's rate and channels when the container has none), PCM16 interleaved in the track's channel count out. The decoder is
++// FFmpeg's own "aac", else "libfdk_aac"; without either the movie plays silent, as before (maac_new returns NULL).
++// The decoder's output layout and rate are read through its options (av_opt_*), never through fields that moved between FFmpeg versions.
 +#ifndef _GNU_SOURCE
 +#define _GNU_SOURCE
 +#endif
 +#include "../dm.h"
 +#include "../android/aac_android.h"
++#include "../android/av_android.h"
++#include "ff_linux.h"
 +
-+struct maac { int rate, ch; };
++struct maac { const ff_api *f; AVCodecContext *cx; AVPacket *pkt; AVFrame *fr; int ch, rate, red; int16_t *fifo; size_t fn, fcap; uint8_t *buf; size_t bcap; };
 +
-+maac *maac_new(int *rate, int *ch, const uint8_t *asc, int asc_n) {
-+    (void)asc; (void)asc_n;
-+    static int once;
-+    if (!once++) LOG("[RED] movie: AAC decoding is not on Linux yet (no ffmpeg/fdk-aac backend); movies play silent");
-+    (void)rate; (void)ch;
++maac *maac_new(int *rate, int *ch, const uint8_t *asc_in, int an) {
++    static const int rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
++    uint8_t asc[64]; if (an < 0 || an > (int)sizeof asc) an = 0;
++    if (an) memcpy(asc, asc_in, (size_t)an);
++    if (an >= 2) {
++        int fi = (asc[0] & 7) << 1 | asc[1] >> 7, cc = asc[1] >> 3 & 15;
++        if (fi < 13 && *rate <= 0) *rate = rates[fi];
++        if (cc && cc < 8 && *ch <= 0) *ch = cc == 7 ? 8 : cc;
++    }
++    if (*rate <= 0) *rate = 48000; if (*ch <= 0) *ch = 2;
++    if (*ch > RS_MAXCH) *ch = RS_MAXCH;
++    if (!an) { int fi = 3; for (int i = 0; i < 13; i++) if (rates[i] == *rate) fi = i; asc[0] = (uint8_t)(2 << 3 | fi >> 1); asc[1] = (uint8_t)((fi & 1) << 7 | (*ch & 15) << 3); an = 2; }
++    const ff_api *f = ff_get(); if (!f) return NULL;
++    static const char *const names[] = {"aac", "libfdk_aac", NULL}; const char *name = NULL;
++    const AVCodec *c = ff_decoder(f, names, &name);
++    if (!c) { static int told; if (!told++) LOG("[RED] movie: this system's FFmpeg has no AAC decoder (aac or libfdk_aac): movies play silent"); return NULL; }
++    maac *m = calloc(1, sizeof *m); if (!m) return NULL;
++    m->f = f; m->ch = *ch; m->rate = *rate;
++    AVCodecParameters *par = f->parameters_alloc();
++    if (!(m->cx = f->alloc_context3(c)) || !(m->pkt = f->packet_alloc()) || !(m->fr = f->frame_alloc()) || !par) { LOG("[RED] movie: FFmpeg allocation failed"); goto fail; }
++    ff_par_head *ph = (ff_par_head *)par;
++    ph->codec_type = 1;   // AVMEDIA_TYPE_AUDIO
++    ph->extradata = f->malloc_((size_t)an + FF_PAD);
++    if (!ph->extradata) goto fail;
++    memset(ph->extradata, 0, (size_t)an + FF_PAD); memcpy(ph->extradata, asc, (size_t)an); ph->extradata_size = an;
++    if (f->parameters_to_context(m->cx, par) < 0) { LOG("[RED] movie: FFmpeg refuses the AAC configuration"); goto fail; }
++    f->parameters_free(&par);
++    f->opt_set_int(m->cx, "ar", *rate, 0);   // the rate and channels the track declares, for a configuration the decoder cannot read alone
++    f->opt_set_int(m->cx, "threads", 1, 0);
++    if (f->open2(m->cx, c, NULL) < 0) { LOG("[RED] movie: FFmpeg cannot open its %s decoder (%d channels %d Hz): the movie plays silent", name, *ch, *rate); goto fail; }
++    LOG("[movie] AAC: FFmpeg's %s decoder, %d channels %d Hz, AudioSpecificConfig %d bytes (object type %d)", name, *ch, *rate, an, asc[0] >> 3);
++    return m;
++fail:
++    if (par) f->parameters_free(&par);
++    maac_free(m);
 +    return NULL;
 +}
-+void maac_free(maac *m) { free(m); }
++void maac_free(maac *m) {
++    if (!m) return;
++    if (m->cx) m->f->free_context(&m->cx);
++    if (m->pkt) m->f->packet_free(&m->pkt);
++    if (m->fr) m->f->frame_free(&m->fr);
++    free(m->fifo); free(m->buf); free(m);
++}
++// the decoder's channel count now (its "ch_layout", or the older "ac"), else the track's
++static int out_channels(maac *m) {
++    if (m->f->opt_get_chlayout) { struct { int order, nb_channels; uint64_t u; void *opaque; } l; memset(&l, 0, sizeof l); if (m->f->opt_get_chlayout(m->cx, "ch_layout", 0, &l) >= 0 && l.nb_channels > 0) return l.nb_channels; }
++    int64_t v = 0; if (m->f->opt_get_int(m->cx, "ac", 0, &v) >= 0 && v > 0) return (int)v;
++    return m->ch;
++}
++static inline int16_t s16(float v) { v *= 32767.f; return (int16_t)(v > 32767.f ? 32767 : v < -32768.f ? -32768 : v); }
++// one decoded frame into the FIFO, in the track's channel count
++static void keep(maac *m) {
++    const ff_frame_head *h = (const ff_frame_head *)m->fr;
++    int och = out_channels(m), n = h->nb_samples, fmt = h->format;
++    if (n <= 0 || och <= 0 || och > RS_MAXCH) return;
++    int64_t r = 0;
++    if (m->f->opt_get_int(m->cx, "ar", 0, &r) >= 0 && r > 0 && r != m->rate && !m->red++) LOG("[RED] movie: the AAC decoder outputs %d Hz for a %d Hz track (SBR); played as it comes", (int)r, m->rate);
++    size_t need = m->fn + (size_t)n * (size_t)(och > m->ch ? och : m->ch);
++    if (need > m->fcap) { int16_t *f = realloc(m->fifo, need * sizeof *f); if (!f) return; m->fifo = f; m->fcap = need; }
++    int16_t *o = m->fifo + m->fn;
++    uint8_t **pl = h->extended_data ? h->extended_data : (uint8_t **)h->data;
++    for (int i = 0; i < n; i++) for (int c = 0; c < och; c++) {
++        int16_t v;
++        switch (fmt) {
++            case FF_SMP_FLTP: v = s16(((const float *)pl[c])[i]); break;
++            case FF_SMP_FLT: v = s16(((const float *)pl[0])[i * och + c]); break;
++            case FF_SMP_S16P: v = ((const int16_t *)pl[c])[i]; break;
++            case FF_SMP_S16: v = ((const int16_t *)pl[0])[i * och + c]; break;
++            case FF_SMP_S32P: v = (int16_t)(((const int32_t *)pl[c])[i] >> 16); break;
++            case FF_SMP_S32: v = (int16_t)(((const int32_t *)pl[0])[i * och + c] >> 16); break;
++            default: if (!m->red++) LOG("[RED] movie: AAC samples in format %d: silence", fmt); return;
++        }
++        o[i * och + c] = v;
++    }
++    if (och != m->ch) { static int told; if (!told++) LOG("[movie] AAC: the decoder outputs %d channels for a %d-channel track: mapped", och, m->ch); ch_map(o, och, o, m->ch, (size_t)n); }
++    m->fn += (size_t)n * (size_t)m->ch;
++}
 +int maac_decode(maac *m, const uint8_t *p, int n, int64_t pts_us, int16_t *out, int max_vals) {
-+    (void)m; (void)p; (void)n; (void)pts_us; (void)out; (void)max_vals;
-+    return 0;
++    (void)pts_us;
++    if (n > 0) {
++        if ((size_t)n + FF_PAD > m->bcap) { free(m->buf); m->bcap = ((size_t)n + FF_PAD) * 2; m->buf = malloc(m->bcap); if (!m->buf) { m->bcap = 0; return 0; } }
++        memcpy(m->buf, p, (size_t)n); memset(m->buf + n, 0, FF_PAD);
++        ff_packet_head *pk = (ff_packet_head *)m->pkt;
++        pk->data = m->buf; pk->size = n;
++        int r = m->f->send_packet(m->cx, m->pkt);
++        if (r == FF_EAGAIN) { while (m->f->receive_frame(m->cx, m->fr) >= 0) { keep(m); m->f->frame_unref(m->fr); } r = m->f->send_packet(m->cx, m->pkt); }
++        pk->data = NULL; pk->size = 0;
++        if (r < 0 && !m->red++) LOG("[RED] movie: an AAC frame was refused (FFmpeg %d, first case)", r);
++    }
++    while (m->f->receive_frame(m->cx, m->fr) >= 0) { keep(m); m->f->frame_unref(m->fr); }
++    size_t v = m->fn < (size_t)max_vals ? m->fn : (size_t)max_vals;
++    v -= v % (size_t)m->ch;
++    if (!v) return 0;
++    memcpy(out, m->fifo, v * sizeof *out);
++    m->fn -= v; if (m->fn) memmove(m->fifo, m->fifo + v, m->fn * sizeof *m->fifo);
++    return (int)v;
 +}
 diff --git a/dm/host/plat/android_api_linux.c b/dm/host/plat/android_api_linux.c
 new file mode 100644
-index 00000000..b6e7c3ef
+index 00000000..6873a192
 --- /dev/null
 +++ b/dm/host/plat/android_api_linux.c
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,225 @@
 +#include <stdint.h>
 +// Linux implementations of the two Android APIs the host's portable files still call directly:
 +//  - AAudio (dm/host/hle_audio.c): ALSA through libasound loaded with dlopen (no ALSA headers on the device),
@@ -619,7 +896,11 @@ index 00000000..b6e7c3ef
 +#include <aaudio/AAudio.h>
 +#include <android/native_window.h>
 +#include <dlfcn.h>
++#include <errno.h>
++#include <sched.h>
 +#include <stdatomic.h>
++#include <sys/resource.h>
++#include <sys/syscall.h>
 +#include <pthread.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -677,11 +958,26 @@ index 00000000..b6e7c3ef
 +    snd_pcm_t *pcm; pthread_t th; _Atomic int run; int burst, bps; double underruns;
 +};
 +
++// The audio thread's priority, as AAudio's own callback thread has on Android: real time (SCHED_FIFO) where the user may have it (RLIMIT_RTPRIO, which
++// Pocknix and Armada grant through their limits or rtkit-like setups), else the highest nice level allowed, else as it is. A game thread that takes the
++// CPU then no longer starves the device (the underruns heard as crackle while a level loads)
++static void audio_priority(void) {
++    struct sched_param sp = {.sched_priority = 10};
++    if (!pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp)) { LOG("audio: the audio thread runs real time (SCHED_FIFO %d)", sp.sched_priority); return; }
++    pid_t tid = (pid_t)syscall(SYS_gettid);
++    for (int nice = -11; nice < 0; nice += 2) if (!setpriority(PRIO_PROCESS, (id_t)tid, nice)) { LOG("audio: the audio thread at nice %d (no real time allowed)", nice); return; }
++    LOG("audio: the audio thread keeps normal priority (neither real time nor a lower nice level is allowed)");
++}
++// The device is gone (an ALSA error that recovery cannot clear, or errors for a whole second): the stream is disconnected and the host is told through the
++// error callback, as AAudio does on Android (hle_audio.c aa_error); its watchdog then opens a new stream, on whatever device is the default by then
++#define LOST_AFTER_NS 1000000000ull
 +static void *audio_thread(void *p) {
 +    AAudioStream *s = p;
 +    plat_thread_set_name("dm audio");
++    audio_priority();
 +    void *buf = malloc((size_t)s->burst * (size_t)s->cfg.ch * (size_t)s->bps);
 +    if (!buf) return NULL;
++    uint64_t fail_since = 0;
 +    while (atomic_load(&s->run)) {
 +        size_t n = (size_t)s->burst * (size_t)s->cfg.ch * (size_t)s->bps;
 +        memset(buf, 0, n);
@@ -694,11 +990,21 @@ index 00000000..b6e7c3ef
 +        }
 +        long w = al.writei(s->pcm, buf, (unsigned long)s->burst);
 +        if (w < 0) {
-+            if (al.recover) al.recover(s->pcm, (int)w, 1);
-+            else al.prepare(s->pcm);
++            int rr = al.recover ? al.recover(s->pcm, (int)w, 1) : al.prepare(s->pcm);
 +            if (s->underruns < 5 || ((long)s->underruns % 1000) == 0) LOG("[RED] audio: ALSA write: %s (recovering)", al.strerror ? al.strerror((int)w) : "?");
 +            s->underruns++;
-+        }
++            uint64_t t = now_ns();
++            if (!fail_since) fail_since = t;
++            if (rr < 0 || t - fail_since > LOST_AFTER_NS) {
++                LOG("[RED] audio: the ALSA device is gone (%s%s): the stream is disconnected, the host opens a new one", al.strerror ? al.strerror(rr < 0 ? rr : (int)w) : "?",
++                    rr < 0 ? ", recovery failed" : ", errors for a second");
++                s->state = AAUDIO_STREAM_STATE_DISCONNECTED;
++                atomic_store(&s->run, 0);
++                if (s->cfg.err_cb) s->cfg.err_cb(s, s->cfg.err_ud, AAUDIO_ERROR_DISCONNECTED);
++                break;
++            }
++            if (rr < 0 || w == -EAGAIN) usleep(5000);   // nothing to wait on: do not spin
++        } else fail_since = 0;
 +    }
 +    free(buf);
 +    return NULL;
@@ -720,7 +1026,7 @@ index 00000000..b6e7c3ef
 +void AAudioStreamBuilder_setUsage(AAudioStreamBuilder *b, aaudio_usage_t u) { if (b) b->usage = u; }
 +void AAudioStreamBuilder_setContentType(AAudioStreamBuilder *b, aaudio_content_type_t c) { if (b) b->content = c; }
 +void AAudioStreamBuilder_setDataCallback(AAudioStreamBuilder *b, AAudioStream_dataCallback cb, void *ud) { if (b) { b->data_cb = cb; b->data_ud = ud; } }
-+void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder *b, AAudioStream_errorCallback cb, void *ud) { (void)b; (void)cb; (void)ud; }
++void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder *b, AAudioStream_errorCallback cb, void *ud) { if (b) { b->err_cb = cb; b->err_ud = ud; } }
 +aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *b, AAudioStream **s) {
 +    if (!b || !s || b->dir != AAUDIO_OUTPUT) return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
 +    *s = calloc(1, sizeof **s); if (!*s) return AAUDIO_ERROR_NO_MEMORY;
@@ -742,15 +1048,18 @@ index 00000000..b6e7c3ef
 +aaudio_result_t AAudioStream_close(AAudioStream *s) {
 +    if (!s) return AAUDIO_OK;
 +    atomic_store(&s->run, 0);
-+    if (s->pcm) { pthread_join(s->th, NULL); if (al.drain) al.drain(s->pcm); al.close(s->pcm); }
++    if (s->th) { pthread_join(s->th, NULL); s->th = 0; }   // once: requestStop may have joined it already
++    if (s->pcm) { if (al.drain && s->state != AAUDIO_STREAM_STATE_DISCONNECTED) al.drain(s->pcm); al.close(s->pcm); }
 +    free(s);
 +    return AAUDIO_OK;
 +}
 +aaudio_result_t AAudioStream_requestStart(AAudioStream *s) {
 +    if (!s) return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
++    if (s->state == AAUDIO_STREAM_STATE_DISCONNECTED) return AAUDIO_ERROR_DISCONNECTED;   // the device is gone: the host opens a new stream
 +    if (s->pcm && !atomic_load(&s->run)) {
++        if (s->th) { pthread_join(s->th, NULL); s->th = 0; }
 +        atomic_store(&s->run, 1);
-+        if (pthread_create(&s->th, NULL, audio_thread, s)) { atomic_store(&s->run, 0); return AAUDIO_ERROR_INTERNAL; }
++        if (pthread_create(&s->th, NULL, audio_thread, s)) { atomic_store(&s->run, 0); s->th = 0; return AAUDIO_ERROR_INTERNAL; }
 +    }
 +    s->state = AAUDIO_STREAM_STATE_STARTED;
 +    return AAUDIO_OK;
@@ -758,8 +1067,8 @@ index 00000000..b6e7c3ef
 +aaudio_result_t AAudioStream_requestStop(AAudioStream *s) {
 +    if (!s) return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
 +    atomic_store(&s->run, 0);
-+    if (s->pcm && s->th) pthread_join(s->th, NULL);
-+    s->state = AAUDIO_STREAM_STATE_STOPPED;
++    if (s->th) { pthread_join(s->th, NULL); s->th = 0; }
++    if (s->state != AAUDIO_STREAM_STATE_DISCONNECTED) s->state = AAUDIO_STREAM_STATE_STOPPED;
 +    return AAUDIO_OK;
 +}
 +aaudio_result_t AAudioStream_waitForStateChange(AAudioStream *s, aaudio_stream_state_t in, aaudio_stream_state_t *out, int64_t timeout) {
@@ -800,12 +1109,72 @@ index 00000000..b6e7c3ef
 +    if (e && *e && strcmp(e, "0") && !told++) LOG("[RED] DM_GUEST_VULKAN=%s: the guest's own Vulkan is not on the Linux host yet; NVN draws", e);
 +    return 0;
 +}
+diff --git a/dm/host/plat/ff_linux.h b/dm/host/plat/ff_linux.h
+new file mode 100644
+index 00000000..079316de
+--- /dev/null
++++ b/dm/host/plat/ff_linux.h
+@@ -0,0 +1,54 @@
++// The system's FFmpeg (libavcodec / libavutil), loaded when a movie first needs it (movie_avc_linux.c, aac_linux.c). Nothing is linked: the host runs where
++// there is none (the movies then play without picture or sound, as before), and any FFmpeg from 4 on works, since only functions and the fields every
++// version has kept in place are used: AVFrame's data, linesize, extended_data, width, height, nb_samples and format; AVPacket's data and size;
++// AVCodecParameters' codec_type, codec_id, extradata and extradata_size. Everything else goes through functions (av_opt_*).
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++
++typedef struct AVCodec AVCodec;
++typedef struct AVCodecContext AVCodecContext;
++typedef struct AVFrame AVFrame;
++typedef struct AVPacket AVPacket;
++typedef struct AVCodecParameters AVCodecParameters;
++
++// the fixed prefix of AVFrame (libavutil/frame.h, unchanged since FFmpeg 1)
++typedef struct { uint8_t *data[8]; int linesize[8]; uint8_t **extended_data; int width, height, nb_samples, format; } ff_frame_head;
++// the fixed prefix of AVPacket (libavcodec/packet.h, since FFmpeg 4)
++typedef struct { void *buf; int64_t pts, dts; uint8_t *data; int size; } ff_packet_head;
++// the fixed prefix of AVCodecParameters (libavcodec/codec_par.h, since FFmpeg 3.1)
++typedef struct { int codec_type, codec_id; uint32_t codec_tag; uint8_t *extradata; int extradata_size; } ff_par_head;
++
++#define FF_EAGAIN (-11)
++#define FF_EOF (-(int)('E' | 'O' << 8 | 'F' << 16 | (unsigned)' ' << 24))
++#define FF_PAD 64   // AV_INPUT_BUFFER_PADDING_SIZE
++enum { FF_PIX_YUV420P = 0, FF_PIX_YUVJ420P = 12, FF_PIX_NV12 = 23 };
++enum { FF_SMP_U8, FF_SMP_S16, FF_SMP_S32, FF_SMP_FLT, FF_SMP_DBL, FF_SMP_U8P, FF_SMP_S16P, FF_SMP_S32P, FF_SMP_FLTP, FF_SMP_DBLP };
++
++typedef struct {
++    const AVCodec *(*find_decoder_by_name)(const char *);
++    AVCodecContext *(*alloc_context3)(const AVCodec *);
++    void (*free_context)(AVCodecContext **);
++    int (*open2)(AVCodecContext *, const AVCodec *, void **);
++    int (*send_packet)(AVCodecContext *, const AVPacket *);
++    int (*receive_frame)(AVCodecContext *, AVFrame *);
++    void (*flush_buffers)(AVCodecContext *);
++    AVPacket *(*packet_alloc)(void);
++    void (*packet_free)(AVPacket **);
++    AVCodecParameters *(*parameters_alloc)(void);
++    void (*parameters_free)(AVCodecParameters **);
++    int (*parameters_to_context)(AVCodecContext *, const AVCodecParameters *);
++    AVFrame *(*frame_alloc)(void);
++    void (*frame_free)(AVFrame **);
++    void (*frame_unref)(AVFrame *);
++    void *(*malloc_)(size_t);
++    int (*opt_set_int)(void *, const char *, int64_t, int);
++    int (*opt_get_int)(void *, const char *, int, int64_t *);
++    int (*opt_get_chlayout)(void *, const char *, int, void *);   // NULL before FFmpeg 5.1
++    unsigned avcodec_version;
++} ff_api;
++
++// The loaded API, or NULL (no FFmpeg on this system: logged once)
++const ff_api *ff_get(void);
++// A decoder for the first of the names this FFmpeg has (e.g. "h264", "libopenh264"); *which gets its name
++const AVCodec *ff_decoder(const ff_api *f, const char *const *names, const char **which);
 diff --git a/dm/host/plat/front_linux.c b/dm/host/plat/front_linux.c
 new file mode 100644
-index 00000000..302ab698
+index 00000000..862393cf
 --- /dev/null
 +++ b/dm/host/plat/front_linux.c
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,76 @@
 +// Host front end, Linux: an X11 window (front_x11.c) that the Vulkan replay presents to; the guest runs on
 +// the calling thread while a pump thread reads the window's events and updates the in-game menu's HUD.
 +#include "../dm.h"
@@ -862,9 +1231,13 @@ index 00000000..302ab698
 +    if (title && !g_progress_logged) { g_progress_logged = 1; LOG("front: progress \"%s\" %ld/%ld", title, done, total); }
 +}
 +
++// The keyboard applet's text: the in-game menu's text box over the game, with Steam's on-screen keyboard under Steam (menu_linux.c menu_text_input).
++// The sub line (the game's text check message, when it refused the last text) wins over the guide. Without a window there is no box: -1
++extern int g_swkbd_min_chars, g_swkbd_numeric_max;   // hle_swkbd.c: this input's minimum length; a quantity box (digits only)
 +int front_text_input(const char *title, const char *sub, const char *guide, const char *initial, int max_chars, char *out, int out_cap) {
-+    (void)title; (void)sub; (void)guide; (void)initial; (void)max_chars; (void)out; (void)out_cap;
-+    return -1;
++    if (!front_x11_window_handle()) return -1;
++    const char *line = sub && *sub ? sub : guide;
++    return menu_text_input(title, line, initial, max_chars, g_swkbd_min_chars > 0 ? g_swkbd_min_chars : 0, g_swkbd_numeric_max >= 0, out, out_cap);
 +}
 +
 +int front_user_select(const char *const *names, const int *offered, int n, int def) {
@@ -880,10 +1253,10 @@ index 00000000..302ab698
 +void front_save_failed(int err) { LOG("front: save failed (errno %d), the commit is refused and the previous save stays", err); }
 diff --git a/dm/host/plat/front_x11.c b/dm/host/plat/front_x11.c
 new file mode 100644
-index 00000000..0781dc1d
+index 00000000..55e74aeb
 --- /dev/null
 +++ b/dm/host/plat/front_x11.c
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,254 @@
 +// The Linux window: X11 through libX11 loaded with dlopen (no X11 headers on the device). The window is the
 +// ANativeWindow the Vulkan replay presents to: vka_present.c creates a VK_KHR_xlib_surface from its dpy/window
 +// when it sees one (see the PLAT_LINUX branch there). Keyboard: arrows / WASD move, Space = A, K = B,
@@ -928,6 +1301,7 @@ index 00000000..0781dc1d
 +    int (*XDisplayHeight)(Display *, int);
 +    int (*XSelectInput)(Display *, Window, long);
 +    KeySym (*XLookupKeysym)(struct xkey *, int);
++    int (*XLookupString)(struct xkey *, char *, int, KeySym *, void *);   // the key with its modifiers (Shift, the layout): the text box's characters
 +    int (*XSetInputFocus)(Display *, Window, int, unsigned long);
 +    int (*XSetErrorHandler)(int (*)(Display *, void *));
 +    int (*XGrabKeyboard)(Display *, Window, int, int, int, unsigned long);
@@ -968,6 +1342,18 @@ index 00000000..0781dc1d
 +static void key_event(const struct xkey *ev, int down) {
 +    if (!x.XLookupKeysym) return;
 +    KeySym ks = x.XLookupKeysym((struct xkey *)ev, 0);
++    if (menu_text_active()) {   // the keyboard applet's text box (menu_linux.c): every key is text or its editing; Steam's on-screen keyboard types here too
++        if (down) {
++            char buf[16] = ""; KeySym full = ks; unsigned cp = 0;
++            int n = x.XLookupString ? x.XLookupString((struct xkey *)ev, buf, (int)sizeof buf - 1, &full, NULL) : 0;
++            if (full >= 0x1000100 && full <= 0x110ffff) cp = (unsigned)(full - 0x1000000);   // a Unicode keysym
++            else if (n == 1 && (unsigned char)buf[0] >= 0x20 && (unsigned char)buf[0] != 0x7f) cp = (unsigned char)buf[0];   // Latin-1 (XLookupString's encoding)
++            else if (full >= 0x20 && full <= 0xff) cp = (unsigned)full;
++            menu_text_key((unsigned long)full, cp);
++        }
++        g_kbtn = 0; memset(g_dir, 0, sizeof g_dir); key_publish();
++        return;
++    }
 +    if (menu_key((unsigned long)ks, down)) {   // the in-game menu has the keyboard (F1 opens/closes it)
 +        g_kbtn = 0; memset(g_dir, 0, sizeof g_dir); key_publish();   // the game's keyboard state goes neutral
 +        return;
@@ -1012,6 +1398,7 @@ index 00000000..0781dc1d
 +    XL(XOpenDisplay); XL(XCreateSimpleWindow); XL(XMapWindow); XL(XStoreName); XL(XFlush); XL(XDestroyWindow);
 +    XL(XPending); XL(XNextEvent); XL(XDefaultScreen); XL(XRootWindow); XL(XDisplayWidth); XL(XDisplayHeight); XL(XSelectInput);
 +    x.XLookupKeysym = dlsym(x.lib, "XLookupKeysym");
++    x.XLookupString = dlsym(x.lib, "XLookupString");
 +    x.XSetInputFocus = dlsym(x.lib, "XSetInputFocus");
 +    x.XSetErrorHandler = dlsym(x.lib, "XSetErrorHandler");
 +    x.XInternAtom = dlsym(x.lib, "XInternAtom");
@@ -1148,10 +1535,10 @@ index 00000000..e1ea7d83
 +void front_x11_set_fullscreen(int on);                 // EWMH fullscreen (live; the present recreates the swapchain)
 diff --git a/dm/host/plat/input_linux.c b/dm/host/plat/input_linux.c
 new file mode 100644
-index 00000000..40a79c7a
+index 00000000..1ef2cebf
 --- /dev/null
 +++ b/dm/host/plat/input_linux.c
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,567 @@
 +// Linux input: whatever controllers the system shows, read from evdev, as the Android launcher does (input_android.c). Nothing is
 +// specific to a device: the host takes what Pocknix, Armada or another system and the player's choices present, and acts on it.
 +//   Buttons and sticks. In Steam's Game Mode, Steam reads every controller it supports (through InputPlumber on the handhelds, in
@@ -1171,7 +1558,8 @@ index 00000000..40a79c7a
 +//     parent), or, with Steam's pads (which carry no motion and name no device), to the players in order. Converted to the Switch frame
 +//     (motion_fusion.h: x right, y away from the player, z out of the face, acceleration the direction of gravity) and given to the game
 +//     through dm_motion_set_hid. The evdev convention: x right, y out of the face, z toward the player, acceleration the specific force.
-+// The pads report Nintendo-layout buttons by position (BTN_SOUTH is the bottom "B"); the triggers are axes (ABS_Z / ABS_RZ) and the
++// Buttons go by position: the bottom face button is the Switch's B, the right one A, the left one Y, the top one X (xpad's codes for the left / top
++// buttons are told from the kernel document's: src_of); DM_PAD_MAP remaps them (map_load). The triggers are axes (ABS_Z / ABS_RZ) or keys, the
 +// D-pad is BTN_DPAD_* or a hat. DM_PAD_EVDEV=<node> takes that node only, as player 1; DM_PAD_STEAM=0 ignores Steam's pads (the raw
 +// controllers are the players then); DM_PAD_LOG=1 logs every change. DM_MOTION_INVERT=h / v / hv inverts the motion sideways / up and down.
 +#ifndef _GNU_SOURCE
@@ -1186,8 +1574,10 @@ index 00000000..40a79c7a
 +#include <math.h>
 +#include <poll.h>
 +#include <pthread.h>
++#include <stdatomic.h>
 +#include <stdlib.h>
 +#include <sys/ioctl.h>
++#include <sys/stat.h>
 +#include <time.h>
 +#include <unistd.h>
 +#include <linux/input.h>
@@ -1205,7 +1595,10 @@ index 00000000..40a79c7a
 +    int kind;               // K_RAW or K_STEAM (Steam Input's virtual pad)
 +    char path[32], name[128], uniq[64], parent[256];
 +    int ff, ff_id;          // FF_RUMBLE supported; the uploaded effect (-1: none yet)
-+    uint64_t btn; int32_t lx, ly, rx, ry; int zl, zr;
++    int vendor, product;    // USB ids (the in-game menu's controller detection)
++    int xbox_order;         // the face buttons' codes as xpad sends them (BTN_X 0x133 is the left one); else as the kernel's gamepad document (BTN_NORTH 0x133 the top one)
++    uint32_t src;           // the physical buttons down (SRC_*)
++    uint64_t btn; int32_t lx, ly, rx, ry; int zl, zr;   // btn: the Switch buttons (through the map); the sticks as read (the dead zone is applied when published)
 +    struct { int min, max; } abs[64];
 +    struct { uint64_t b; int32_t lx, ly, rx, ry; int valid; } last;
 +} pad_t;
@@ -1225,6 +1618,53 @@ index 00000000..40a79c7a
 +
 +static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
 +
++// ---------------------------------------------------------------- the physical buttons and the button map (DM_PAD_MAP)
++// The physical buttons by position, named as Android names them (the launcher's Button mapping uses the same spec): BUTTON_A the bottom face button,
++// BUTTON_B the right one, BUTTON_X the left one, BUTTON_Y the top one (an Xbox pad's labels), the shoulders, the triggers, Select / Start, the stick clicks, the D-pad.
++// The default map puts the Switch's buttons on the same positions (bottom B, right A, left Y, top X); DM_PAD_MAP="BUTTON_A=A,BUTTON_B=B,..." changes the ones it
++// names (NONE: that button does nothing), as the builder's Settings › Controls › Button mapping writes it.
++enum { SRC_A, SRC_B, SRC_X, SRC_Y, SRC_L1, SRC_R1, SRC_L2, SRC_R2, SRC_SELECT, SRC_START, SRC_THUMBL, SRC_THUMBR, SRC_UP, SRC_DOWN, SRC_LEFT, SRC_RIGHT, SRC_N };
++static const char *const SRC_NAME[SRC_N] = {"BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "BUTTON_L2", "BUTTON_R2",
++    "BUTTON_SELECT", "BUTTON_START", "BUTTON_THUMBL", "BUTTON_THUMBR", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT"};
++static const struct { const char *name; uint64_t bit; } SW_BTN[] = {
++    {"A", DM_BTN_A}, {"B", DM_BTN_B}, {"X", DM_BTN_X}, {"Y", DM_BTN_Y}, {"L", DM_BTN_L}, {"R", DM_BTN_R}, {"ZL", DM_BTN_ZL}, {"ZR", DM_BTN_ZR},
++    {"LS", DM_BTN_LS}, {"RS", DM_BTN_RS}, {"PLUS", DM_BTN_PLUS}, {"MINUS", DM_BTN_MINUS},
++    {"UP", DM_BTN_UP}, {"DOWN", DM_BTN_DOWN}, {"LEFT", DM_BTN_LEFT}, {"RIGHT", DM_BTN_RIGHT}, {"NONE", 0},
++};
++static const uint64_t MAP_DEFAULT[SRC_N] = {DM_BTN_B, DM_BTN_A, DM_BTN_Y, DM_BTN_X, DM_BTN_L, DM_BTN_R, DM_BTN_ZL, DM_BTN_ZR,
++    DM_BTN_MINUS, DM_BTN_PLUS, DM_BTN_LS, DM_BTN_RS, DM_BTN_UP, DM_BTN_DOWN, DM_BTN_LEFT, DM_BTN_RIGHT};
++static uint64_t g_map[SRC_N] = {DM_BTN_B, DM_BTN_A, DM_BTN_Y, DM_BTN_X, DM_BTN_L, DM_BTN_R, DM_BTN_ZL, DM_BTN_ZR,
++    DM_BTN_MINUS, DM_BTN_PLUS, DM_BTN_LS, DM_BTN_RS, DM_BTN_UP, DM_BTN_DOWN, DM_BTN_LEFT, DM_BTN_RIGHT};
++// The in-game menu's button mapping (menu_linux.c): it reads player 1's physical buttons (to take the next one pressed) and the controller it is,
++// and hands a new map over (applied by the reader, under its lock, at its next turn: the menu runs under its own lock, inside publish)
++static _Atomic uint32_t g_p1_src; static _Atomic int g_p1_vendor, g_p1_product; static char g_p1_name[128]; static const void *g_p1_dev;
++static pthread_mutex_t g_map_mu = PTHREAD_MUTEX_INITIALIZER; static char g_map_next[600]; static _Atomic int g_map_new;
++uint32_t input_p1_src(void) { return atomic_load(&g_p1_src); }
++int input_p1_info(char *name, size_t n, int *vendor, int *product) {
++    pthread_mutex_lock(&g_map_mu); snprintf(name, n, "%s", g_p1_name); pthread_mutex_unlock(&g_map_mu);
++    *vendor = atomic_load(&g_p1_vendor); *product = atomic_load(&g_p1_product);
++    return name[0] != 0;
++}
++void input_map_set(const char *spec) {
++    pthread_mutex_lock(&g_map_mu); snprintf(g_map_next, sizeof g_map_next, "%s", spec ? spec : ""); pthread_mutex_unlock(&g_map_mu);
++    atomic_store(&g_map_new, 1);
++}
++static void map_parse(const char *e) {   // over the default: "" is the default (by position)
++    memcpy(g_map, MAP_DEFAULT, sizeof g_map);
++    if (!e || !*e) { LOG("input: button map: the default (by position)"); return; }
++    char spec[600]; snprintf(spec, sizeof spec, "%s", e);
++    int n = 0;
++    for (char *save = NULL, *tok = strtok_r(spec, ", ", &save); tok; tok = strtok_r(NULL, ", ", &save)) {
++        char *eq = strchr(tok, '='); int s = -1, b = -1;
++        if (eq) { *eq = 0; for (int i = 0; i < SRC_N; i++) if (!strcasecmp(tok, SRC_NAME[i])) s = i;
++                  for (unsigned i = 0; i < sizeof SW_BTN / sizeof *SW_BTN; i++) if (!strcasecmp(eq + 1, SW_BTN[i].name)) b = (int)i; }
++        if (s < 0 || b < 0) { LOG("[RED] input: DM_PAD_MAP: \"%s%s%s\" is not <BUTTON_A..DPAD_RIGHT>=<A..RIGHT or NONE>: left out", tok, eq ? "=" : "", eq ? eq + 1 : ""); continue; }
++        g_map[s] = SW_BTN[b].bit; n++;
++    }
++    LOG("input: DM_PAD_MAP %s: %d button(s) mapped", e, n);
++}
++static void map_load(void) { const char *e = getenv("DM_PAD_MAP"); if (e && *e) map_parse(e); }
++
 +// ---------------------------------------------------------------- players
 +static uint32_t players_mask(void) { uint32_t m = 0; for (int i = 0; i < MAXPADS; i++) if (g_pads[i].fd >= 0 && g_pads[i].player >= 0) m |= 1u << g_pads[i].player; return m; }
 +static int free_player(void) { uint32_t m = players_mask(); for (int p = 0; p < DM_PLAYERS; p++) if (!(m >> p & 1)) return p; return -1; }
@@ -1236,11 +1676,18 @@ index 00000000..40a79c7a
 +static void players_publish(void) { dm_pad_players(players_mask()); }
 +
 +// ---------------------------------------------------------------- a pad's state to the game
++static void stick(int32_t *x, int32_t *y);
 +static void publish(pad_t *d) {
 +    if (d->player < 0) return;
 +    uint64_t b = d->btn;
 +    int32_t lx = d->lx, ly = d->ly, rx = d->rx, ry = d->ry;
++    stick(&lx, &ly); stick(&rx, &ry);   // on a copy: the values as read stay for the next event
 +    if (d->player == 0) {
++        atomic_store(&g_p1_src, d->src);   // the menu's button mapping reads the physical buttons
++        if (g_p1_dev != (const void *)d) {
++            g_p1_dev = d; atomic_store(&g_p1_vendor, d->vendor); atomic_store(&g_p1_product, d->product);
++            pthread_mutex_lock(&g_map_mu); snprintf(g_p1_name, sizeof g_p1_name, "%s", d->name); pthread_mutex_unlock(&g_map_mu);
++        }
 +        int r = menu_pad(b, lx, ly, rx, ry);   // the in-game menu takes Start+Select and, while open, player 1's pad
 +        if (r == 1) return;
 +        if (r == 3) b &= ~(uint64_t)(DM_BTN_PLUS | DM_BTN_MINUS);
@@ -1252,10 +1699,15 @@ index 00000000..40a79c7a
 +    if (g_log) LOG("pad %d (%s): buttons %#llx l %d,%d r %d,%d", d->player + 1, d->name, (unsigned long long)b, lx, ly, rx, ry);
 +}
 +static void motion_assign(void);
-+static void set_btn(pad_t *d, uint64_t bit, int down) {
-+    uint64_t o = d->btn;
-+    if (down) d->btn |= bit; else d->btn &= ~bit;
-+    if (o == d->btn) return;
++// a physical button up or down: the Switch buttons through the map
++static void set_src(pad_t *d, int s, int down) {
++    uint32_t o = d->src;
++    if (down) d->src |= 1u << s; else d->src &= ~(1u << s);
++    if (o == d->src) return;
++    uint64_t b = 0;
++    for (int i = 0; i < SRC_N; i++) if (d->src >> i & 1) b |= g_map[i];
++    if (b == d->btn) return;
++    d->btn = b;
 +    if (d->player < 0 && down) {   // let go of by the game: a button takes a player again
 +        int p = free_player(); if (p < 0) return;
 +        d->player = p; d->last.valid = 0; players_publish(); if (d->ff) dm_haptics_route(p, 1); motion_assign();
@@ -1279,10 +1731,10 @@ index 00000000..40a79c7a
 +    double s = (sqrt(r) - 0.12) / (0.92 - 0.12) / sqrt(r);
 +    *x = (int32_t)(fx * s * 32767.0); *y = (int32_t)(fy * s * 32767.0);
 +}
-+static void trigger_event(pad_t *d, int code, uint64_t bit, int *on, int v) {
++static void trigger_event(pad_t *d, int code, int s, int *on, int v) {
 +    int hi = d->abs[code & 63].max, lo = d->abs[code & 63].min, span = hi - lo > 0 ? hi - lo : 1;
-+    if (!*on && v - lo > span / 6) { *on = 1; set_btn(d, bit, 1); }        // press past 1/6
-+    else if (*on && v - lo < span / 12) { *on = 0; set_btn(d, bit, 0); }   // release below 1/12
++    if (!*on && v - lo > span / 6) { *on = 1; set_src(d, s, 1); }        // press past 1/6
++    else if (*on && v - lo < span / 12) { *on = 0; set_src(d, s, 0); }   // release below 1/12
 +}
 +static void abs_event(pad_t *d, const struct input_event *ev) {
 +    switch (ev->code) {
@@ -1290,28 +1742,42 @@ index 00000000..40a79c7a
 +        case ABS_Y: d->ly = -scale_abs(d, ABS_Y, ev->value); break;   // evdev: down is positive; the pad wants up positive
 +        case ABS_RX: d->rx = scale_abs(d, ABS_RX, ev->value); break;
 +        case ABS_RY: d->ry = -scale_abs(d, ABS_RY, ev->value); break;
-+        case ABS_HAT0X: set_btn(d, DM_BTN_LEFT, ev->value < 0); set_btn(d, DM_BTN_RIGHT, ev->value > 0); break;
-+        case ABS_HAT0Y: set_btn(d, DM_BTN_UP, ev->value < 0); set_btn(d, DM_BTN_DOWN, ev->value > 0); break;
-+        case ABS_Z: trigger_event(d, ABS_Z, DM_BTN_ZL, &d->zl, ev->value); break;
-+        case ABS_RZ: trigger_event(d, ABS_RZ, DM_BTN_ZR, &d->zr, ev->value); break;
++        case ABS_HAT0X: set_src(d, SRC_LEFT, ev->value < 0); set_src(d, SRC_RIGHT, ev->value > 0); break;
++        case ABS_HAT0Y: set_src(d, SRC_UP, ev->value < 0); set_src(d, SRC_DOWN, ev->value > 0); break;
++        case ABS_Z: trigger_event(d, ABS_Z, SRC_L2, &d->zl, ev->value); break;
++        case ABS_RZ: trigger_event(d, ABS_RZ, SRC_R2, &d->zr, ev->value); break;
 +        default: return;
 +    }
 +}
-+// Nintendo labels by position: the bottom button is B, the right one is A, the top one is X, the left one is Y
-+static const struct { int code; uint64_t bit; } KEYMAP[] = {
-+    {BTN_SOUTH, DM_BTN_B}, {BTN_EAST, DM_BTN_A}, {BTN_NORTH, DM_BTN_X}, {BTN_WEST, DM_BTN_Y},
-+    {BTN_TL, DM_BTN_L}, {BTN_TR, DM_BTN_R}, {BTN_TL2, DM_BTN_ZL}, {BTN_TR2, DM_BTN_ZR},
-+    {BTN_SELECT, DM_BTN_MINUS}, {BTN_START, DM_BTN_PLUS},
-+    {BTN_THUMBL, DM_BTN_LS}, {BTN_THUMBR, DM_BTN_RS},
-+    {BTN_DPAD_LEFT, DM_BTN_LEFT}, {BTN_DPAD_RIGHT, DM_BTN_RIGHT},
-+    {BTN_DPAD_UP, DM_BTN_UP}, {BTN_DPAD_DOWN, DM_BTN_DOWN},
-+};
++// A key code to its physical button. BTN_SOUTH / BTN_EAST are the bottom and right face buttons everywhere; 0x133 / 0x134 differ: the kernel's
++// gamepad document makes them BTN_NORTH (top) / BTN_WEST (left), as hid-playstation, hid-nintendo and hid-sony send them, but xpad sends an Xbox pad's
++// X (left) as BTN_X (0x133) and Y (top) as BTN_Y (0x134), and every pad that speaks as an Xbox one does the same: Steam Input's, InputPlumber's
++// Xbox targets (pad_add: xbox_order)
++static int src_of(const pad_t *d, int code) {
++    switch (code) {
++        case BTN_SOUTH: return SRC_A;
++        case BTN_EAST: return SRC_B;
++        case 0x133: return d->xbox_order ? SRC_X : SRC_Y;
++        case 0x134: return d->xbox_order ? SRC_Y : SRC_X;
++        case BTN_TL: return SRC_L1;
++        case BTN_TR: return SRC_R1;
++        case BTN_TL2: return SRC_L2;
++        case BTN_TR2: return SRC_R2;
++        case BTN_SELECT: return SRC_SELECT;
++        case BTN_START: return SRC_START;
++        case BTN_THUMBL: return SRC_THUMBL;
++        case BTN_THUMBR: return SRC_THUMBR;
++        case BTN_DPAD_UP: return SRC_UP;
++        case BTN_DPAD_DOWN: return SRC_DOWN;
++        case BTN_DPAD_LEFT: return SRC_LEFT;
++        case BTN_DPAD_RIGHT: return SRC_RIGHT;
++        default: return -1;
++    }
++}
 +static void pad_event(pad_t *d, const struct input_event *ev) {
-+    if (ev->type == EV_KEY) {
-+        if (ev->code == BTN_MODE) return;
-+        for (unsigned i = 0; i < sizeof KEYMAP / sizeof *KEYMAP; i++) if (KEYMAP[i].code == ev->code) { set_btn(d, KEYMAP[i].bit, ev->value != 0); break; }
-+    } else if (ev->type == EV_ABS) abs_event(d, ev);
-+    else if (ev->type == EV_SYN) { stick(&d->lx, &d->ly); stick(&d->rx, &d->ry); publish(d); }
++    if (ev->type == EV_KEY) { int s = src_of(d, ev->code); if (s >= 0) set_src(d, s, ev->value != 0); }
++    else if (ev->type == EV_ABS) abs_event(d, ev);
++    else if (ev->type == EV_SYN) publish(d);
 +}
 +
 +// ---------------------------------------------------------------- motion devices
@@ -1373,7 +1839,7 @@ index 00000000..40a79c7a
 +// ---------------------------------------------------------------- finding devices
 +#define TEST(bits, n) ((bits)[(n) / 8] & (1 << ((n) % 8)))
 +enum { DEV_NONE, DEV_PAD, DEV_MOTION };
-+typedef struct { int fd, type, kind, ff, vendor; char name[128], uniq[64], parent[256]; } probe_t;
++typedef struct { int fd, type, kind, ff, vendor, product; char name[128], uniq[64], parent[256]; } probe_t;
 +// The device's identity: its name, uniq (a controller's address) and the HID device above it (the same for a controller's pad and motion devices)
 +static void identity(int fd, const char *path, probe_t *r) {
 +    r->name[0] = r->uniq[0] = r->parent[0] = 0;
@@ -1400,6 +1866,7 @@ index 00000000..40a79c7a
 +        r->type = DEV_PAD;
 +        struct input_id id; memset(&id, 0, sizeof id); ioctl(fd, EVIOCGID, &id);
 +        r->kind = id.vendor == 0x28de && id.product == 0x11ff ? K_STEAM : K_RAW;   // Steam Input's virtual pad
++        r->vendor = id.vendor; r->product = id.product;
 +        r->ff = TEST(evb, EV_FF) && ioctl(fd, EVIOCGBIT(EV_FF, sizeof ffb), ffb) >= 0 && TEST(ffb, FF_RUMBLE) && (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY;
 +    }
 +    r->fd = fd;
@@ -1416,9 +1883,11 @@ index 00000000..40a79c7a
 +    int p = free_player();
 +    if (s < 0 || p < 0) { close(r->fd); static int told; if (!told++) LOG("[RED] input: more than %d controllers: \"%s\" left out", DM_PLAYERS, r->name); return; }
 +    pad_t *d = &g_pads[s];
-+    memset(d, 0, sizeof *d); d->fd = r->fd; d->player = p; d->kind = r->kind; d->ff = r->ff; d->ff_id = -1;
++    memset(d, 0, sizeof *d); d->fd = r->fd; d->player = p; d->kind = r->kind; d->ff = r->ff; d->ff_id = -1; d->vendor = r->vendor; d->product = r->product;
 +    snprintf(d->path, sizeof d->path, "%s", path); snprintf(d->name, sizeof d->name, "%s", r->name);
 +    snprintf(d->uniq, sizeof d->uniq, "%s", r->uniq); snprintf(d->parent, sizeof d->parent, "%s", r->parent);
++    // xpad's face button codes: Microsoft's pads and every pad that speaks as one (Steam Input's, InputPlumber's Xbox targets, Valve's own)
++    d->xbox_order = r->vendor == 0x045e || r->vendor == 0x28de || strstr(r->name, "X-Box") || strstr(r->name, "Xbox") || strstr(r->name, "XBOX");
 +    static const int codes[] = {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y};
 +    for (unsigned i = 0; i < sizeof codes / sizeof *codes; i++) {
 +        struct input_absinfo ai;
@@ -1467,14 +1936,23 @@ index 00000000..40a79c7a
 +        else { if (r.fd >= 0) close(r.fd); static int told; if (!told++) LOG("[RED] input: DM_PAD_EVDEV=%s is not a readable gamepad (%s)", g_want, strerror(errno)); }
 +        return;
 +    }
++    // Opening an input node is slow on some kernels (24..55 ms each on the AYN Odin 2: the power key, the haptics, the touch panel, the jacks), and this scan runs every
++    // second under the lock the reader holds while it reads: probing every node again stalled the controllers for 250 ms each second (a D-pad press "stuck", a late
++    // stick). A node found to be no controller is remembered by its device number and change time and probed again only when it changes; a raw controller set
++    // aside for Steam's pads is probed again only once Steam's pads are gone
++    static struct { dev_t rdev; struct timespec ct; int state; } seen[64];   // state 1: no controller; 2: a raw controller Steam's pads stand for
 +    probe_t found[64]; char paths[64][32]; int nf = 0, steam = 0;
 +    for (int i = 0; i < 64; i++) {
 +        char path[32]; snprintf(path, sizeof path, "/dev/input/event%d", i);
-+        if (access(path, F_OK)) continue;
++        struct stat st; if (stat(path, &st)) { seen[i].state = 0; continue; }
 +        if (known(path)) { for (int k = 0; k < MAXPADS; k++) if (g_pads[k].fd >= 0 && g_pads[k].kind == K_STEAM && !strcmp(g_pads[k].path, path)) steam = 1; continue; }
++        int same = seen[i].state && seen[i].rdev == st.st_rdev && seen[i].ct.tv_sec == st.st_ctim.tv_sec && seen[i].ct.tv_nsec == st.st_ctim.tv_nsec;
++        if (same && (seen[i].state == 1 || (seen[i].state == 2 && g_steam))) continue;
++        seen[i].state = 0; seen[i].rdev = st.st_rdev; seen[i].ct = st.st_ctim;
 +        probe_t r; int t = probe(path, &r);
-+        if (t == DEV_NONE) continue;
-+        if (t == DEV_PAD && r.kind == K_STEAM) { if (!g_steam_ok) { close(r.fd); continue; } steam = 1; }
++        if (t == DEV_NONE) { seen[i].state = 1; continue; }
++        if (t == DEV_PAD && r.kind == K_STEAM) { if (!g_steam_ok) { close(r.fd); seen[i].state = 1; continue; } steam = 1; }
++        if (t == DEV_PAD && r.kind == K_RAW) seen[i].state = 2;   // forgotten when it is taken (known() then) or when Steam's pads go
 +        found[nf] = r; snprintf(paths[nf], sizeof paths[0], "%s", path); nf++;
 +    }
 +    if (steam != g_steam) {
@@ -1557,7 +2035,7 @@ index 00000000..40a79c7a
 +        players_publish(); motion_assign();
 +        LOG("input: players %d and %d swap controllers (the game)", a + 1, b + 1);
 +    } else if (op == DM_PAD_DISCONNECT && a >= 0 && a < DM_PLAYERS) {
-+        for (int i = 0; i < MAXPADS; i++) if (g_pads[i].fd >= 0 && g_pads[i].player == a) { g_pads[i].player = -1; g_pads[i].btn = 0; }
++        for (int i = 0; i < MAXPADS; i++) if (g_pads[i].fd >= 0 && g_pads[i].player == a) { g_pads[i].player = -1; g_pads[i].btn = 0; g_pads[i].src = 0; }
 +        player_clear(a); players_publish(); motion_assign();
 +        LOG("input: player %d's controller let go of (the game); a button takes it back", a + 1);
 +    }
@@ -1577,7 +2055,19 @@ index 00000000..40a79c7a
 +        for (int i = 0; i < MAXMOT; i++) if (g_mot[i].fd >= 0) { pf[n].fd = g_mot[i].fd; pf[n].events = POLLIN; pf[n].revents = 0; idx[n++] = MAXPADS + i; }
 +        pthread_mutex_unlock(&g_mu);
 +        if (!n) { usleep(200000); continue; }
-+        if (poll(pf, (nfds_t)n, 200) <= 0) continue;
++        int pr = poll(pf, (nfds_t)n, 100);
++        if (atomic_exchange(&g_map_new, 0)) {   // a map from the in-game menu: every pad's buttons again through it
++            char sp[600]; pthread_mutex_lock(&g_map_mu); snprintf(sp, sizeof sp, "%s", g_map_next); pthread_mutex_unlock(&g_map_mu);
++            pthread_mutex_lock(&g_mu);
++            map_parse(sp);
++            for (int i = 0; i < MAXPADS; i++) {
++                pad_t *d = &g_pads[i]; if (d->fd < 0) continue;
++                uint64_t b = 0; for (int k = 0; k < SRC_N; k++) if (d->src >> k & 1) b |= g_map[k];
++                d->btn = b; publish(d);
++            }
++            pthread_mutex_unlock(&g_mu);
++        }
++        if (pr <= 0) continue;
 +        pthread_mutex_lock(&g_mu);
 +        for (int k = 0; k < n; k++) {
 +            int is_mot = idx[k] >= MAXPADS;
@@ -1603,6 +2093,7 @@ index 00000000..40a79c7a
 +    g_want = getenv("DM_PAD_EVDEV"); if (g_want && !*g_want) g_want = NULL;
 +    g_log = getenv("DM_PAD_LOG") != NULL;
 +    const char *st = getenv("DM_PAD_STEAM"); g_steam_ok = !st || atoi(st) != 0;
++    map_load();
 +    const char *iv = getenv("DM_MOTION_INVERT");
 +    if (iv && strcmp(iv, "none")) { g_inv_h = strchr(iv, 'h') != NULL; g_inv_v = strchr(iv, 'v') != NULL; }
 +    if (g_inv_h || g_inv_v) LOG("input: motion inverted:%s%s (DM_MOTION_INVERT)", g_inv_h ? " horizontal" : "", g_inv_v ? " vertical" : "");
@@ -1784,10 +2275,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..1e385837
+index 00000000..d8fed92c
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1014 @@
+@@ -0,0 +1,1396 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -1930,7 +2421,7 @@ index 00000000..1e385837
 +
 +// ---------------------------------------------------------------- the options
 +enum { K_HEAD, K_INI, K_ENV, K_INFO, K_ACT };
-+enum { I_FPS, I_FT, I_GPU, I_RES, I_FACE, I_STICK, I_TRIG, I_MENU, I_KEYB, A_RESTART, A_QUIT };
++enum { I_FPS, I_FT, I_GPU, I_RES, I_FACE, I_STICK, I_TRIG, I_MENU, I_KEYB, A_RESTART, A_QUIT, A_PADMAP };
 +// choices: "pt|en=value;..." ("" value = the default: unset); live: the host takes a change while running
 +typedef struct { int kind; const char *key, *pt, *en, *choices, *help_pt, *help_en; int live, id; } mopt;
 +#define HEAD(pt, en) {K_HEAD, NULL, pt, en, NULL, NULL, NULL, 0, 0}
@@ -1978,11 +2469,19 @@ index 00000000..1e385837
 +    {-1},
 +};
 +static const mopt TAB_CONTROLS[] = {
-+    HEAD("Controle", "Controller"),
-+    {K_ENV, "DM_RUMBLE", "Vibração", "Rumble", "Padrão|Default=;Não|Off=0", "Desliga a vibração do controle.", "Turns the controller's rumble off.", 0, 0},
-+    INFO(I_FACE, "Botões", "Face buttons", "A, B, X e Y como no Switch.", "A, B, X and Y as on the Switch."),
-+    INFO(I_STICK, "Analógicos", "Sticks", "Esquerdo move, direito controla a câmera.", "Left moves, right turns the camera."),
-+    INFO(I_TRIG, "Gatilhos", "Triggers", "ZL e ZR analógicos.", "ZL and ZR, analog."),
++    HEAD("Botões", "Buttons"),
++    {K_ACT, NULL, "Mapeamento de botões", "Button mapping", NULL, "Detectar o controle, mapear em sequência ou um botão por vez. Vale na hora, só neste jogo.",
++     "Detect the controller, map in sequence or one button at a time. Applies at once, this game only.", 1, A_PADMAP},
++    {K_ENV, "DM_XBOX_LABELS", "Rótulos de botões do Xbox", "Xbox button labels", DEF3, "Os ícones de botões do jogo com as letras do Xbox.", "The game's button prompts with Xbox letters.", 0, 0},
++    HEAD("Vibração", "Rumble"),
++    {K_ENV, "DM_RUMBLE", "Vibração", "Rumble", DEF3, "A vibração do controle neste jogo (Padrão: a do builder).", "The controller's rumble in this game (Default: the builder's).", 0, 0},
++    {K_ENV, "DM_RUMBLE_GAIN", "Intensidade da vibração", "Rumble strength", "Padrão|Default=;25%|25%=0.25;50%|50%=0.50;75%|75%=0.75;100%|100%=1.00;125%|125%=1.25;150%|150%=1.50;200%|200%=2.00",
++     "A força da vibração neste jogo.", "How strong the rumble is in this game.", 0, 0},
++    HEAD("Movimento", "Motion"),
++    {K_ENV, "DM_MOTION", "Movimento (giroscópio)", "Motion (gyro)", "Padrão|Default=;Não|Off=0;Quando houver|When there is one=1", "O giroscópio do controle neste jogo, quando ele tem um.", "The controller's gyro in this game, when it has one.", 0, 0},
++    {K_ENV, "DM_MOTION_INVERT", "Inverter giroscópio", "Invert gyro", "Padrão|Default=;Não|Off=none;Horizontal|Horizontal=h;Vertical|Vertical=v;Os dois|Both=hv",
++     "Inverte o giro para os lados, para cima e para baixo, ou os dois.", "Inverts turning sideways, up and down, or both.", 0, 0},
++    HEAD("Ajuda", "Help"),
 +    INFO(I_MENU, "Este menu", "This menu", "Start + Select abre e fecha este menu (F1 no teclado).", "Start + Select opens and closes this menu (F1 on a keyboard)."),
 +    INFO(I_KEYB, "Teclado", "Keyboard", "Setas/WASD movem, Espaço = A, K = B.", "Arrows/WASD move, Space = A, K = B."),
 +    {-1},
@@ -2322,6 +2821,209 @@ index 00000000..1e385837
 +
 +// an environment option changed: kept in game.env, set in this process's environment (a restart takes it along), and applied now
 +// where the host reads it while running
++static uint64_t now_ms(void);
++static int glyph(int x, int cy, const char *b);
++// ---------------------------------------------------------------- the button mapping (Controls › Button mapping)
++// As the builder's editor (Settings › Controls): the Switch's buttons, each with the controller button(s) that press it; above them, detect the
++// controller (and map it so the labels line up) and map in sequence; A on a button takes the next controller button pressed (a button that pressed
++// something else swaps with it). Applied at once (input_linux.c input_map_set) and kept in this game's game.env (DM_PAD_MAP), over the builder's.
++uint32_t input_p1_src(void); int input_p1_info(char *name, size_t n, int *vendor, int *product); void input_map_set(const char *spec);   // input_linux.c
++#define PM_N 16
++#define PM_SW_N 17
++#define PM_NONE 16
++static const char *const PM_SRC[PM_N] = {"BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "BUTTON_L2", "BUTTON_R2",
++    "BUTTON_SELECT", "BUTTON_START", "BUTTON_THUMBL", "BUTTON_THUMBR", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT"};
++static const char *const PM_SW[PM_SW_N] = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "LS", "RS", "PLUS", "MINUS", "UP", "DOWN", "LEFT", "RIGHT", "NONE"};
++static const int PM_POS[PM_N] = {1, 0, 3, 2, 4, 5, 6, 7, 11, 10, 8, 9, 12, 13, 14, 15};   // by position (the host's default)
++static const int PM_LAB[PM_N] = {0, 1, 2, 3, 4, 5, 6, 7, 11, 10, 8, 9, 12, 13, 14, 15};   // by label (an Xbox pad's A is the Switch's A)
++static const int PM_PS[PM_N] = {0, 1, 3, 2, 4, 5, 6, 7, 11, 10, 8, 9, 12, 13, 14, 15};    // PlayStation: Cross (bottom) is A, which confirms; Circle B; Square Y, Triangle X
++enum { PRE_XBOX, PRE_PS, PRE_NIN, PRE_N };   // the presets, as the builder's: Xbox, PlayStation, Nintendo (the Switch's positions: the host's default)
++static const int *const PM_PRESET[PRE_N] = {PM_LAB, PM_PS, PM_POS};
++static int pm_kind_m(const int *m) { for (int k = 0; k < PRE_N; k++) if (!memcmp(m, PM_PRESET[k], sizeof(int) * PM_N)) return k; return PRE_N; }
++static const int PM_ROWS[PM_N] = {0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 8, 9, 12, 13, 14, 15};  // the Switch buttons in list order
++static const char *pm_src_label(int i) {
++    static const char *const pt[PM_N] = {"A (embaixo)", "B (direita)", "X (esquerda)", "Y (em cima)", "LB / L1", "RB / R1", "LT / L2", "RT / R2",
++        "View / Select", "Menu / Start", "Analógico esq. (clique)", "Analógico dir. (clique)", "Direcional cima", "Direcional baixo", "Direcional esquerda", "Direcional direita"};
++    static const char *const en[PM_N] = {"A (bottom)", "B (right)", "X (left)", "Y (top)", "LB / L1", "RB / R1", "LT / L2", "RT / R2",
++        "View / Select", "Menu / Start", "Left stick (click)", "Right stick (click)", "D-pad up", "D-pad down", "D-pad left", "D-pad right"};
++    return g_en ? en[i] : pt[i];
++}
++static const char *pm_sw_label(int k) {
++    static const char *const pt[PM_SW_N] = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "Clique do analógico L", "Clique do analógico R", "+ (Plus)", "- (Minus)",
++        "Direcional cima", "Direcional baixo", "Direcional esquerda", "Direcional direita", "Nada"};
++    static const char *const en[PM_SW_N] = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "L stick click", "R stick click", "+ (Plus)", "- (Minus)",
++        "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Nothing"};
++    return g_en ? en[k] : pt[k];
++}
++static void pm_parse(const char *spec, int *m) {
++    memcpy(m, PM_POS, sizeof PM_POS);
++    char s[600]; snprintf(s, sizeof s, "%s", spec ? spec : "");
++    for (char *sv = NULL, *t = strtok_r(s, ", '", &sv); t; t = strtok_r(NULL, ", '", &sv)) {
++        char *eq = strchr(t, '='); if (!eq) continue; *eq = 0;
++        for (int i = 0; i < PM_N; i++) if (!strcasecmp(t, PM_SRC[i])) for (int k = 0; k < PM_SW_N; k++) if (!strcasecmp(eq + 1, PM_SW[k])) m[i] = k;
++    }
++}
++static void pm_spec(const int *m, char *out, size_t n) {   // only what differs from the default
++    out[0] = 0; size_t o = 0;
++    for (int i = 0; i < PM_N; i++) if (m[i] != PM_POS[i]) o += (size_t)snprintf(out + o, o < n ? n - o : 0, "%s%s=%s", o ? "," : "", PM_SRC[i], PM_SW[m[i]]);
++}
++static void pm_assign(int *m, int p, int k) {   // physical p presses k; whatever pressed k before takes p's old button
++    int old = m[p]; if (old == k) return;
++    for (int q = 0; q < PM_N; q++) if (q != p && m[q] == k) m[q] = old;
++    m[p] = k;
++}
++static void pm_global(char *out, size_t n) {   // the builder's (~/.config/peanuts/controls.env DM_PAD_MAP)
++    out[0] = 0; const char *h = getenv("HOME"); char p[600]; snprintf(p, sizeof p, "%s/.config/peanuts/controls.env", h ? h : ".");
++    FILE *f = fopen(p, "r"); if (!f) return;
++    char line[700]; while (fgets(line, sizeof line, f)) if (!strncmp(line, "DM_PAD_MAP=", 11)) { char *v = line + 11; v[strcspn(v, "\r\n")] = 0; size_t l = strlen(v); if (l >= 2 && v[0] == '\'') { v[l - 1] = 0; v++; } snprintf(out, n, "%s", v); }
++    fclose(f);
++}
++enum { PMR_AUTO, PMR_SEQ, PMR_GLOBAL, PMR_ACT_N };   // the rows above the buttons
++#define PM_LIST (PMR_ACT_N + PM_N)
++enum { PMP_NONE, PMP_AUTO, PMP_SEQ, PMP_ONE };
++#define PM_HOLD_MS 2000
++#define PM_WAIT_MS 8000
++static int g_pm, g_pm_sel, g_pm_top, g_pm_cur[PM_N], g_pm_old[PM_N], g_pm_pop, g_pm_step, g_pm_held = -1, g_pm_wait_up;
++static uint64_t g_pm_t0, g_pm_hold0; static char g_pm_note[160];
++static int pm_own(void) { return kv_get(g_env, g_nenv, "DM_PAD_MAP") != NULL; }   // this game has its own map
++static void pm_store(void) {   // apply now and keep for this game
++    char sp[600]; pm_spec(g_pm_cur, sp, sizeof sp);
++    char gl[600]; pm_global(gl, sizeof gl);
++    // "" is the host's default, but with the builder's own map set an empty value would fall back to it: write the default out then
++    env_put("DM_PAD_MAP", sp[0] ? sp : (gl[0] ? "BUTTON_A=B" : "BUTTON_A=B")); env_save();
++    input_map_set(sp); setenv("DM_PAD_MAP", sp, 1);
++    LOG("menu: button map %s (now, this game)", sp[0] ? sp : "(by position)");
++}
++static void pm_enter(void) {
++    const char *e = kv_get(g_env, g_nenv, "DM_PAD_MAP"); char gl[600] = "";
++    if (!e) { pm_global(gl, sizeof gl); e = gl; }
++    pm_parse(e, g_pm_cur); g_pm = 1; g_pm_sel = 0; g_pm_top = 0; g_pm_pop = PMP_NONE;
++}
++static int pm_kind(void) { return pm_kind_m(g_pm_cur); }
++static const char *pm_kind_label(int k) { return k == PRE_XBOX ? "Xbox" : k == PRE_PS ? "PlayStation" : k == PRE_NIN ? "Nintendo" : TR("Personalizado", "Custom"); }
++static const char *pm_family(int vendor, int *pre) {   // the preset whose labels line up with the controller
++    if (vendor == 0x28de) { *pre = PRE_XBOX; return TR("Steam (letras do Xbox)", "Steam (Xbox letters)"); }
++    if (vendor == 0x045e) { *pre = PRE_XBOX; return "Xbox"; }
++    if (vendor == 0x054c) { *pre = PRE_PS; return "PlayStation"; }
++    if (vendor == 0x057e) { *pre = PRE_NIN; return "Nintendo"; }
++    *pre = PRE_XBOX; return TR("Genérico (letras do Xbox)", "Generic (Xbox letters)");
++}
++static void pm_open_pop(int kind) {
++    g_pm_pop = kind; g_pm_held = -1; g_pm_wait_up = 1; g_pm_t0 = now_ms(); g_pm_note[0] = 0; g_pm_step = 0;
++    memcpy(g_pm_old, g_pm_cur, sizeof g_pm_old);
++    if (kind == PMP_SEQ) for (int p = 0; p < PM_N; p++) g_pm_cur[p] = PM_NONE;
++}
++// the next physical button: >= 0 released, -1 nothing yet, -2 cancelled (held), -3 no button in time
++static int pm_capture(void) {
++    uint64_t now = now_ms(); uint32_t src = input_p1_src();
++    int any = -1; for (int s = 0; s < PM_N; s++) if (src >> s & 1) { any = s; break; }
++    if (g_pm_wait_up) { if (any < 0) { g_pm_wait_up = 0; g_pm_t0 = now; } return -1; }
++    if (g_pm_held >= 0) {
++        if (src >> g_pm_held & 1) { if (now - g_pm_hold0 >= PM_HOLD_MS) { g_pm_held = -1; g_pm_wait_up = 1; return -2; } return -1; }
++        int s = g_pm_held; g_pm_held = -1; g_pm_t0 = now; g_pm_wait_up = any >= 0; return s;
++    }
++    if (any >= 0) { g_pm_held = any; g_pm_hold0 = now; return -1; }
++    if (now - g_pm_t0 >= PM_WAIT_MS) { g_pm_t0 = now; return -3; }
++    return -1;
++}
++static void pm_capture_turn(void) {   // under g_mu: a pad event or the tick
++    int r = pm_capture();
++    if (r == -1) return;
++    if (r == -2) { memcpy(g_pm_cur, g_pm_old, sizeof g_pm_cur); g_pm_pop = PMP_NONE; g_suppress = 0; return; }
++    if (g_pm_pop == PMP_ONE) { if (r >= 0) { pm_assign(g_pm_cur, r, PM_ROWS[g_pm_sel - PMR_ACT_N]); pm_store(); } g_pm_pop = PMP_NONE; return; }
++    if (r >= 0) {
++        if (g_pm_cur[r] != PM_NONE) { snprintf(g_pm_note, sizeof g_pm_note, TR("%s já faz %s: aperte outro", "%s already presses %s: press another"), pm_src_label(r), pm_sw_label(g_pm_cur[r])); return; }
++        g_pm_cur[r] = PM_ROWS[g_pm_step];
++    }
++    g_pm_note[0] = 0;
++    if (++g_pm_step >= PM_N) { pm_store(); g_pm_pop = PMP_NONE; }
++}
++static void pm_draw(int px, int pw, int pad) {
++    text(px + pad, S(44), S(20), TR("Mapeamento de botões", "Button mapping"), C_TEXT, pw - 2 * pad);
++    { char sub[200]; snprintf(sub, sizeof sub, "%s  ·  %s %s", pm_own() ? TR("Só deste jogo; vale na hora", "This game's own; applies at once") : TR("O do builder", "The builder's"), TR("Padrão:", "Preset:"), pm_kind_label(pm_kind()));
++      text(px + pad, S(68), S(12), sub, C_QUIET, pw - 2 * pad); }
++    int top_y = S(84), bottom = g_ch - S(60), rh = S(40), gap = S(5), vis = (bottom - top_y) / (rh + gap);
++    if (g_pm_sel < g_pm_top) g_pm_top = g_pm_sel;
++    if (g_pm_sel >= g_pm_top + vis) g_pm_top = g_pm_sel - vis + 1;
++    int y = top_y, w = pw - 2 * pad, x = px + pad;
++    char nm[128]; int ven = 0, pro = 0, has = input_p1_info(nm, sizeof nm, &ven, &pro);
++    for (int i = g_pm_top; i < PM_LIST && i < g_pm_top + vis; i++, y += rh + gap) {
++        int on = i == g_pm_sel, r = S(10), cy = y + rh / 2, base = cy + S(5);
++        if (on) { rrect(x, y, w, rh, r, C_YELLOW); rrect(x + S(2), y + S(2), w - S(4), rh - S(4), r - S(2), C_ROW); } else rrect(x, y, w, rh, r, i < PMR_ACT_N ? C_CHIP : C_ROW);
++        const char *lab = "", *val = ""; char v[300] = ""; col_t vc = C_QUIET;
++        if (i == PMR_AUTO) { lab = TR("Detectar controle", "Detect controller"); snprintf(v, sizeof v, "%s", has ? nm : TR("nenhum", "none")); val = v; }
++        else if (i == PMR_SEQ) { lab = TR("Mapear em sequência", "Map in sequence"); val = TR("um por vez", "one at a time"); }
++        else if (i == PMR_GLOBAL) { lab = TR("Usar o do builder", "Use the builder's"); val = pm_own() ? TR("este jogo tem o seu", "this game has its own") : TR("em uso", "in use"); }
++        else {
++            int k = PM_ROWS[i - PMR_ACT_N]; lab = pm_sw_label(k); size_t o = 0; int dflt = 1;
++            for (int p = 0; p < PM_N; p++) { if (g_pm_cur[p] == k) o += (size_t)snprintf(v + o, o < sizeof v ? sizeof v - o : 0, "%s%s", o ? " + " : "", pm_src_label(p)); if ((g_pm_cur[p] == k) != (PM_POS[p] == k)) dflt = 0; }
++            if (!v[0]) { snprintf(v, sizeof v, "%s", pm_sw_label(PM_NONE)); vc = C_BAD; } else if (!dflt) vc = C_TEXT;
++            val = v;
++        }
++        text(x + S(14), base, S(14), lab, C_TEXT, w / 2);
++        text_right(x + w - S(14), base - S(1), S(13), val, vc);
++    }
++    int by = g_ch - S(30), bx = px + pad;
++    const char *hint[] = {"A", g_pm_sel < PMR_ACT_N ? TR("Escolher", "Select") : TR("Mapear", "Map"), "X", TR("Padrão", "Default"), "Y", TR("Padrão", "Preset"), "B", TR("Voltar", "Back"), NULL};
++    for (int i = 0; hint[i]; i += 2) { bx += glyph(bx, by, hint[i]) + S(6); bx += text(bx, by + S(5), S(12), hint[i + 1], C_QUIET, 0) + S(14); }
++    if (!g_pm_pop) return;
++    // the small window
++    int ww = S(520), wh = S(230); if (ww > g_cw - S(40)) ww = g_cw - S(40);
++    int wx = (g_cw - ww) / 2, wy = (g_ch - wh) / 2;
++    rect(0, 0, g_cw, g_ch, (col_t){0, 0, 0, 110});
++    col_t box = C_SHEET; box.a = 255; rrect(wx, wy, ww, wh, S(18), box);
++    char t[300];
++    if (g_pm_pop == PMP_AUTO) {
++        int lab = 1; const char *fam = pm_family(ven, &lab);
++        text(wx + S(24), wy + S(40), S(18), TR("Detectar controle", "Detect controller"), C_TEXT, ww - S(48));
++        if (!has) text(wx + S(24), wy + S(84), S(14), TR("Nenhum controle encontrado.", "No controller found."), C_BAD, ww - S(48));
++        else {
++            text(wx + S(24), wy + S(80), S(15), nm, C_TEXT, ww - S(48));
++            snprintf(t, sizeof t, "%s  ·  %04x:%04x", fam, ven, pro); text(wx + S(24), wy + S(104), S(12), t, C_QUIET, ww - S(48));
++            snprintf(t, sizeof t, "%s %s", TR("Sugerido:", "Suggested:"), pm_kind_label(lab)); text(wx + S(24), wy + S(140), S(15), t, C_YELLOW, ww - S(48));
++        }
++        int gx = wx + S(24), gy = wy + wh - S(28);
++        if (has) { gx += glyph(gx, gy, "A") + S(6); gx += text(gx, gy + S(5), S(12), TR("Aplicar", "Apply"), C_QUIET, 0) + S(16); }
++        gx += glyph(gx, gy, "B") + S(6); text(gx, gy + S(5), S(12), TR("Voltar", "Back"), C_QUIET, 0);
++        return;
++    }
++    int k = g_pm_pop == PMP_SEQ ? PM_ROWS[g_pm_step < PM_N ? g_pm_step : PM_N - 1] : PM_ROWS[g_pm_sel - PMR_ACT_N];
++    if (g_pm_pop == PMP_SEQ) { snprintf(t, sizeof t, TR("Em sequência  ·  %d de %d", "In sequence  ·  %d of %d"), g_pm_step + 1, PM_N); rect(wx + S(24), wy + S(50), (ww - S(48)) * g_pm_step / PM_N, S(3), C_YELLOW); }
++    else snprintf(t, sizeof t, "%s", TR("Mapear um botão", "Map one button"));
++    text(wx + S(24), wy + S(36), S(12), t, C_QUIET, ww - S(48));
++    const char *a = TR("Aperte no controle o botão para", "Press the controller button for"); text(wx + (ww - text_w(S(15), a)) / 2, wy + S(86), S(15), a, C_TEXT, 0);
++    snprintf(t, sizeof t, TR("%s do Switch", "the Switch's %s"), pm_sw_label(k)); text(wx + (ww - text_w(S(24), t)) / 2, wy + S(126), S(24), t, C_YELLOW, 0);
++    uint64_t now = now_ms();
++    if (g_pm_held >= 0) {
++        uint64_t d = now - g_pm_hold0; if (d > PM_HOLD_MS) d = PM_HOLD_MS;
++        snprintf(t, sizeof t, TR("%s · solte para confirmar", "%s · release to confirm"), pm_src_label(g_pm_held)); text(wx + (ww - text_w(S(12), t)) / 2, wy + S(160), S(12), t, C_TEXT, 0);
++        rect(wx + S(24), wy + S(170), (int)((ww - S(48)) * d / PM_HOLD_MS), S(3), C_TAN);
++    } else if (g_pm_note[0]) text(wx + (ww - text_w(S(12), g_pm_note)) / 2, wy + S(160), S(12), g_pm_note, C_BAD, 0);
++    int left = g_pm_wait_up ? PM_WAIT_MS / 1000 : (int)((PM_WAIT_MS - (now - g_pm_t0 < PM_WAIT_MS ? now - g_pm_t0 : PM_WAIT_MS) + 999) / 1000);
++    snprintf(t, sizeof t, g_pm_pop == PMP_SEQ ? TR("Segure 2 s para cancelar · sem apertar, pula em %d s", "Hold 2 s to cancel · pressing nothing skips in %d s")
++                                              : TR("Segure 2 s para cancelar · sem apertar, fecha em %d s", "Hold 2 s to cancel · pressing nothing closes in %d s"), left);
++    text(wx + (ww - text_w(S(11), t)) / 2, wy + wh - S(20), S(11), t, C_QUIET, 0);
++}
++// the pad while the mapping screen is up (under g_mu): the small window takes the physical buttons, the list the mapped ones
++static void pm_pad(uint64_t p, int su, int sd) {
++    if (g_pm_pop == PMP_SEQ || g_pm_pop == PMP_ONE) { pm_capture_turn(); return; }
++    if (g_pm_pop == PMP_AUTO) {
++        if (p & DM_BTN_B) { g_pm_pop = PMP_NONE; return; }
++        if (p & DM_BTN_A) { char nm[128]; int v = 0, pr = 0, lab = 1; if (input_p1_info(nm, sizeof nm, &v, &pr)) { pm_family(v, &lab); memcpy(g_pm_cur, PM_PRESET[lab], sizeof g_pm_cur); pm_store(); } g_pm_pop = PMP_NONE; }
++        return;
++    }
++    if (p & DM_BTN_B) { g_pm = 0; return; }
++    if (((p & DM_BTN_UP) || su) && g_pm_sel > 0) g_pm_sel--;
++    if (((p & DM_BTN_DOWN) || sd) && g_pm_sel < PM_LIST - 1) g_pm_sel++;
++    if (p & DM_BTN_A) {
++        if (g_pm_sel == PMR_AUTO) pm_open_pop(PMP_AUTO);
++        else if (g_pm_sel == PMR_SEQ) pm_open_pop(PMP_SEQ);
++        else if (g_pm_sel == PMR_GLOBAL) { char gl[600]; pm_global(gl, sizeof gl); env_put("DM_PAD_MAP", NULL); env_save(); pm_parse(gl, g_pm_cur); input_map_set(gl); setenv("DM_PAD_MAP", gl, 1); LOG("menu: button map: the builder's again"); }
++        else pm_open_pop(PMP_ONE);
++    }
++    if ((p & DM_BTN_X) && g_pm_sel >= PMR_ACT_N) { int k = PM_ROWS[g_pm_sel - PMR_ACT_N]; for (int q = 0; q < PM_N; q++) if (PM_POS[q] == k) pm_assign(g_pm_cur, q, k); pm_store(); }
++    if (p & DM_BTN_Y) { int k = pm_kind(); k = k >= PRE_N ? 0 : (k + 1) % PRE_N; memcpy(g_pm_cur, PM_PRESET[k], sizeof g_pm_cur); pm_store(); }   // the next preset
++}
 +static void env_apply(const mopt *o, const char *v) {
 +    const char *val = v && *v ? v : NULL;
 +    if (!strcmp(o->key, "VKDRIVER")) {
@@ -2368,6 +3070,7 @@ index 00000000..1e385837
 +    if (o->kind == K_ACT) {
 +        if (o->id == A_QUIT) { g_dlg = DLG_QUIT; g_dlg_sel = 1; return; }
 +        if (o->id == A_RESTART) { restart_now(); return; }
++        if (o->id == A_PADMAP) { pm_enter(); return; }
 +    }
 +    if (o->kind == K_INI && !strcmp(o->key, "volume")) return;   // left / right
 +    adjust(o, 1);
@@ -2412,7 +3115,16 @@ index 00000000..1e385837
 +    const char *label = g_en ? o->en : o->pt;
 +    int lw = text_w(S(16), label); if (lw > w / 2) lw = w / 2;
 +    text(lx, base, S(16), label, lc, w / 2);
-+    if (o->kind == K_ACT) { chevron(xr - S(4), cy, S(6), 1, focused ? C_TEXT : C_QUIET); return; }
++    if (o->kind == K_ACT) {
++        chevron(xr - S(4), cy, S(6), 1, focused ? C_TEXT : C_QUIET);
++        if (o->id == A_PADMAP) {   // the map in use: by position / by label / custom, and whose
++            int m[16]; const char *e = kv_get(g_env, g_nenv, "DM_PAD_MAP"); char gl[600] = ""; if (!e) { pm_global(gl, sizeof gl); e = gl; }
++            pm_parse(e, m); int k = pm_kind_m(m);
++            char v[120]; snprintf(v, sizeof v, "%s%s", pm_kind_label(k), kv_get(g_env, g_nenv, "DM_PAD_MAP") ? TR(" · este jogo", " · this game") : "");
++            text_right(xr - S(18), base - S(1), S(13), v, C_QUIET);
++        }
++        return;
++    }
 +    if (o->kind == K_INFO) { char v[64]; info_value(o->id, v, sizeof v); text_right(xr, base, S(14), v, C_QUIET); return; }
 +    if (o->kind == K_INI && !strcmp(o->key, "volume")) {   // a slider
 +        char v[16]; snprintf(v, sizeof v, "%d%%", g_set.volume);
@@ -2443,6 +3155,7 @@ index 00000000..1e385837
 +    int px = g_cw - pw, pad = S(22);
 +    rect(px, 0, pw, g_ch, C_SHEET);
 +    rect(px, 0, S(1) > 0 ? S(1) : 1, g_ch, C_HAIR);
++    if (g_pm) { pm_draw(px, pw, pad); if (g_dlg) draw_dialog(); return; }   // the button mapping screen takes the panel
 +    // header: the game, and that it runs on
 +    text(px + pad, S(44), S(20), DM_GAME_NAME, C_TEXT, pw - 2 * pad);
 +    text(px + pad, S(68), S(12), TR("O jogo continua rodando atrás deste painel", "The game runs on behind this panel"), C_QUIET, pw - 2 * pad);
@@ -2642,6 +3355,139 @@ index 00000000..1e385837
 +    if (ly < OFF && ly > -OFF) g_su = g_sd = 0;
 +    if (lx < OFF && lx > -OFF) g_sl = g_sr = 0;
 +}
++// ---------------------------------------------------------------- the keyboard applet's text box (menu_text_input)
++// The game's thread waits in menu_text_input; the box is drawn into the overlay and the present thread shows the last frame again under it
++// (nxhost_present_repeat), since the game presents nothing while it waits. Keys come from the window (front_x11.c menu_text_key): a physical keyboard, or
++// Steam's on-screen keyboard, which types into the focused window and is opened over the box when the host runs under Steam (steam://open/keyboard;
++// DM_STEAM_KEYBOARD=0 leaves it closed). The pad: A OK, B cancel, X erase, Y the on-screen keyboard again.
++#include <spawn.h>
++#include <sys/wait.h>
++extern char **environ;
++void nxhost_present_repeat(int on);   // vka_present.c
++#define TXT_MAX 500
++static _Atomic int g_txt_on;   // the box is up (read by the window's pump without the lock)
++static struct {
++    int done, ok, max, min, numeric, steam;
++    unsigned cp[TXT_MAX]; int n;
++    char title[256], guide[256];
++    pthread_cond_t cv;
++} g_txt = {.cv = PTHREAD_COND_INITIALIZER};
++static void *reap(void *arg) { pid_t p = (pid_t)(intptr_t)arg; int st; waitpid(p, &st, 0); return NULL; }
++static void steam_url(const char *url) {   // "steam <url>": Steam takes the URL from the running client
++    char *argv[] = {"steam", (char *)url, NULL};
++    pid_t pid;
++    if (posix_spawnp(&pid, "steam", NULL, NULL, argv, environ)) { LOG("[RED] menu: cannot run steam for %s", url); return; }
++    pthread_t t; if (!pthread_create(&t, NULL, reap, (void *)(intptr_t)pid)) pthread_detach(t);
++    LOG("menu: %s", url);
++}
++static int under_steam(void) {
++    const char *k = getenv("DM_STEAM_KEYBOARD"); if (k && !atoi(k)) return 0;
++    return getenv("SteamGameId") || getenv("SteamAppId") || getenv("SteamEnv") || getenv("STEAM_COMPAT_CLIENT_INSTALL_PATH") || getenv("SteamClientLaunch");
++}
++static size_t txt_utf8(char *out, size_t cap) {   // the text as UTF-8
++    size_t o = 0;
++    for (int i = 0; i < g_txt.n; i++) {
++        unsigned c = g_txt.cp[i]; char b[4]; int k;
++        if (c < 0x80) { b[0] = (char)c; k = 1; }
++        else if (c < 0x800) { b[0] = (char)(0xC0 | c >> 6); b[1] = (char)(0x80 | (c & 63)); k = 2; }
++        else if (c < 0x10000) { b[0] = (char)(0xE0 | c >> 12); b[1] = (char)(0x80 | (c >> 6 & 63)); b[2] = (char)(0x80 | (c & 63)); k = 3; }
++        else { b[0] = (char)(0xF0 | c >> 18); b[1] = (char)(0x80 | (c >> 12 & 63)); b[2] = (char)(0x80 | (c >> 6 & 63)); b[3] = (char)(0x80 | (c & 63)); k = 4; }
++        if (o + (size_t)k + 1 > cap) break;
++        memcpy(out + o, b, (size_t)k); o += (size_t)k;
++    }
++    if (cap) out[o] = 0;
++    return o;
++}
++static void draw_text_box(void) {
++    canvas_fit();
++    if (!g_cv) return;
++    rect(0, 0, g_cw, g_ch, (col_t){0, 0, 0, 150});
++    int w = S(760), h = S(250); if (w > g_cw - S(40)) w = g_cw - S(40);
++    int x = (g_cw - w) / 2, y = g_txt.steam ? S(40) : (g_ch - h) / 2;   // with Steam's keyboard (the lower half of the screen) the box sits at the top
++    col_t box = C_SHEET; box.a = 255;
++    rrect(x, y, w, h, S(18), box);
++    text(x + S(28), y + S(44), S(20), g_txt.title[0] ? g_txt.title : TR("Digite o texto", "Enter text"), C_TEXT, w - S(56));
++    if (g_txt.guide[0]) text(x + S(28), y + S(72), S(14), g_txt.guide, C_QUIET, w - S(56));
++    int fx = x + S(28), fy = y + S(92), fw = w - S(56), fh = S(56);
++    rrect(fx, fy, fw, fh, S(12), C_ROW);
++    char s[TXT_MAX * 4 + 1]; txt_utf8(s, sizeof s);
++    int size = S(22), tw = text_w(size, s), room = fw - S(40), sx = fx + S(18);
++    if (tw > room) sx -= tw - room;   // the end of a long text stays in view
++    text(sx < fx + S(18) ? sx : fx + S(18), fy + fh / 2 + size / 3, size, s, C_TEXT, 0);
++    int cx = (sx < fx + S(18) ? sx : fx + S(18)) + tw + S(2);
++    if ((now_ms() / 500) & 1) rect(cx, fy + S(12), S(2), fh - S(24), C_YELLOW);   // the cursor
++    char cnt[48]; snprintf(cnt, sizeof cnt, "%d / %d", g_txt.n, g_txt.max);
++    text_right(fx + fw, fy + fh + S(24), S(13), cnt, g_txt.n < g_txt.min ? C_BAD : C_QUIET);
++    int by = y + h - S(46);
++    int bx = x + S(28);
++    bx += glyph(bx, by, "A") + S(8); bx += text(bx, by + S(5), S(14), "OK", g_txt.n >= g_txt.min ? C_TEXT : C_QUIET, 0) + S(26);
++    bx += glyph(bx, by, "B") + S(8); bx += text(bx, by + S(5), S(14), TR("Cancelar", "Cancel"), C_TEXT, 0) + S(26);
++    bx += glyph(bx, by, "X") + S(8); bx += text(bx, by + S(5), S(14), TR("Apagar", "Erase"), C_TEXT, 0) + S(26);
++    if (g_txt.steam) { bx += glyph(bx, by, "Y") + S(8); text(bx, by + S(5), S(14), TR("Teclado da Steam", "Steam keyboard"), C_TEXT, 0); }
++    nxhost_overlay_set(0, g_cv, g_cw, g_ch, g_cw * 4);
++    nxhost_overlay_set(1, NULL, 0, 0, 0);
++    g_hud_shown = 0;
++}
++static void txt_finish(int ok) {   // under g_mu
++    if (ok && g_txt.n < g_txt.min) return;   // OK stays off until the text is long enough (the applet's minimum length)
++    g_txt.ok = ok; g_txt.done = 1;
++    pthread_cond_broadcast(&g_txt.cv);
++}
++int menu_text_active(void) { return atomic_load(&g_txt_on); }
++void menu_text_key(unsigned long ks, unsigned cp) {
++    pthread_mutex_lock(&g_mu);
++    if (atomic_load(&g_txt_on) && !g_txt.done) {
++        if (ks == 0xff0d || ks == 0xff8d) txt_finish(1);                 // Return: Steam's keyboard ends with it too
++        else if (ks == 0xff1b) txt_finish(0);                            // Escape
++        else if (ks == 0xff08) { if (g_txt.n) g_txt.n--; }               // BackSpace
++        else if (cp >= 0x20 && cp != 0x7f && g_txt.n < g_txt.max && g_txt.n < TXT_MAX && (!g_txt.numeric || (cp >= '0' && cp <= '9'))) g_txt.cp[g_txt.n++] = cp;
++        if (!g_txt.done) draw_text_box();
++    }
++    pthread_mutex_unlock(&g_mu);
++}
++static int text_pad(uint64_t p) {   // under g_mu; the box has the pad
++    if (p & DM_BTN_A) txt_finish(1);
++    else if (p & DM_BTN_B) txt_finish(0);
++    else if ((p & DM_BTN_X) && g_txt.n) g_txt.n--;
++    else if ((p & DM_BTN_Y) && g_txt.steam) steam_url("steam://open/keyboard");
++    if (!g_txt.done) draw_text_box();
++    return 1;
++}
++int menu_text_input(const char *title, const char *guide, const char *initial, int max_chars, int min_chars, int numeric, char *out, int out_cap) {
++    pthread_mutex_lock(&g_mu);
++    if (g_open) menu_close();
++    memset(g_txt.cp, 0, sizeof g_txt.cp);
++    g_txt.max = max_chars > 0 && max_chars < TXT_MAX ? max_chars : TXT_MAX; g_txt.min = min_chars > 0 ? min_chars : 0; g_txt.numeric = numeric;
++    snprintf(g_txt.title, sizeof g_txt.title, "%s", title ? title : ""); snprintf(g_txt.guide, sizeof g_txt.guide, "%s", guide ? guide : "");
++    g_txt.n = 0;
++    for (const char *s = initial ? initial : ""; *s && g_txt.n < g_txt.max;) {   // the initial text, decoded from UTF-8
++        const unsigned char *p = (const unsigned char *)s; unsigned c = *p++;
++        if (c >= 0xC0) { int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1; c &= 0x3F >> extra; for (int i = 0; i < extra && (*p & 0xC0) == 0x80; i++) c = c << 6 | (*p++ & 0x3F); }
++        s = (const char *)p; g_txt.cp[g_txt.n++] = c;
++    }
++    g_txt.done = 0; g_txt.ok = 0; g_txt.steam = under_steam();
++    atomic_store(&g_txt_on, 1);
++    nxhost_present_repeat(1);
++    draw_text_box();
++    LOG("menu: text box up (\"%s\", %d..%d characters%s%s)", g_txt.title, g_txt.min, g_txt.max, numeric ? ", digits" : "", g_txt.steam ? ", Steam's keyboard" : "");
++    if (g_txt.steam) steam_url("steam://open/keyboard");
++    while (!g_txt.done) {   // redrawn twice a second for the cursor
++        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 500000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
++        pthread_cond_timedwait(&g_txt.cv, &g_mu, &ts);
++        if (!g_txt.done) draw_text_box();
++    }
++    int ok = g_txt.ok;
++    if (ok) txt_utf8(out, (size_t)out_cap);
++    atomic_store(&g_txt_on, 0);
++    g_suppress = 1;   // the button that ended the box does not reach the game
++    nxhost_overlay_set(0, NULL, 0, 0, 0);
++    nxhost_present_repeat(0);
++    pthread_mutex_unlock(&g_mu);
++    if (g_txt.steam) steam_url("steam://close/keyboard");
++    LOG("menu: text box %s", ok ? "OK" : "cancelled");
++    return ok;
++}
++
 +// a question's answer: 1 = the left button (Restart now / Quit)
 +static void dialog_answer(int left) {
 +    int d = g_dlg;
@@ -2653,10 +3499,19 @@ index 00000000..1e385837
 +    (void)rx; (void)ry;
 +    pthread_mutex_lock(&g_mu);
 +    const uint64_t both_mask = DM_BTN_PLUS | DM_BTN_MINUS;
-+    int both = (buttons & both_mask) == both_mask, was_both = (g_prev & both_mask) == both_mask;
++    static int phys_was;
++    uint32_t src = input_p1_src(); int phys = (src >> 8 & 1) && (src >> 9 & 1);   // the physical Select + Start (input_linux.c SRC_SELECT, SRC_START), whatever the map
++    int both = (buttons & both_mask) == both_mask || phys, was_both = (g_prev & both_mask) == both_mask || phys_was;
++    phys_was = phys;
 +    uint64_t p = buttons & ~g_prev;
 +    int su, sd, sl, sr; stick_edges(lx, ly, &su, &sd, &sl, &sr);
 +    int r;
++    if (atomic_load(&g_txt_on)) {   // the keyboard applet's text box has the pad
++        if (!g_txt.done) text_pad(p);
++        g_prev = buttons;
++        pthread_mutex_unlock(&g_mu);
++        return 1;
++    }
 +    if (atomic_load(&g_prep)) {   // the preparing screen: B is Play anyway; the game is not running yet
 +        if (p & DM_BTN_B) prepare_skip();
 +        g_prev = buttons;
@@ -2674,11 +3529,19 @@ index 00000000..1e385837
 +        return 1;
 +    }
 +    if (!g_open) {
-+        if (both && !was_both) { g_prev = buttons; menu_open(); r = 4; }   // publish a neutral state: the game sees nothing of Start+Select
++        if (both && !was_both) { g_prev = buttons; g_pm = 0; g_pm_pop = PMP_NONE; menu_open(); r = 4; }   // publish a neutral state: the game sees nothing of Start+Select
 +        else if (g_suppress) { g_prev = buttons; if (!buttons && !lx && !ly && !rx && !ry) { g_suppress = 0; r = 4; } else r = 1; }
 +        else { g_prev = buttons; r = 0; }
 +        pthread_mutex_unlock(&g_mu);
 +        return r;
++    }
++    if (g_pm) {   // the button mapping screen (its small window takes the physical buttons: Start+Select may be what is being mapped)
++        if (!g_pm_pop && both && !was_both) { g_prev = buttons; menu_close(); pthread_mutex_unlock(&g_mu); return 4; }
++        pm_pad(p, su, sd);
++        g_prev = buttons;
++        draw_menu(); push_menu();
++        pthread_mutex_unlock(&g_mu);
++        return 1;
 +    }
 +    if ((both && !was_both) || (p & both_mask) || (p & DM_BTN_B)) { g_prev = buttons; menu_close(); pthread_mutex_unlock(&g_mu); return 4; }
 +    const mopt *o = &TABS[g_tab][g_row];
@@ -2716,9 +3579,17 @@ index 00000000..1e385837
 +    }
 +    if (!g_open) {
 +        int handled = keysym == F1 && down;
-+        if (handled) menu_open();
++        if (handled) { g_pm = 0; g_pm_pop = PMP_NONE; menu_open(); }
 +        pthread_mutex_unlock(&g_mu);
 +        return handled;
++    }
++    if (down && g_pm) {   // the button mapping screen: arrows, Return, Escape back (the small window takes the pad only)
++        if (keysym == F1) { menu_close(); pthread_mutex_unlock(&g_mu); return 1; }
++        if (keysym == ESC || keysym == BKSP) { if (g_pm_pop) { if (g_pm_pop != PMP_AUTO) memcpy(g_pm_cur, g_pm_old, sizeof g_pm_cur); g_pm_pop = PMP_NONE; } else g_pm = 0; }
++        else if (!g_pm_pop || g_pm_pop == PMP_AUTO) pm_pad(keysym == UP ? DM_BTN_UP : keysym == DOWN ? DM_BTN_DOWN : (keysym == RET || keysym == KP_RET || keysym == 0x20) ? DM_BTN_A : 0, 0, 0);
++        draw_menu(); push_menu();
++        pthread_mutex_unlock(&g_mu);
++        return 1;
 +    }
 +    if (down) {
 +        const mopt *o = &TABS[g_tab][g_row];
@@ -2749,9 +3620,11 @@ index 00000000..1e385837
 +        pthread_mutex_unlock(&g_mu);
 +        return;
 +    }
-+    if (now - last < 250) return;
++    if (now - last < (g_open && g_pm_pop ? 50 : 250)) return;   // the mapping's small window: its countdown and the hold to cancel
 +    last = now;
++    if (atomic_load(&g_txt_on)) return;   // the text box has the overlay (menu_text_input redraws it)
 +    pthread_mutex_lock(&g_mu);
++    if (g_open && g_pm && (g_pm_pop == PMP_SEQ || g_pm_pop == PMP_ONE)) { pm_capture_turn(); draw_menu(); push_menu(); pthread_mutex_unlock(&g_mu); return; }
 +    float out[6];
 +    if (nxhost_fps(out, 6) > 0) memcpy(g_fps, out, sizeof g_fps);
 +    int w = front_x11_width(), h = front_x11_height();
@@ -2804,10 +3677,10 @@ index 00000000..1e385837
 +int menu_is_open(void) { return g_open; }
 diff --git a/dm/host/plat/menu_linux.h b/dm/host/plat/menu_linux.h
 new file mode 100644
-index 00000000..1e1a2288
+index 00000000..e33378b5
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.h
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,22 @@
 +// In-game settings menu on Linux (menu_linux.c): a Vulkan overlay drawn into the presented image through the
 +// host's own overlay compositor (vka_present.c nxhost_overlay_set), opened with Start+Select.
 +#pragma once
@@ -2825,42 +3698,278 @@ index 00000000..1e1a2288
 +// between these two; B (or Esc / K) asks the step to stop where it is (Play anyway: the rest is prepared at the next start)
 +void menu_prepare_begin(void);
 +void menu_prepare_end(void);
++// The keyboard applet's text box (front_linux.c front_text_input, on the game's thread, which waits): drawn over the last frame (vka_present.c
++// nxhost_present_repeat), Steam's on-screen keyboard opened over it when Steam is there. 1 = OK with the text in out, 0 = cancelled
++int menu_text_input(const char *title, const char *guide, const char *initial, int max_chars, int min_chars, int numeric, char *out, int out_cap);
++int menu_text_active(void);
++void menu_text_key(unsigned long keysym, unsigned codepoint);   // a key while the box is up (front_x11.c): codepoint 0 = no character (an editing key)
 diff --git a/dm/host/plat/movie_avc_linux.c b/dm/host/plat/movie_avc_linux.c
 new file mode 100644
-index 00000000..ed8a8aab
+index 00000000..f85fed59
 --- /dev/null
 +++ b/dm/host/plat/movie_avc_linux.c
-@@ -0,0 +1,30 @@
-+// H.264 movies on Linux: not yet (MediaCodec has no counterpart here; FFmpeg/libavcodec or OpenH264 comes next).
-+// The movie player (hle_movie.c) then reports "no picture" and the game skips its videos; everything else runs.
+@@ -0,0 +1,261 @@
++// H.264 movies on Linux through the system's FFmpeg (ff_linux.h), with the interface hle_movie_avc.c gives on VideoToolbox: SPS / PPS from Configure (csd-0 / csd-1)
++// or the MP4 avcC box, one access unit per packet with Annex B start codes or 4-byte lengths, pictures out in presentation order as NV12 (or RGBA, the native
++// texture mode). The decoder is FFmpeg's own "h264", else "libopenh264" (Fedora's ffmpeg-free has only that one); without either, the movie has no picture
++// and the game goes on, as before.
++// The decoder takes Annex B: the parameter sets go in front of the next access unit whenever they change. It hands pictures out in presentation order
++// already, holding back only what the stream's reordering needs, so nothing is sorted here. A picture's time: the smallest presentation time of the access
++// units in, not yet out, of the same coded sequence (an IDR starts a new one, so a movie that loops with its times starting again keeps its order).
++// Pictures are read with the fixed fields only (planes, strides, size, format); none of FFmpeg's fields that moved between versions is touched.
++// One decoding thread: frame threads would keep the last pictures back until the end of the stream, which CRI's player does not wait for (hle_movie_avc.c).
 +#ifndef _GNU_SOURCE
 +#define _GNU_SOURCE
 +#endif
 +#include "../dm.h"
 +#include "../hle_movie_avc.h"
++#include "../movie_vui.h"
++#include "ff_linux.h"
++#include <dlfcn.h>
++#include <pthread.h>
 +
-+struct mavc { int rgba, queued; };
++// ---------------------------------------------------------------- loading FFmpeg (ff_linux.h)
++static ff_api g_ff; static int g_ff_ok;
++static pthread_once_t g_ff_once = PTHREAD_ONCE_INIT;
++static void *open_first(const char *const *names) { for (int i = 0; names[i]; i++) { void *h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL); if (h) return h; } return NULL; }
++static void ff_load(void) {
++    static const char *const avc[] = {"libavcodec.so", "libavcodec.so.63", "libavcodec.so.62", "libavcodec.so.61", "libavcodec.so.60", "libavcodec.so.59", "libavcodec.so.58", NULL};
++    static const char *const avu[] = {"libavutil.so", "libavutil.so.61", "libavutil.so.60", "libavutil.so.59", "libavutil.so.58", "libavutil.so.57", "libavutil.so.56", NULL};
++    void *c = open_first(avc), *u = c ? open_first(avu) : NULL;
++    if (!c || !u) { LOG("[RED] movie: no FFmpeg on this system (libavcodec / libavutil): movies play without picture and sound"); return; }
++    int ok = 1;
++#define S(lib, field, name) do { *(void **)&g_ff.field = dlsym(lib, name); if (!g_ff.field) { LOG("[RED] movie: FFmpeg has no %s", name); ok = 0; } } while (0)
++    S(c, find_decoder_by_name, "avcodec_find_decoder_by_name"); S(c, alloc_context3, "avcodec_alloc_context3"); S(c, free_context, "avcodec_free_context");
++    S(c, open2, "avcodec_open2"); S(c, send_packet, "avcodec_send_packet"); S(c, receive_frame, "avcodec_receive_frame"); S(c, flush_buffers, "avcodec_flush_buffers");
++    S(c, packet_alloc, "av_packet_alloc"); S(c, packet_free, "av_packet_free");
++    S(c, parameters_alloc, "avcodec_parameters_alloc"); S(c, parameters_free, "avcodec_parameters_free"); S(c, parameters_to_context, "avcodec_parameters_to_context");
++    S(u, frame_alloc, "av_frame_alloc"); S(u, frame_free, "av_frame_free"); S(u, frame_unref, "av_frame_unref"); S(u, malloc_, "av_malloc");
++    S(u, opt_set_int, "av_opt_set_int"); S(u, opt_get_int, "av_opt_get_int");
++#undef S
++    *(void **)&g_ff.opt_get_chlayout = dlsym(u, "av_opt_get_chlayout");
++    unsigned (*ver)(void) = (unsigned (*)(void))dlsym(c, "avcodec_version");
++    g_ff.avcodec_version = ver ? ver() : 0;
++    if (!ok) return;
++    g_ff_ok = 1;
++    LOG("[movie] FFmpeg: libavcodec %u.%u.%u", g_ff.avcodec_version >> 16, g_ff.avcodec_version >> 8 & 255, g_ff.avcodec_version & 255);
++}
++const ff_api *ff_get(void) { pthread_once(&g_ff_once, ff_load); return g_ff_ok ? &g_ff : NULL; }
++const AVCodec *ff_decoder(const ff_api *f, const char *const *names, const char **which) {
++    for (int i = 0; names[i]; i++) { const AVCodec *c = f->find_decoder_by_name(names[i]); if (c) { if (which) *which = names[i]; return c; } }
++    return NULL;
++}
 +
-+mavc *mavc_new(void) { return calloc(1, sizeof(mavc)); }
-+void mavc_free(mavc *a) { free(a); }
-+void mavc_param_sets(mavc *a, const uint8_t *p, size_t n) { (void)a; (void)p; (void)n; }
-+void mavc_avcc(mavc *a, const uint8_t *p, size_t n) { (void)a; (void)p; (void)n; }
-+int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t pts_us) {
-+    static int once;
-+    (void)a; (void)p; (void)n; (void)pts_us;
-+    if (!once++) LOG("[RED] movie: H.264 decoding is not on Linux yet (no ffmpeg/openh264 backend); videos are skipped");
-+    return 0;
++// ---------------------------------------------------------------- the decoder
++#define QMAX 16
++#define PMAX 64
++typedef struct { uint8_t *y, *u, *v; int w, h; int64_t pts; } pic_t;   // one picture: compact 4:2:0 planes (chroma (w+1)/2 x (h+1)/2)
++struct mavc {
++    uint8_t sps[512], pps[512]; int nsps, npps, ps_new;
++    const ff_api *f; AVCodecContext *cx; AVPacket *pkt; AVFrame *fr; int opened, failed, eof, red, rgba;
++    const char *name;
++    uint8_t *au; size_t aucap;
++    struct { int64_t pts; uint64_t seq; } pend[PMAX]; int npend;   // access units in whose pictures have not come out
++    uint64_t seq; int saw_picture;
++    pic_t q[QMAX]; int nq;
++};
++
++mavc *mavc_new(void) { mavc *a = calloc(1, sizeof *a); if (!a) die("movie: AVC decoder allocation failed"); return a; }
++static void pic_free(pic_t *p) { free(p->y); p->y = p->u = p->v = NULL; }
++void mavc_drop(mavc *a) {
++    if (!a) return;
++    for (int i = 0; i < a->nq; i++) pic_free(&a->q[i]);
++    a->nq = 0; a->npend = 0; a->seq = 0; a->saw_picture = 0;
++    if (a->cx) a->f->flush_buffers(a->cx);
++    a->eof = 0; a->ps_new = 1;   // the parameter sets again in front of the next access unit
 +}
-+int mavc_take(mavc *a, int flush, uint8_t *nv12, int w, int h, int64_t *pts_us) {
-+    (void)a; (void)flush; (void)nv12; (void)w; (void)h;
-+    if (pts_us) *pts_us = 0;
-+    return 0;
++void mavc_free(mavc *a) {
++    if (!a) return;
++    mavc_drop(a);
++    if (a->cx) a->f->free_context(&a->cx);
++    if (a->pkt) a->f->packet_free(&a->pkt);
++    if (a->fr) a->f->frame_free(&a->fr);
++    free(a->au); free(a);
 +}
-+int mavc_queued(const mavc *a) { return a ? a->queued : 0; }
++int mavc_queued(const mavc *a) { return a ? a->nq : 0; }
++int mavc_colour(const mavc *a, int *bt709, int *full) { return a && a->nsps && h264_sps_colour(a->sps, (size_t)a->nsps, bt709, full); }
 +void mavc_set_rgba(mavc *a) { if (a) a->rgba = 1; }
-+void mavc_drop(mavc *a) { if (a) a->queued = 0; }
-+// no SPS is read here (this stand-in decodes no AVC yet): 0, as hle_movie_avc.h says for a stream whose SPS has not been read
-+int mavc_colour(const mavc *a, int *bt709, int *full) { (void)a; (void)bt709; (void)full; return 0; }
++
++static void keep_ps(mavc *a, const uint8_t *nal, size_t n) {   // a parameter set NAL unit (without start code)
++    int t = nal[0] & 31; uint8_t *dst = t == 7 ? a->sps : a->pps; int *dn = t == 7 ? &a->nsps : &a->npps;
++    if (n > sizeof a->sps) { if (!a->red++) LOG("[RED] movie: AVC parameter set of %zu bytes, too long", n); return; }
++    if ((size_t)*dn == n && !memcmp(dst, nal, n)) return;
++    memcpy(dst, nal, n); *dn = (int)n; a->ps_new = 1;
++}
++// the NAL units of p (Annex B start codes, or else 4-byte lengths), each without its prefix
++static size_t next_sc(const uint8_t *p, size_t n, size_t i) { for (; i + 3 <= n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) return i; return n; }
++static void each_nal(const uint8_t *p, size_t n, void (*fn)(void *, const uint8_t *, size_t), void *ctx) {
++    size_t s = next_sc(p, n, 0);
++    if (s < n && s <= 1) {
++        while (s < n) {
++            size_t b = s + 3, e = next_sc(p, n, b), end = e;
++            while (end > b && !p[end - 1]) end--;
++            if (end > b) fn(ctx, p + b, end - b);
++            s = e;
++        }
++    } else for (size_t i = 0; i + 4 <= n;) {
++        size_t len = (size_t)p[i] << 24 | (size_t)p[i + 1] << 16 | (size_t)p[i + 2] << 8 | p[i + 3]; i += 4;
++        if (!len || len > n - i) break;
++        fn(ctx, p + i, len); i += len;
++    }
++}
++static void ps_only(void *ctx, const uint8_t *nal, size_t n) { int t = nal[0] & 31; if (t == 7 || t == 8) keep_ps(ctx, nal, n); }
++void mavc_param_sets(mavc *a, const uint8_t *p, size_t n) { each_nal(p, n, ps_only, a); }
++void mavc_avcc(mavc *a, const uint8_t *p, size_t n) {   // AVCDecoderConfigurationRecord
++    if (n < 7 || p[0] != 1) { if (!a->red++) LOG("[RED] movie: unrecognized avcC record (%zu bytes, version %d)", n, n ? p[0] : -1); return; }
++    size_t i = 5;
++    for (int set = 0; set < 2 && i < n; set++) {
++        int cnt = set ? p[i] : p[i] & 31; i++;
++        for (int k = 0; k < cnt && i + 2 <= n; k++) { size_t len = (size_t)p[i] << 8 | p[i + 1]; i += 2; if (len > n - i) return; if (len) keep_ps(a, p + i, len); i += len; }
++    }
++}
++
++static int open_decoder(mavc *a) {
++    if (a->opened) return 1;
++    if (a->failed) return 0;
++    a->failed = 1;
++    if (!(a->f = ff_get())) return 0;
++    static const char *const names[] = {"h264", "libopenh264", NULL};
++    const AVCodec *c = ff_decoder(a->f, names, &a->name);
++    if (!c) { LOG("[RED] movie: this system's FFmpeg has no H.264 decoder (h264 or libopenh264): movies play without picture"); return 0; }
++    if (!(a->cx = a->f->alloc_context3(c)) || !(a->pkt = a->f->packet_alloc()) || !(a->fr = a->f->frame_alloc())) { LOG("[RED] movie: FFmpeg allocation failed"); return 0; }
++    a->f->opt_set_int(a->cx, "threads", 1, 0);
++    if (a->f->open2(a->cx, c, NULL) < 0) { LOG("[RED] movie: FFmpeg cannot open its %s decoder", a->name); return 0; }
++    a->opened = 1; a->failed = 0;
++    LOG("[movie] AVC: FFmpeg's %s decoder", a->name);
++    return 1;
++}
++// AU building: Annex B, parameter sets first when they changed
++typedef struct { mavc *a; size_t len; int idr, picture; } au_ctx;
++static void au_put(au_ctx *c, const uint8_t *nal, size_t n) {
++    mavc *a = c->a;
++    if (c->len + 4 + n + FF_PAD > a->aucap) { a->aucap = (c->len + 4 + n + FF_PAD) * 2; a->au = realloc(a->au, a->aucap); if (!a->au) die("movie: AVC buffer allocation failed"); }
++    uint8_t *o = a->au + c->len; o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 1;
++    memcpy(o + 4, nal, n); c->len += 4 + n;
++}
++static void au_add(void *ctx, const uint8_t *nal, size_t n) {
++    au_ctx *c = ctx; int t = nal[0] & 31;
++    if (t == 7 || t == 8) { keep_ps(c->a, nal, n); return; }   // in front of the unit, below
++    if (t == 9) return;
++    if (t >= 1 && t <= 5) c->picture = 1;
++    if (t == 5) c->idr = 1;
++    au_put(c, nal, n);
++}
++// a decoded picture into the queue, with its time (the smallest pending of the oldest sequence)
++static void take_frame(mavc *a) {
++    const ff_frame_head *h = (const ff_frame_head *)a->fr;
++    int fmt = h->format, w = h->width, ht = h->height;
++    if (w <= 0 || ht <= 0 || (fmt != FF_PIX_YUV420P && fmt != FF_PIX_YUVJ420P && fmt != FF_PIX_NV12)) {
++        if (!a->red++) LOG("[RED] movie: AVC picture in pixel format %d (%dx%d), not 4:2:0 8-bit: dropped", fmt, w, ht);
++        return;
++    }
++    int64_t pts = 0;
++    if (a->npend) {
++        int k = 0;
++        for (int i = 1; i < a->npend; i++)
++            if (a->pend[i].seq < a->pend[k].seq || (a->pend[i].seq == a->pend[k].seq && a->pend[i].pts < a->pend[k].pts)) k = i;
++        pts = a->pend[k].pts; a->pend[k] = a->pend[--a->npend];
++    }
++    if (a->nq == QMAX) { if (!a->red++) LOG("[RED] movie: AVC picture queue full, dropping the oldest picture"); pic_free(&a->q[0]); memmove(a->q, a->q + 1, --a->nq * sizeof a->q[0]); }
++    int cw = (w + 1) / 2, chh = (ht + 1) / 2;
++    pic_t p = {0}; p.w = w; p.h = ht; p.pts = pts;
++    p.y = malloc((size_t)w * ht + 2 * (size_t)cw * chh); if (!p.y) return;
++    p.u = p.y + (size_t)w * ht; p.v = p.u + (size_t)cw * chh;
++    for (int r = 0; r < ht; r++) memcpy(p.y + (size_t)r * w, h->data[0] + (size_t)r * h->linesize[0], (size_t)w);
++    if (fmt == FF_PIX_NV12) {
++        for (int r = 0; r < chh; r++) { const uint8_t *s = h->data[1] + (size_t)r * h->linesize[1]; for (int x = 0; x < cw; x++) { p.u[(size_t)r * cw + x] = s[2 * x]; p.v[(size_t)r * cw + x] = s[2 * x + 1]; } }
++    } else {
++        for (int r = 0; r < chh; r++) { memcpy(p.u + (size_t)r * cw, h->data[1] + (size_t)r * h->linesize[1], (size_t)cw); memcpy(p.v + (size_t)r * cw, h->data[2] + (size_t)r * h->linesize[2], (size_t)cw); }
++    }
++    a->q[a->nq++] = p;
++}
++static void receive_all(mavc *a) {
++    for (;;) {
++        int r = a->f->receive_frame(a->cx, a->fr);
++        if (r < 0) { if (r == FF_EOF) a->eof = 1; return; }
++        take_frame(a);
++        a->f->frame_unref(a->fr);
++    }
++}
++int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t pts_us) {
++    au_ctx c = {a, 0, 0, 0};
++    // the parameter sets are read first (they may sit in this very unit), then the unit is built with them in front when they are new
++    each_nal(p, (size_t)n, ps_only, a);
++    if (a->ps_new && a->nsps && a->npps) { au_put(&c, a->sps, (size_t)a->nsps); au_put(&c, a->pps, (size_t)a->npps); }
++    size_t ps_len = c.len;
++    each_nal(p, (size_t)n, au_add, &c);
++    if (c.len == ps_len) return 0;
++    if (!open_decoder(a)) return -1;
++    if (!a->nsps || !a->npps) { if (!a->red++) LOG("[RED] movie: AVC has no SPS / PPS yet: the unit waits for them"); }
++    if (a->eof) { a->f->flush_buffers(a->cx); a->eof = 0; }   // decoding again after the end of a stream
++    a->ps_new = 0;
++    if (c.picture) {
++        if (c.idr && a->saw_picture) a->seq++;
++        a->saw_picture = 1;
++        if (a->npend == PMAX) memmove(a->pend, a->pend + 1, --a->npend * sizeof a->pend[0]);
++        a->pend[a->npend].pts = pts_us; a->pend[a->npend].seq = a->seq; a->npend++;
++    }
++    memset(a->au + c.len, 0, FF_PAD);
++    ff_packet_head *pk = (ff_packet_head *)a->pkt;
++    pk->data = a->au; pk->size = (int)c.len;
++    int r = a->f->send_packet(a->cx, a->pkt);
++    if (r == FF_EAGAIN) { receive_all(a); r = a->f->send_packet(a->cx, a->pkt); }
++    pk->data = NULL; pk->size = 0;
++    receive_all(a);
++    if (r < 0 && r != FF_EAGAIN) { if (!a->red++) LOG("[RED] movie: AVC decode failed (FFmpeg %d, first case)", r); return -1; }
++    return 0;
++}
++
++// BT.601 / BT.709 limited or full range YCbCr to RGB, as the SPS declares (mavc_colour), BT.601 limited without one
++static inline uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
++static void take_rgba(const mavc *a, const pic_t *p, uint8_t *dst, int w, int h) {
++    int cs = 0, full = 0; mavc_colour(a, &cs, &full);
++    // coefficients in 1/65536: R = Y + rv V, G = Y - gu U - gv V, B = Y + bu U
++    int rv, gu, gv, bu;
++    if (cs == 1) { rv = 103206; gu = 12276; gv = 30679; bu = 121609; } else { rv = 91881; gu = 22553; gv = 46802; bu = 116130; }
++    int ys = 65536, yo = 0; double cscale = 1;
++    if (!full) { ys = 76309; yo = 16; cscale = 255.0 / 224.0; }
++    rv = (int)(rv * cscale); gu = (int)(gu * cscale); gv = (int)(gv * cscale); bu = (int)(bu * cscale);
++    int cw = p->w < w ? p->w : w, chh = p->h < h ? p->h : h, pcw = (p->w + 1) / 2;
++    if (cw < w || chh < h) for (size_t i = 0; i < (size_t)w * h; i++) ((uint32_t *)dst)[i] = 0xff000000u;
++    for (int r = 0; r < chh; r++) {
++        const uint8_t *yy = p->y + (size_t)r * p->w, *uu = p->u + (size_t)(r / 2) * pcw, *vv = p->v + (size_t)(r / 2) * pcw;
++        uint8_t *o = dst + (size_t)r * w * 4;
++        for (int x = 0; x < cw; x++) {
++            int Y = (yy[x] - yo) * ys, U = uu[x / 2] - 128, V = vv[x / 2] - 128;
++            o[4 * x] = clamp8((Y + rv * V + 32768) >> 16);
++            o[4 * x + 1] = clamp8((Y - gu * U - gv * V + 32768) >> 16);
++            o[4 * x + 2] = clamp8((Y + bu * U + 32768) >> 16);
++            o[4 * x + 3] = 255;
++        }
++    }
++}
++static void take_nv12(const pic_t *p, uint8_t *dst, int w, int h) {
++    int cw = p->w < w ? p->w : w, chh = p->h < h ? p->h : h, pcw = (p->w + 1) / 2;
++    if (cw < w || chh < h) { memset(dst, 16, (size_t)w * h); memset(dst + (size_t)w * h, 128, (size_t)w * (h / 2)); }
++    for (int r = 0; r < chh; r++) memcpy(dst + (size_t)r * w, p->y + (size_t)r * p->w, (size_t)cw);
++    int uvw = (cw + 1) / 2; if (2 * uvw > w) uvw = w / 2;
++    for (int r = 0; r < (chh + 1) / 2 && r < h / 2; r++) {
++        uint8_t *o = dst + (size_t)w * h + (size_t)r * w; const uint8_t *u = p->u + (size_t)r * pcw, *v = p->v + (size_t)r * pcw;
++        for (int x = 0; x < uvw; x++) { o[2 * x] = u[x]; o[2 * x + 1] = v[x]; }
++    }
++}
++int mavc_take(mavc *a, int flush, uint8_t *dst, int w, int h, int64_t *pts_us) {
++    if (flush && a->opened && !a->eof) {   // the end of the stream: every picture the decoder still holds comes out
++        a->f->send_packet(a->cx, NULL);
++        receive_all(a);
++    }
++    if (!a->nq) return 0;
++    pic_t p = a->q[0]; memmove(a->q, a->q + 1, --a->nq * sizeof a->q[0]);
++    if (pts_us) *pts_us = p.pts;
++    if (a->rgba) take_rgba(a, &p, dst, w, h); else take_nv12(&p, dst, w, h);
++    pic_free(&p);
++    return 1;
++}
 diff --git a/dm/host/plat/peanuts_rt_linux.c b/dm/host/plat/peanuts_rt_linux.c
 new file mode 100644
 index 00000000..b935d030

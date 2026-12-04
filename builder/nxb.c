@@ -110,6 +110,7 @@ static struct {
     void (*DestroyTexture)(SDL_Texture *); int (*QueryTexture)(SDL_Texture *, uint32_t *, int *, int *, int *);
     int (*RenderReadPixels)(SDL_Renderer *, const SDL_Rect *, uint32_t, void *, int);
     int (*GameControllerGetAttached)(SDL_GameController *);
+    int (*GameControllerGetType)(SDL_GameController *); uint16_t (*GameControllerGetVendor)(SDL_GameController *), (*GameControllerGetProduct)(SDL_GameController *);   // optional (SDL 2.0.12 / 2.0.6)
     int (*TTF_Init)(void); void (*TTF_Quit)(void); TTF_Font *(*TTF_OpenFont)(const char *, int);
     void (*TTF_CloseFont)(TTF_Font *); SDL_Surface *(*TTF_RenderUTF8_Blended)(TTF_Font *, const char *, SDL_Color);
     int (*TTF_SizeUTF8)(TTF_Font *, const char *, int *, int *);
@@ -135,6 +136,9 @@ static int sdl_load(void) {
     L(GameControllerGetAxis); L(GameControllerName); L(CreateTextureFromSurface); L(FreeSurface); L(DestroyTexture);
     L(QueryTexture); L(RenderReadPixels);
     *(void **)(&sdl.GameControllerGetAttached) = dlsym(sdl.lib, "SDL_GameControllerGetAttached");
+    *(void **)(&sdl.GameControllerGetType) = dlsym(sdl.lib, "SDL_GameControllerGetType");
+    *(void **)(&sdl.GameControllerGetVendor) = dlsym(sdl.lib, "SDL_GameControllerGetVendor");
+    *(void **)(&sdl.GameControllerGetProduct) = dlsym(sdl.lib, "SDL_GameControllerGetProduct");
     *(void **)(&sdl.SetRenderDrawBlendMode) = dlsym(sdl.lib, "SDL_SetRenderDrawBlendMode");
     *(void **)(&sdl.SetTextureBlendMode) = dlsym(sdl.lib, "SDL_SetTextureBlendMode");
     *(void **)(&sdl.SetTextureAlphaMod) = dlsym(sdl.lib, "SDL_SetTextureAlphaMod");
@@ -338,6 +342,7 @@ static char addons_dir[1024];                   // updates/DLC folder ("" = the 
 static char host_path[1024];
 static char base_file[1024];
 static char upd_sel[16][1024]; static int upd_n;
+static int build_anyver;   // the game being built ignores the compatibility check (--any-version)
 static char msg[256]; static uint64_t msg_until;
 static char font_file[512];
 
@@ -347,6 +352,7 @@ static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
 // Settings › Controls, for every game (~/.config/peanuts/controls.env, which run.sh reads before the game's own game.env): rumble on,
 // its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), Xbox button labels (DM_XBOX_LABELS)
 static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
+static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
 static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
 
 // Fedora / armadaOS, Debian / Ubuntu, then Arch / Pocknix layouts
@@ -437,7 +443,7 @@ static int text_center(int cx, int y, int fi, const char *s, SDL_Color c) { int 
 static void text_right(int right, int y, int fi, const char *s, SDL_Color c) { int w = text_w(fi, s); text(right - w, y, fi, s, c, 0); }
 
 // ------------------------------------------------------------------ input
-typedef struct { int up, down, left, right, a, b, x, y, lb, rb, lt, rt, start; } pads_t;   // lt / rt: the triggers (L2 / R2) pressed past half
+typedef struct { int up, down, left, right, a, b, x, y, lb, rb, lt, rt, start, sel, other; } pads_t;   // sel: Select (View / Back); other: any other button or the right stick (they wake a blanked screen)   // lt / rt: the triggers (L2 / R2) pressed past half
 static pads_t cur, prev;
 static uint64_t rep_up, rep_down, rep_left, rep_right;
 static SDL_GameController *pad;
@@ -476,6 +482,8 @@ static void poll_pad(void) {
         cur.lb = b(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
         cur.rb = b(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
         cur.start = b(SDL_CONTROLLER_BUTTON_START);
+        cur.sel = b(SDL_CONTROLLER_BUTTON_BACK);
+        cur.other = b(7) || b(8) || b(5) || ax(2) < -12000 || ax(2) > 12000 || ax(3) < -12000 || ax(3) > 12000;   // the stick clicks, Guide, the right stick
         cur.lt = ax(4) > 16000;   // SDL_CONTROLLER_AXIS_TRIGGERLEFT
         cur.rt = ax(5) > 16000;   // SDL_CONTROLLER_AXIS_TRIGGERRIGHT
     }
@@ -499,11 +507,14 @@ static int press_rb(void) { return cur.rb && !prev.rb; }
 static int press_start(void) { return cur.start && !prev.start; }
 static int press_lt(void) { return cur.lt && !prev.lt; }
 static int press_rt(void) { return cur.rt && !prev.rt; }
+static int press_sel(void) { return cur.sel && !prev.sel; }
+static int any_input(void) { pads_t z; memset(&z, 0, sizeof z); return memcmp(&cur, &z, sizeof z) != 0; }   // anything held on the pad (or the keyboard, merged in)
 
-static int k_up, k_down, k_left, k_right, k_a, k_b, k_start, k_rb, k_lt, k_rt;
+static int k_up, k_down, k_left, k_right, k_a, k_b, k_start, k_rb, k_lt, k_rt, k_sel, k_any;   // k_any: a key went down this turn
 static void keys_merge(pads_t *p) {
     p->up |= k_up; p->down |= k_down; p->left |= k_left; p->right |= k_right;
-    p->a |= k_a; p->b |= k_b; p->start |= k_start; p->rb |= k_rb; p->lt |= k_lt; p->rt |= k_rt;
+    p->a |= k_a; p->b |= k_b; p->start |= k_start; p->rb |= k_rb; p->lt |= k_lt; p->rt |= k_rt; p->sel |= k_sel; p->other |= k_any;
+    k_any = 0;
 }
 
 // ------------------------------------------------------------------ library
@@ -543,7 +554,7 @@ static int tid_of(const char *s, char out[17]) {
         if (q && q - p - 1 == 16) {
             int hex = 1;
             for (const char *r = p + 1; r < q; r++) if (!isxdigit((unsigned char)*r)) { hex = 0; break; }
-            if (hex) { memcpy(out, p + 1, 16); out[16] = 0; return 1; }
+            if (hex) { for (int k = 0; k < 16; k++) out[k] = (char)toupper((unsigned char)p[1 + k]); out[16] = 0; return 1; }   // "[0100a250097f0000]" too: the profiles and the updates use upper case
         }
         p++;
     }
@@ -694,18 +705,65 @@ typedef struct {
     int sel;            // in the install queue: 0 no, else its place (the order it was added in: queue_mark)
     int done;           // already built (a game folder with this title id exists)
     int need_host;      // built, but its folder has no nxhost yet (the game's own host binary)
+    // the versions (the [vNNN] in the file names) and what the game's profile (dm/games/<titleID>/game.tsv, its "build vNNN" rows) can build
+    int base_ver;       // the base dump's version (0 for a plain base)
+    int upd_ver;        // the newest update among the add-ons, -1 without one
+    int ndlc;           // DLC files
+    int prof;           // a profile exists in the repo
+    int nbuild; int bver[12]; char bdisp[12][24];   // the versions the profile builds, and their display names ("1.1.2")
+    int bringup;        // the profile is marked bring-up (it may not play yet)
+    int use_upd;        // install with the update (else the base and the DLC only)
+    int force;          // ignore the compatibility check (peanuts_build.py --any-version)
 } det_t;
 static det_t det[MAXG]; static int ndet;
 static int autohost_done;   // the automatic host build already ran in this pass
 static void auto_host_queue(void);
 
 static int cmp_det(const void *a, const void *b) { return strcasecmp(((const det_t *)a)->name, ((const det_t *)b)->name); }
+// the version in a dump's name: "[v720896]" -> 720896; -1 without one
+static int ver_of(const char *name) {
+    for (const char *p = strstr(name, "[v"); p; p = strstr(p + 1, "[v")) {
+        char *e; long v = strtol(p + 2, &e, 10);
+        if (e > p + 2 && *e == ']') return (int)v;
+    }
+    return -1;
+}
+// the profile's build rows (peanuts_build.py check_profile: "build<TAB>vNNN<TAB><display>...")
+static void det_profile(det_t *d) {
+    d->prof = 0; d->nbuild = 0;
+    char p[1400]; snprintf(p, sizeof p, "%s/dm/games/%s/game.tsv", g_repo, d->tid);
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    d->prof = 1;
+    char line[1024];
+    while (fgets(line, sizeof line, f) && d->nbuild < 12) {
+        if (strncmp(line, "build\tv", 7)) continue;
+        char *e; long v = strtol(line + 7, &e, 10);
+        if (e == line + 7 || *e != '\t') continue;
+        char *disp = e + 1; disp[strcspn(disp, "\t\r\n")] = 0;
+        d->bver[d->nbuild] = (int)v; snprintf(d->bdisp[d->nbuild], sizeof d->bdisp[0], "%s", disp); d->nbuild++;
+    }
+    fclose(f);
+    d->bringup = profile_bringup(d->tid);
+}
+// the version the build checks: the newest update's with it, else 0 (peanuts_build.py: version or 0)
+static int det_want(const det_t *d, int with_upd) { return with_upd && d->upd_ver >= 0 ? d->upd_ver : 0; }
+static int det_builds(const det_t *d, int v) { for (int k = 0; k < d->nbuild; k++) if (d->bver[k] == v) return 1; return 0; }
+// supported with (1) or without (0) the update
+static int det_sup(const det_t *d, int with_upd) { return d->prof && det_builds(d, det_want(d, with_upd)); }
+// the install as chosen is supported
+static int det_ok(const det_t *d) { return det_sup(d, d->use_upd && d->upd_ver >= 0); }
+// some way of installing it is supported (the filter)
+static int det_any(const det_t *d) { return det_sup(d, 0) || (d->upd_ver >= 0 && det_sup(d, 1)); }
 
 static void detect_games(void) {
-    static char sel_apps[MAXG][14]; static int sel_val[MAXG];
+    static char sel_apps[MAXG][14]; static int sel_val[MAXG], sel_upd[MAXG], sel_force[MAXG];   // kept over a rescan: the queue and each game's choices
     int nsel = 0;
     for (int i = 0; i < ndet && nsel < MAXG; i++)
-        if (det[i].sel) { sel_val[nsel] = det[i].sel; snprintf(sel_apps[nsel++], sizeof sel_apps[0], "%s", det[i].app); }
+        if (det[i].sel || det[i].force || det[i].use_upd != det_sup(&det[i], 1) * (det[i].upd_ver >= 0)) {
+            sel_val[nsel] = det[i].sel; sel_upd[nsel] = det[i].use_upd; sel_force[nsel] = det[i].force;
+            snprintf(sel_apps[nsel++], sizeof sel_apps[0], "%s", det[i].app);
+        }
     nroms = 0; ndet = 0;
     if (games_dir[0]) walk_roms(games_dir, 0);
     if (addons_dir[0] && strcmp(addons_dir, games_dir)) walk_roms(addons_dir, 0);
@@ -714,14 +772,19 @@ static void detect_games(void) {
         int dup = 0;   // the same game in both folders: one entry
         for (int k = 0; k < ndet; k++) if (!strcmp(det[k].app, roms[i].app)) { dup = 1; break; }
         if (dup) continue;
+        // two "base" dumps of one game: an update saved with the base title id ("[01007300020FA000][v65536][Up v1.0.1]").
+        // The lowest version is the base; the others go in as updates (the importer tells them apart by their content)
+        int base = i;
+        for (int j = 0; j < nroms; j++)
+            if (j != base && roms[j].type == '0' && !strcmp(roms[j].app, roms[i].app) && ver_of(roms[j].name) >= 0 && ver_of(roms[j].name) < (ver_of(roms[base].name) < 0 ? 0 : ver_of(roms[base].name))) base = j;
         det_t *d = &det[ndet];
         memset(d, 0, sizeof *d);
-        snprintf(d->path, sizeof d->path, "%s", roms[i].path);
-        snprintf(d->name, sizeof d->name, "%s", roms[i].name);
-        snprintf(d->tid, sizeof d->tid, "%s", roms[i].tid);
-        snprintf(d->app, sizeof d->app, "%s", roms[i].app);
+        snprintf(d->path, sizeof d->path, "%s", roms[base].path);
+        snprintf(d->name, sizeof d->name, "%s", roms[base].name);
+        snprintf(d->tid, sizeof d->tid, "%s", roms[base].tid);
+        snprintf(d->app, sizeof d->app, "%s", roms[base].app);
         for (int j = 0; j < nroms; j++) {
-            if (j == i || strcmp(roms[j].app, d->app) || roms[j].type == '0') continue;
+            if (j == base || strcmp(roms[j].app, d->app)) continue;
             if (d->nadd >= (int)(sizeof d->add / sizeof *d->add)) break;
             snprintf(d->add[d->nadd++], sizeof d->add[0], "%s", roms[j].path);
         }
@@ -734,7 +797,18 @@ static void detect_games(void) {
                 }
                 break;
             }
-        for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = sel_val[k]; break; }   // its place in the queue too
+        d->base_ver = ver_of(d->name); if (d->base_ver < 0) d->base_ver = 0;
+        d->upd_ver = -1; d->ndlc = 0;
+        for (int k = 0; k < d->nadd; k++) {
+            char t[17]; if (!tid_of(d->add[k], t)) continue;
+            const char *bn = strrchr(d->add[k], '/'); bn = bn ? bn + 1 : d->add[k];
+            if (t[13] == '8' || t[13] == '0') { int v = ver_of(bn); if (v > d->upd_ver) d->upd_ver = v; if (v < 0 && d->upd_ver < 0) d->upd_ver = 0; }
+            else d->ndlc++;
+        }
+        det_profile(d);
+        // with the update when that is supported, or when neither way is (the newest is the best guess); without it when only that is
+        d->use_upd = d->upd_ver >= 0 && (det_sup(d, 1) || !det_sup(d, 0));
+        for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = sel_val[k]; d->use_upd = sel_upd[k] && d->upd_ver >= 0; d->force = sel_force[k]; break; }   // its place in the queue too
         ndet++;
     }
     qsort(det, ndet, sizeof *det, cmp_det);
@@ -768,6 +842,7 @@ static void load_config(void) {
         else if (!strcmp(line, "gyro_invert_h")) ctl_inv_h = atoi(v) != 0;
         else if (!strcmp(line, "gyro_invert_v")) ctl_inv_v = atoi(v) != 0;
         else if (!strcmp(line, "xbox_labels")) ctl_xbox = atoi(v) != 0;
+        else if (!strcmp(line, "pad_map")) snprintf(ctl_padmap, sizeof ctl_padmap, "%s", v);
     }
     fclose(f);
     // an nxb.ini from another console (or user) names paths this one does not have: the detected ones replace them
@@ -800,6 +875,7 @@ static void write_controls(void) {
     if (!ctl_motion) fprintf(f, "DM_MOTION=0\n");
     if (ctl_inv_h || ctl_inv_v) fprintf(f, "DM_MOTION_INVERT=%s%s\n", ctl_inv_h ? "h" : "", ctl_inv_v ? "v" : "");
     if (ctl_xbox) fprintf(f, "DM_XBOX_LABELS=1\n");
+    if (ctl_padmap[0]) fprintf(f, "DM_PAD_MAP='%s'\n", ctl_padmap);
     fclose(f); rename(t, p);
 }
 static void save_config(void) {
@@ -808,8 +884,8 @@ static void save_config(void) {
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
             keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
             ui_lang ? "en" : "pt", lib_view, wizard_done);
-    fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\n",
-            ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox);
+    fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
+            ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
     fclose(f);
     write_lang();
     write_controls();
@@ -1462,6 +1538,7 @@ static int build_start(void) {
         argv[a++] = "--keys"; argv[a++] = build_keys;
         argv[a++] = "--nup"; argv[a++] = bld.inc;
         if (getenv("NXB_DRY")) argv[a++] = "--dry-run";
+        if (build_anyver) argv[a++] = "--any-version";
         argv[a] = NULL;
         execv(g_python, argv);
         _exit(127);
@@ -1499,8 +1576,12 @@ static int queue_prepare(int i) {
     snprintf(base_file, sizeof base_file, "%s", det[i].path);
     snprintf(qapp, sizeof qapp, "%s", det[i].app);
     upd_n = 0;
-    for (int k = 0; k < det[i].nadd && upd_n < (int)(sizeof upd_sel / sizeof *upd_sel); k++)
+    for (int k = 0; k < det[i].nadd && upd_n < (int)(sizeof upd_sel / sizeof *upd_sel); k++) {
+        char t[17];
+        if (!det[i].use_upd && tid_of(det[i].add[k], t) && (t[13] == '8' || t[13] == '0')) continue;   // installed without the update: the DLC only
         snprintf(upd_sel[upd_n++], sizeof upd_sel[0], "%s", det[i].add[k]);
+    }
+    build_anyver = det[i].force;
     bld.host_only = det[i].done && det[i].need_host;   // only the host is missing
     if (bld.host_only) {
         for (int j = 0; j < ngames; j++)
@@ -1570,8 +1651,15 @@ static void auto_host_queue(void) {
 }
 
 static int qskip;       // the build was cancelled on its own: the queue goes on with the next game
+static int qstopped;    // the queue is paused: the build's process group is stopped (SIGSTOP) until it is continued
+static void queue_pause(int on) {
+    if (!bld.active || bld.pid <= 0 || on == qstopped) return;
+    kill(-bld.pid, on ? SIGSTOP : SIGCONT);
+    qstopped = on;
+}
 static void build_cancel(void) {
-    if (!bld.active) return;
+    qstopped = 0;
+    if (!bld.active) { qactive = 0; qpaused = 0; qtotal = 0; for (int i = 0; i < ndet; i++) det[i].sel = 0; return; }
     bld.canceled = 1;
     qactive = 0;
     qpaused = 0;
@@ -1584,6 +1672,7 @@ static void build_cancel(void) {
 // cancel only the game building now; the rest of the queue goes on
 static void queue_skip(void) {
     if (!bld.active) return;
+    qstopped = 0;
     bld.canceled = 1; qskip = 1;
     kill(-bld.pid, SIGTERM); kill(-bld.pid, SIGCONT);
     bld.killed = sdl.GetTicks() + 1500;
@@ -1599,7 +1688,7 @@ static void build_pump(void) {
     if (bld.pid > 0 && !bld.active && bld.killed && sdl.GetTicks() >= bld.killed) { kill(-bld.pid, SIGKILL); bld.killed = 0; }
     if (!bld.active) return;
     uint32_t now = sdl.GetTicks();
-    prog_tick(now);
+    if (!qstopped) prog_tick(now);   // paused: the estimate waits too
     char buf[4096];
     for (;;) {
         ssize_t n = read(bld.fd, buf, sizeof buf);
@@ -1700,7 +1789,7 @@ static int play_game(game_t *g) {
     while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
     fprintf(stderr, "nxb: game exited (status %d)\n", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
     // the build frozen above goes on (its whole process group: the host build, the importer, the packer, the translators)
-    if (was_building && bld.active && bld.pid > 0) { kill(-bld.pid, SIGCONT); fprintf(stderr, "nxb: build resumed\n"); }
+    if (was_building && bld.active && bld.pid > 0 && !qstopped) { kill(-bld.pid, SIGCONT); fprintf(stderr, "nxb: build resumed\n"); }
     cache_clear();
     if (sdl.ShowWindow) sdl.ShowWindow(win);
     if (sdl.RaiseWindow) sdl.RaiseWindow(win);
@@ -2323,7 +2412,14 @@ static void shot_setup(const char *name) {
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
     if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
     if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; return; }
-    if (!strcmp(name, "install")) { scr = SCR_INSTALL; if (ndet) det[0].sel = 1; return; }
+    if (!strcmp(name, "install")) {   // NXB_IFILTER 0..2, NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
+        scr = SCR_INSTALL;
+        if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % 3;
+        if (getenv("NXB_IFOCUS")) inst_focus = atoi(getenv("NXB_IFOCUS"));
+        if (getenv("NXB_IPANEL")) inst_panel = atoi(getenv("NXB_IPANEL"));
+        if (getenv("NXB_IQ")) { char q[200]; snprintf(q, sizeof q, "%s", getenv("NXB_IQ")); for (char *sv = NULL, *t = strtok_r(q, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) queue_mark(atoi(t), 1); }
+        return;
+    }
     if (!strcmp(name, "install_busy") && ndet >= 4) {   // a queue that changed while it ran: game 2 builds, 4 then 3 were added
         scr = SCR_INSTALL; qactive = 1; qdone = 1; bld.active = 1;
         queue_mark(1, 1); queue_mark(3, 1); queue_mark(2, 1);
@@ -2336,6 +2432,12 @@ static void shot_setup(const char *name) {
     if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
     if (!strcmp(name, "copy") && ngames) { cur_game = 0; dest_for = 1; scr = SCR_DEST; return; }
     if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; return; }
+    if (!strcmp(name, "padmap")) {   // NXB_PADMAP: a spec to show; NXB_PMSEL: the row; NXB_PMPOP=auto|seq|one, NXB_PMSTEP: the small window and its step
+        pm_parse(getenv("NXB_PADMAP") ? getenv("NXB_PADMAP") : ctl_padmap, pm_cur); pm_sel = getenv("NXB_PMSEL") ? atoi(getenv("NXB_PMSEL")) : 0; scr = SCR_PADMAP;
+        const char *pp = getenv("NXB_PMPOP");
+        if (pp) { pm_pop = !strcmp(pp, "auto") ? PMP_AUTO : !strcmp(pp, "seq") ? PMP_SEQ : PMP_ONE; pm_t0 = sdl.GetTicks(); pm_step = getenv("NXB_PMSTEP") ? atoi(getenv("NXB_PMSTEP")) : 0; }
+        return;
+    }
     if (!strncmp(name, "wizard", 6)) { scr = SCR_WIZARD; wiz_step = atoi(name + 6); return; }
     if (!strcmp(name, "confirm")) { scr = SCR_LIB; ask(ui_lang ? "Remove \"Super Mario Odyssey\"? Its folder and save will be deleted." : "Remover \"Super Mario Odyssey\"? A pasta e o save dele serão apagados.", NULL); return; }
     if (!strcmp(name, "play")) { tab = TAB_PLAY; sel[TAB_PLAY] = 0; }
@@ -2950,6 +3052,8 @@ int main(int argc, char **argv) {
                 else if (s == '[') k_lt = down;   // keyboard stand-ins for L2 / R2 (the settings' sub-tabs)
                 else if (s == ']') k_rt = down;
                 else if (s == 'q' || s == 'Q') k_start = down;   // keyboard stand-in for START
+                else if (s == 'z' || s == 'Z') k_sel = down;     // keyboard stand-in for Select (blank the screen while installing)
+                if (down) k_any = 1;
                 if (down) fprintf(stderr, "nxb: key %d\n", s);
             }
         }
@@ -2975,11 +3079,15 @@ int main(int argc, char **argv) {
         poll_pad();
         if (bld.active) build_pump();
         keys_merge(&cur);   // the keyboard works in the screens and in the picker alike
-        if (dest_active) { dest_handle(); }
+        // The screen blanked while installing (Select, ui.c): anything on the pad or the keyboard lights it again, and that press does nothing else
+        if (ui_blank && !bld.active && !qactive) { ui_blank = 0; cache_clear(); fprintf(stderr, "nxb: screen on: the install queue ended\n"); }   // the queue is done (or failed): light the screen to show it
+        if (ui_blank) { if (any_input()) { ui_blank = 0; prev = cur; cache_clear(); fprintf(stderr, "nxb: screen on\n"); } }
+        else if (bld.active && press_sel()) { ui_blank = 1; fprintf(stderr, "nxb: screen off while installing\n"); }
+        else if (dest_active) { dest_handle(); }
         else if (pick_active) { picker_handle(); }
         else ui_handle();
         now = sdl.GetTicks();
-        if (now - last_build_render > 30) {   // about 30 frames a second: enough for a menu, light on the software renderer
+        if (now - last_build_render > (ui_blank ? 500 : 30)) {   // about 30 frames a second: enough for a menu, light on the software renderer (blanked: twice a second)
             last_build_render = now; ui_render();
             static int first;
             if (!first) {
