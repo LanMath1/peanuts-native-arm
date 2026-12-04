@@ -2275,10 +2275,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..d8fed92c
+index 00000000..1f7d09b1
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1396 @@
+@@ -0,0 +1,1487 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2421,15 +2421,16 @@ index 00000000..d8fed92c
 +
 +// ---------------------------------------------------------------- the options
 +enum { K_HEAD, K_INI, K_ENV, K_INFO, K_ACT };
-+enum { I_FPS, I_FT, I_GPU, I_RES, I_FACE, I_STICK, I_TRIG, I_MENU, I_KEYB, A_RESTART, A_QUIT, A_PADMAP };
++enum { I_FPS, I_FT, I_GPU, I_RES, I_FACE, I_STICK, I_TRIG, I_MENU, I_KEYB, A_RESTART, A_QUIT, A_PADMAP, I_NOGAME };
 +// choices: "pt|en=value;..." ("" value = the default: unset); live: the host takes a change while running
 +typedef struct { int kind; const char *key, *pt, *en, *choices, *help_pt, *help_en; int live, id; } mopt;
 +#define HEAD(pt, en) {K_HEAD, NULL, pt, en, NULL, NULL, NULL, 0, 0}
 +#define INFO(id, pt, en, hpt, hen) {K_INFO, NULL, pt, en, NULL, hpt, hen, 1, id}
 +static const char ONOFF[] = "Não|Off=0;Sim|On=1", DEF3[] = "Padrão|Default=;Não|Off=0;Sim|On=1";
++static char g_fps_choices[400] = "Padrão|Default=;Do jogo|Game's own=0;60 fps|60 fps=60;30 fps|30 fps=30";   // the profile's fps_modes replace the rates (game_rows_load)
 +static const mopt TAB_PERF[] = {
 +    HEAD("Quadros", "Frame rate"),
-+    {K_ENV, "DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", "Padrão|Default=;Do jogo|Game's own=0;60 fps|60 fps=60;30 fps|30 fps=30",
++    {K_ENV, "DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", g_fps_choices,
 +     "O limite de quadros por segundo. Padrão: o que o perfil do jogo escolhe.", "The frame rate cap. Default: what the game's profile picks.", 1, 0},
 +    {K_INI, "hud", "Contador de FPS", "FPS counter", ONOFF, "Mostra FPS e tempo de quadro no canto da tela.", "Shows fps and frame time in a corner of the screen.", 1, 0},
 +    HEAD("Agora", "Right now"),
@@ -2441,7 +2442,6 @@ index 00000000..d8fed92c
 +     "Compila pipelines novos fora do quadro: menos travadas, alguns desenhos atrasam.", "Builds new pipelines off the frame: fewer hitches, some draws come late.", 0, 0},
 +    {K_ENV, "DM_VK_INSTANCE", "Desenhos instanciados", "Instanced draws", DEF3, "Junta desenhos repetidos (menos CPU).", "Joins repeated draws (less CPU).", 0, 0},
 +    {K_ENV, "DM_VK_CLASSIC_RP", "Render passes clássicos", "Classic render passes", DEF3, "Outro caminho de passes de render (teste se houver problemas).", "Another render pass path (try it on trouble).", 0, 0},
-+    {K_ENV, "DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", DEF3, "Desligar omite parte da vegetação (mais desempenho).", "Off leaves part of the vegetation out (faster).", 0, 0},
 +    {K_ENV, "DM_VK_MESH_PREPASS_SKIP", "Contorno do mesh prepass", "Mesh prepass workaround", DEF3, "Contorno de um problema de alguns drivers.", "A workaround for some drivers.", 0, 0},
 +    {K_ENV, "DM_NVN_GPU_TS", "Tempo da GPU", "GPU timing", "Padrão|Default=;Por segmento|Per segment=segment;Por envio|Per submission=submission", "Como o jogo mede o tempo da GPU.", "How the game measures GPU time.", 0, 0},
 +    HEAD("Memória", "Memory"),
@@ -2497,10 +2497,17 @@ index 00000000..d8fed92c
 +    {K_ACT, NULL, "Sair do jogo", "Quit the game", NULL, "Fecha o jogo. O progresso não salvo se perde.", "Closes the game. Unsaved progress is lost.", 1, A_QUIT},
 +    {-1},
 +};
-+enum { T_PERF, T_DISPLAY, T_CONTROLS, T_GENERAL, T_N };
-+static const mopt *const TABS[T_N] = {TAB_PERF, TAB_DISPLAY, TAB_CONTROLS, TAB_GENERAL};
++// ---- the Game tab: this game's own options, from its profile (<pack>/game.tsv; DM_PACK_DIR, plat_linux.c), built at start (game_rows_load):
++// option rows (a switch each; live or next start as the row says), option_group rows (one choice among their members), the aspect ratio
++// (aspect_plan rows), the vegetation (mesh_vegetation_cut rows). The same rows the Android app shows in its game settings
++#define NGR 40
++static mopt g_game_rows[NGR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0}};
++static char g_gr_str[NGR][4][360];   // per row: key, label, choices, help
++static struct { char name[64], members[600]; } g_grp[8]; static int g_ngrp;
++enum { T_PERF, T_DISPLAY, T_CONTROLS, T_GAME, T_GENERAL, T_N };
++static const mopt *const TABS[T_N] = {TAB_PERF, TAB_DISPLAY, TAB_CONTROLS, g_game_rows, TAB_GENERAL};
 +static const char *tab_name(int t) {
-+    static const char *pt[T_N] = {"Desempenho", "Tela", "Controles", "Geral"}, *en[T_N] = {"Performance", "Display", "Controls", "General"};
++    static const char *pt[T_N] = {"Desempenho", "Tela", "Controles", "Jogo", "Geral"}, *en[T_N] = {"Performance", "Display", "Controls", "Game", "General"};
 +    return g_en ? en[t] : pt[t];
 +}
 +static int tab_len(int t) { int n = 0; while (TABS[t][n].kind >= 0) n++; return n; }
@@ -2548,6 +2555,14 @@ index 00000000..d8fed92c
 +    }
 +    return -1;
 +}
++// an option group's choice in a file's switches: the member that is on, "" for none
++static void grp_value(const kv_t *kv, int nkv, const char *name, char *out, size_t n) {
++    out[0] = 0;
++    for (int g = 0; g < g_ngrp; g++) if (!strcmp(g_grp[g].name, name)) {
++        char m[600]; snprintf(m, sizeof m, "%s", g_grp[g].members);
++        for (char *sv = NULL, *t = strtok_r(m, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) { const char *v = kv_get(kv, nkv, t); if (v && *v && strcmp(v, "0")) { snprintf(out, n, "%s", t); return; } }
++    }
++}
 +// the option's value now ("" = the default)
 +static void value_of(const mopt *o, char *out, size_t n) {
 +    out[0] = 0;
@@ -2559,6 +2574,7 @@ index 00000000..d8fed92c
 +        else if (!strcmp(o->key, "volume")) snprintf(out, n, "%d", g_set.volume);
 +        return;
 +    }
++    if (o->key[0] == '@') { grp_value(g_env, g_nenv, o->key + 1, out, n); return; }
 +    const char *v = kv_get(g_env, g_nenv, !strcmp(o->key, "VKDRIVER") ? "VK_DRIVER_FILES" : o->key);
 +    if (v) snprintf(out, n, "%s", v);
 +}
@@ -2573,6 +2589,7 @@ index 00000000..d8fed92c
 +    if (o->live) return 0;
 +    if (o->kind == K_INI) { int w = 0, h = 0; return !strcmp(o->key, "window") && sscanf(g_set.window, "%dx%d", &w, &h) == 2 && (w != g_run_w || h != g_run_h); }
 +    if (o->kind != K_ENV) return 0;
++    if (o->key[0] == '@') { char a[96], b[96]; grp_value(g_env, g_nenv, o->key + 1, a, sizeof a); grp_value(g_env0, g_nenv0, o->key + 1, b, sizeof b); return strcmp(a, b) != 0; }
 +    const char *k = !strcmp(o->key, "VKDRIVER") ? "VK_DRIVER_FILES" : o->key;
 +    const char *a = kv_get(g_env, g_nenv, k), *b = kv_get(g_env0, g_nenv0, k);
 +    return strcmp(a ? a : "", b ? b : "") != 0;
@@ -2836,9 +2853,8 @@ index 00000000..d8fed92c
 +static const char *const PM_SW[PM_SW_N] = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "LS", "RS", "PLUS", "MINUS", "UP", "DOWN", "LEFT", "RIGHT", "NONE"};
 +static const int PM_POS[PM_N] = {1, 0, 3, 2, 4, 5, 6, 7, 11, 10, 8, 9, 12, 13, 14, 15};   // by position (the host's default)
 +static const int PM_LAB[PM_N] = {0, 1, 2, 3, 4, 5, 6, 7, 11, 10, 8, 9, 12, 13, 14, 15};   // by label (an Xbox pad's A is the Switch's A)
-+static const int PM_PS[PM_N] = {0, 1, 3, 2, 4, 5, 6, 7, 11, 10, 8, 9, 12, 13, 14, 15};    // PlayStation: Cross (bottom) is A, which confirms; Circle B; Square Y, Triangle X
-+enum { PRE_XBOX, PRE_PS, PRE_NIN, PRE_N };   // the presets, as the builder's: Xbox, PlayStation, Nintendo (the Switch's positions: the host's default)
-+static const int *const PM_PRESET[PRE_N] = {PM_LAB, PM_PS, PM_POS};
++enum { PRE_XBOX, PRE_NIN, PRE_N };   // the presets, as the builder's, two ways to confirm: Xbox (the bottom button), Nintendo (the right one: the host's default)
++static const int *const PM_PRESET[PRE_N] = {PM_LAB, PM_POS};
 +static int pm_kind_m(const int *m) { for (int k = 0; k < PRE_N; k++) if (!memcmp(m, PM_PRESET[k], sizeof(int) * PM_N)) return k; return PRE_N; }
 +static const int PM_ROWS[PM_N] = {0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 8, 9, 12, 13, 14, 15};  // the Switch buttons in list order
 +static const char *pm_src_label(int i) {
@@ -2900,11 +2916,11 @@ index 00000000..d8fed92c
 +    pm_parse(e, g_pm_cur); g_pm = 1; g_pm_sel = 0; g_pm_top = 0; g_pm_pop = PMP_NONE;
 +}
 +static int pm_kind(void) { return pm_kind_m(g_pm_cur); }
-+static const char *pm_kind_label(int k) { return k == PRE_XBOX ? "Xbox" : k == PRE_PS ? "PlayStation" : k == PRE_NIN ? "Nintendo" : TR("Personalizado", "Custom"); }
++static const char *pm_kind_label(int k) { return k == PRE_XBOX ? "Xbox" : k == PRE_NIN ? "Nintendo" : TR("Personalizado", "Custom"); }
 +static const char *pm_family(int vendor, int *pre) {   // the preset whose labels line up with the controller
 +    if (vendor == 0x28de) { *pre = PRE_XBOX; return TR("Steam (letras do Xbox)", "Steam (Xbox letters)"); }
 +    if (vendor == 0x045e) { *pre = PRE_XBOX; return "Xbox"; }
-+    if (vendor == 0x054c) { *pre = PRE_PS; return "PlayStation"; }
++    if (vendor == 0x054c) { *pre = PRE_XBOX; return TR("PlayStation (confirma embaixo)", "PlayStation (confirms at the bottom)"); }
 +    if (vendor == 0x057e) { *pre = PRE_NIN; return "Nintendo"; }
 +    *pre = PRE_XBOX; return TR("Genérico (letras do Xbox)", "Generic (Xbox letters)");
 +}
@@ -3026,6 +3042,16 @@ index 00000000..d8fed92c
 +}
 +static void env_apply(const mopt *o, const char *v) {
 +    const char *val = v && *v ? v : NULL;
++    if (o->key[0] == '@') {   // an option group: its members off, the one chosen on (next start)
++        for (int g = 0; g < g_ngrp; g++) if (!strcmp(g_grp[g].name, o->key + 1)) {
++            char m[600]; snprintf(m, sizeof m, "%s", g_grp[g].members);
++            for (char *sv = NULL, *t = strtok_r(m, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) env_put(t, NULL);
++        }
++        if (val) env_put(val, "1");
++        env_save(); g_asked = 0;
++        LOG("menu: option group %s = %s (next start)", o->key + 1, val ? val : "(none)");
++        return;
++    }
 +    if (!strcmp(o->key, "VKDRIVER")) {
 +        env_put("VK_DRIVER_FILES", val); env_put("VK_ICD_FILENAMES", val);
 +        if (val) { setenv("VK_DRIVER_FILES", val, 1); setenv("VK_ICD_FILENAMES", val, 1); } else { unsetenv("VK_DRIVER_FILES"); unsetenv("VK_ICD_FILENAMES"); }
@@ -3088,6 +3114,7 @@ index 00000000..d8fed92c
 +        case I_TRIG: snprintf(out, n, "ZL / ZR"); break;
 +        case I_MENU: snprintf(out, n, "Start + Select"); break;
 +        case I_KEYB: snprintf(out, n, "F1"); break;
++        case I_NOGAME: out[0] = 0; break;
 +        default: out[0] = 0;
 +    }
 +}
@@ -3644,8 +3671,72 @@ index 00000000..d8fed92c
 +    if (b[0]) { g_en = strncmp(b, "pt", 2) != 0; return; }
 +    const char *l = getenv("LANG"); g_en = !(l && !strncmp(l, "pt", 2));
 +}
++static void game_rows_load(void) {
++    int n = 0; g_ngrp = 0;
++    char path[1200]; const char *pk = getenv("DM_PACK_DIR"); snprintf(path, sizeof path, "%s/game.tsv", pk ? pk : ".");
++    FILE *f = pk ? fopen(path, "r") : NULL;
++    static struct { char env[96], label[200], desc[360], group[64]; int live; } op[32]; int nop = 0;
++    static struct { char name[64], label[200], desc[360]; } gr[8]; int ngr = 0;
++    int aspect = 0, veg = 0; char modes[64] = "";
++    char line[2048];
++    while (f && fgets(line, sizeof line, f)) {
++        line[strcspn(line, "\r\n")] = 0;
++        char *c[12]; int k = 0; for (char *sv = NULL, *t = strtok_r(line, "\t", &sv); t && k < 12; t = strtok_r(NULL, "\t", &sv)) c[k++] = t;
++        if (!k) continue;
++        if (!strcmp(c[0], "option") && k >= 3 && nop < 32) {
++            snprintf(op[nop].env, sizeof op[0].env, "%s", c[1]); snprintf(op[nop].label, sizeof op[0].label, "%s", c[2]);
++            snprintf(op[nop].desc, sizeof op[0].desc, "%s", k > 3 ? c[3] : ""); op[nop].group[0] = 0; op[nop].live = 0;
++            for (int j = 4; j < k; j++) for (char *sv = NULL, *t = strtok_r(c[j], " ", &sv); t; t = strtok_r(NULL, " ", &sv)) {
++                if (!strcmp(t, "live")) op[nop].live = 1;
++                else if (!strncmp(t, "group=", 6)) snprintf(op[nop].group, sizeof op[0].group, "%s", t + 6);
++            }
++            if (strncmp(op[nop].env, "DM_VK_", 6)) op[nop].live = 0;   // live only through the renderer's control path (dm_gfx_ctl_env)
++            nop++;
++        } else if (!strcmp(c[0], "option_group") && k >= 3 && ngr < 8) {
++            snprintf(gr[ngr].name, sizeof gr[0].name, "%s", c[1]); snprintf(gr[ngr].label, sizeof gr[0].label, "%s", c[2]); snprintf(gr[ngr].desc, sizeof gr[0].desc, "%s", k > 3 ? c[3] : ""); ngr++;
++        } else if (!strcmp(c[0], "aspect_plan")) aspect = 1;
++        else if (!strcmp(c[0], "mesh_vegetation_cut")) veg = 1;
++        else if (!strcmp(c[0], "fps_modes") && k >= 2) snprintf(modes, sizeof modes, "%s", c[1]);
++    }
++    if (f) fclose(f);
++    if (modes[0]) {   // the frame rate cap offers the game's own modes (highest first)
++        int v[8], nv = 0; char m[64]; snprintf(m, sizeof m, "%s", modes);
++        for (char *sv = NULL, *t = strtok_r(m, ",", &sv); t && nv < 8; t = strtok_r(NULL, ",", &sv)) v[nv++] = atoi(t);
++        size_t o = (size_t)snprintf(g_fps_choices, sizeof g_fps_choices, "Padrão|Default=;Do jogo|Game's own=0");
++        for (int i = nv - 1; i >= 0; i--) if (v[i] > 0) o += (size_t)snprintf(g_fps_choices + o, sizeof g_fps_choices - o, ";%d fps|%d fps=%d", v[i], v[i], v[i]);
++    }
++#define ROW(kind_, key_, pt_, en_, ch_, hpt_, hen_, live_, id_) do { if (n < NGR) { \
++        snprintf(g_gr_str[n][0], sizeof g_gr_str[0][0], "%s", key_ ? key_ : ""); snprintf(g_gr_str[n][1], sizeof g_gr_str[0][1], "%s", pt_); \
++        snprintf(g_gr_str[n][2], sizeof g_gr_str[0][2], "%s", ch_ ? ch_ : ""); snprintf(g_gr_str[n][3], sizeof g_gr_str[0][3], "%s", hpt_ ? hpt_ : ""); \
++        g_game_rows[n] = (mopt){kind_, key_ ? g_gr_str[n][0] : NULL, g_gr_str[n][1], en_ ? en_ : g_gr_str[n][1], ch_ ? g_gr_str[n][2] : NULL, g_gr_str[n][3], hen_ ? hen_ : g_gr_str[n][3], live_, id_}; n++; } } while (0)
++    if (nop || ngr) ROW(K_HEAD, NULL, "Opções deste jogo", "This game's options", NULL, NULL, NULL, 0, 0);
++    for (int g = 0; g < ngr && g_ngrp < 8; g++) {   // a group: one choice among its members
++        char ch[360] = "Nenhum|None=", key[80]; size_t o = strlen(ch), mo = 0;
++        snprintf(g_grp[g_ngrp].name, sizeof g_grp[0].name, "%s", gr[g].name); g_grp[g_ngrp].members[0] = 0;
++        for (int i = 0; i < nop; i++) if (!strcmp(op[i].group, gr[g].name)) {
++            o += (size_t)snprintf(ch + o, o < sizeof ch ? sizeof ch - o : 0, ";%s|%s=%s", op[i].label, op[i].label, op[i].env);
++            mo += (size_t)snprintf(g_grp[g_ngrp].members + mo, mo < sizeof g_grp[0].members ? sizeof g_grp[0].members - mo : 0, "%s%s", mo ? "," : "", op[i].env);
++        }
++        g_ngrp++;
++        snprintf(key, sizeof key, "@%s", gr[g].name);
++        ROW(K_ENV, key, gr[g].label, NULL, ch, gr[g].desc, NULL, 0, 0);
++    }
++    for (int i = 0; i < nop; i++) if (!op[i].group[0]) ROW(K_ENV, op[i].env, op[i].label, NULL, "Não|Off=;Sim|On=1", op[i].desc, NULL, op[i].live, 0);
++    if (aspect || veg) ROW(K_HEAD, NULL, "Imagem", "Picture", NULL, NULL, NULL, 0, 0);
++    if (aspect) ROW(K_ENV, "DM_VK_PICTURE_ASPECT", "Proporção da imagem", "Aspect ratio", "Original (16:9)|As shipped (16:9)=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3",
++                    "O jogo desenha na proporção escolhida (o perfil tem esse ajuste). Numa tela 16:9 as outras ficam com bordas.",
++                    "The game draws at the chosen shape (its profile has the patch). On a 16:9 screen the others get borders.", 0, 0);
++    if (veg) ROW(K_ENV, "DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", "Padrão|Default=;Não|Off=0;Sim|On=1",
++                 "Desligar omite parte da vegetação (mais desempenho).", "Off leaves part of the vegetation out (faster).", 0, 0);
++    if (!n) ROW(K_INFO, NULL, "Sem opções próprias", "No options of its own", NULL, "O perfil deste jogo não traz opções, proporção nem vegetação.",
++                "This game's profile brings no options, aspect ratio or vegetation.", 1, I_NOGAME);
++#undef ROW
++    g_game_rows[n] = (mopt){-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0};
++    LOG("menu: the Game tab: %d option(s), %d group(s)%s%s%s", nop, ngr, aspect ? ", aspect ratio" : "", veg ? ", vegetation" : "", modes[0] ? ", fps modes" : "");
++}
 +void menu_init(void) {
 +    lang_init();
++    game_rows_load();
 +    load_settings();
 +    env_load();
 +    apply_volume();
@@ -4060,10 +4151,10 @@ index 5de7ae95..9cb9d0e3 100644
  #endif
 diff --git a/dm/host/plat/plat_linux.c b/dm/host/plat/plat_linux.c
 new file mode 100644
-index 00000000..c9e8128e
+index 00000000..fc0a1b42
 --- /dev/null
 +++ b/dm/host/plat/plat_linux.c
-@@ -0,0 +1,979 @@
+@@ -0,0 +1,1023 @@
 +// Platform layer, Linux side (glibc, arm64): the services plat.h names, on the Linux kernel.
 +// Derived from plat_android.c (the Bionic side). Differences from Android are marked LINUX: below.
 +#ifndef _GNU_SOURCE
@@ -4312,11 +4403,55 @@ index 00000000..c9e8128e
 +//   nxhost --slot-tls-neg      prints K and exits: the builder asks the game's own host before the rewrite
 +//   nxhost <pack> ...          a pack that names the K it was rewritten for (<pack>/slot_tls_neg) must match this host's, else the start
 +//                              stops here with the reason, instead of a fault at the first slot read (Mario: sdk+0xd48af8, addr 0x18)
++// PEANUTS: the game's own profile switches (its pack's game.tsv, the same rows the Android app reads through build.gradle): what the app passes the host
++// at a start, made here from the pack before main, so any launcher (run.sh, the builder) gets them. A value the launcher set wins.
++//   DM_PACK_DIR          the pack (the in-game menu reads its game.tsv to show this game's options)
++//   DM_ASPECT_PLAN       the aspect_plan rows, "<build>,<kind>,m0x<offset>,<word>" with ';' between (loader.c: written only for a chosen DM_VK_PICTURE_ASPECT)
++//   <ENV>=1 implied      an option on (game.env) turns on the option it names with implies=<ENV>
++//   DM_OPTION_PATCHES    the option_patch rows of the options that are on, "<build>,m<offset>,<expected>,<new>" (loader.c option_apply_patches)
++static int opt_on(const char *env) { const char *v = getenv(env); return v && *v && strcmp(v, "0"); }
++static void profile_env(const char *pack) {
++    setenv("DM_PACK_DIR", pack, 0);
++    char path[4200]; snprintf(path, sizeof path, "%s/game.tsv", pack);
++    FILE *f = fopen(path, "r"); if (!f) return;
++    static char aspect[16384], patches[16384]; size_t na = 0, np = 0;
++    char line[2048], tsv_opts[64][96]; int nopt = 0;
++    // first pass: aspect rows, options and what they imply
++    while (fgets(line, sizeof line, f)) {
++        line[strcspn(line, "\r\n")] = 0;
++        char *c[12]; int n = 0; for (char *sv = NULL, *t = strtok_r(line, "\t", &sv); t && n < 12; t = strtok_r(NULL, "\t", &sv)) c[n++] = t;
++        if (n == 5 && !strcmp(c[0], "aspect_plan") && na + 200 < sizeof aspect)
++            na += (size_t)snprintf(aspect + na, sizeof aspect - na, "%s%s,%s,%s,%s", na ? ";" : "", c[1], c[2], c[3], c[4]);
++        else if (n >= 2 && !strcmp(c[0], "option") && nopt < 64) {
++            snprintf(tsv_opts[nopt++], sizeof tsv_opts[0], "%s", c[1]);
++            if (opt_on(c[1])) for (int k = 4; k < n; k++) for (char *sv = NULL, *t = strtok_r(c[k], " ", &sv); t; t = strtok_r(NULL, " ", &sv))
++                if (!strncmp(t, "implies=", 8) && t[8]) setenv(t + 8, "1", 0);
++        }
++    }
++    // second pass: the code words of the options that are on (implied ones included)
++    rewind(f);
++    while (fgets(line, sizeof line, f)) {
++        line[strcspn(line, "\r\n")] = 0;
++        char *c[8]; int n = 0; for (char *sv = NULL, *t = strtok_r(line, "\t", &sv); t && n < 8; t = strtok_r(NULL, "\t", &sv)) c[n++] = t;
++        if (n == 6 && !strcmp(c[0], "option_patch") && opt_on(c[1]) && np + 200 < sizeof patches)
++            np += (size_t)snprintf(patches + np, sizeof patches - np, "%s%s,m%s,%s,%s", np ? ";" : "", c[2], c[3], c[4], c[5]);
++    }
++    fclose(f);
++    if (na) setenv("DM_ASPECT_PLAN", aspect, 0);
++    if (np) setenv("DM_OPTION_PATCHES", patches, 0);
++    (void)tsv_opts;
++}
 +static void slot_tls_check(int argc, char **argv, char **envp) {
 +    (void)envp;
 +    unsigned long k = (unsigned long)slots_neg();
 +    if (argc == 2 && !strcmp(argv[1], "--slot-tls-neg")) { printf("%#lx\n", k); fflush(stdout); _exit(0); }
 +    if (argc < 2 || !argv[1] || argv[1][0] == '-') return;
++    // The profile's programs for the preparing step (vka_pso.c pp_prepare): the Android app hands the host the pack's kit/pairs.bin as DM_PROFILE_PAIRS; on
++    // Linux nothing did, so only the programs a game set in earlier runs were prepared, and a game's first start prepared nothing (no preparing screen, the
++    // shader parts compiled at their first draws). The pack's own list is taken unless the launcher names another
++    { const char *e = getenv("DM_PROFILE_PAIRS"); char pp[4200]; snprintf(pp, sizeof pp, "%s/kit/pairs.bin", argv[1]);
++      if ((!e || !*e) && !access(pp, R_OK)) setenv("DM_PROFILE_PAIRS", pp, 1); }
++    profile_env(argv[1]);
 +    char path[4200]; snprintf(path, sizeof path, "%s/slot_tls_neg", argv[1]);
 +    FILE *f = fopen(path, "r"); if (!f) return;   // a pack from before the check: nothing to compare
 +    char line[64] = ""; if (!fgets(line, sizeof line, f)) line[0] = 0; fclose(f);

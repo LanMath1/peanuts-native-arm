@@ -15,5 +15,12 @@ echo "host: perfil $TID (root $ROOT)"
 "$PY" "$R/dm/games/game.py" header "$TID" "$GEN/game_profile.h" || exit 1
 "$PY" "$R/dm/games/game.py" seed "$TID" "$GEN/vk_prewarm_seed.h" || exit 1
 echo "host: compilando (isto demora alguns minutos)"
-PEANUTS_ROOT="$ROOT" GEN="$GEN" OUT="$OUT" OBJ="$W/obj-$TID" sh "$H/link7.sh"
-exit $?
+# Built beside the target and moved over it when complete: a host in use (a game running) is replaced by rename, never written into. Then its stamp
+# (game_status.py: what it was compiled from), which the builder compares with the tools to tell an out-of-date host
+TMP="$OUT.build"; rm -f "$TMP"
+PEANUTS_ROOT="$ROOT" GEN="$GEN" OUT="$TMP" OBJ="$W/obj-$TID" sh "$H/link7.sh"
+RC=$?
+[ "$RC" = 0 ] && [ -x "$TMP" ] || { rm -f "$TMP"; exit "${RC:-1}"; }
+mv -f "$TMP" "$OUT" || exit 1
+PEANUTS_ROOT="$ROOT" "$PY" "$H/game_status.py" stamp "$TID" > "$OUT.stamp.tmp" && mv -f "$OUT.stamp.tmp" "$(dirname "$OUT")/nxhost.stamp"
+exit 0

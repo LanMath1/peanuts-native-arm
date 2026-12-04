@@ -15,7 +15,7 @@ ls -l "$RUNTIME"
 echo "=== montando o AppDir ==="
 rm -rf "$A"; mkdir -p "$A/usr/bin" "$A/usr/lib" "$A/usr/share/peanuts"
 cp "$A_SRC/builder/nxb" "$A/usr/bin/nxb"
-cp "$A_SRC/host/link7.sh" "$A_SRC/host/build_host.sh" "$A_SRC/host/paths.sh" "$A_SRC/host/setup_tools.sh" "$A/usr/share/peanuts/"
+cp "$A_SRC/host/link7.sh" "$A_SRC/host/build_host.sh" "$A_SRC/host/game_status.py" "$A_SRC/host/paths.sh" "$A_SRC/host/setup_tools.sh" "$A/usr/share/peanuts/"
 copy_sdl "$A/usr/lib"
 
 echo "--- repo"

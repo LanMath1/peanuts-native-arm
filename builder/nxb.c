@@ -718,6 +718,25 @@ typedef struct {
 static det_t det[MAXG]; static int ndet;
 static int autohost_done;   // the automatic host build already ran in this pass
 static void auto_host_queue(void);
+static int qactive;   // the install queue is running (below)
+
+// ------------------------------------------------------------------ what is out of date
+// host/game_status.py compares each built game with the tools as they are now (a new profile, a new rewriter, a new
+// host source) and says which part is behind: host, code, shaders (and the profile copies game.tsv / pairs.bin,
+// which "--fix" updates in place when the code is current). It runs in the background at start and after each build.
+enum { ST_HOST = 1, ST_CODE = 2, ST_SHADERS = 4, ST_TSV = 8, ST_PAIRS = 16, ST_NOPROF = 32 };
+typedef struct { char folder[220]; int bits; char why[240]; } stale_t;
+static stale_t stale[MAXG]; static int nstale;
+static int g_noauto;   // --shot: the status is read, nothing is built
+static pid_t st_pid; static int st_fd = -1; static char st_buf[16384]; static size_t st_len; static int st_again;
+static const char *base_name(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
+static const stale_t *stale_of_dir(const char *dir) {
+    if (!dir || !dir[0]) return NULL;
+    const char *b = base_name(dir);
+    for (int i = 0; i < nstale; i++) if (!strcmp(stale[i].folder, b)) return &stale[i];
+    return NULL;
+}
+static int stale_bits(const char *dir) { const stale_t *t = stale_of_dir(dir); return t ? t->bits : 0; }
 
 static int cmp_det(const void *a, const void *b) { return strcasecmp(((const det_t *)a)->name, ((const det_t *)b)->name); }
 // the version in a dump's name: "[v720896]" -> 720896; -1 without one
@@ -793,7 +812,7 @@ static void detect_games(void) {
                 d->done = 1;
                 if (games[j].dir[0]) {
                     char own[1400]; snprintf(own, sizeof own, "%s/nxhost", games[j].dir);
-                    if (!is_file(own)) d->need_host = 1;   // the folder needs its own host built
+                    if (!is_file(own) || (stale_bits(games[j].dir) & ST_HOST)) d->need_host = 1;   // the folder needs its own host built (or rebuilt: game_status.py)
                 }
                 break;
             }
@@ -1344,6 +1363,8 @@ static void build_finish_output(void) {
         char hs[1600], hd[1600], ks[1600], kd[1700];
         snprintf(hs, sizeof hs, "%s/nxhost", inc); snprintf(hd, sizeof hd, "%s/nxhost", final);
         if (is_file(hs)) { unlink(hd); if (rename(hs, hd)) fprintf(stderr, "nxb: move %s failed\n", hs); }
+        snprintf(hs, sizeof hs, "%s/nxhost.stamp", inc); snprintf(hd, sizeof hd, "%s/nxhost.stamp", final);   // what it was built from (game_status.py)
+        if (is_file(hs)) { unlink(hd); if (rename(hs, hd)) fprintf(stderr, "nxb: move %s failed\n", hs); }
         snprintf(ks, sizeof ks, "%s/slot_tls_neg", inc); snprintf(kd, sizeof kd, "%s/android-pack/slot_tls_neg", work_dst);
         if (is_file(ks) && is_dir(work_dst)) { unlink(kd); if (rename(ks, kd)) fprintf(stderr, "nxb: move %s failed\n", ks); }
     }
@@ -1397,7 +1418,7 @@ static void refresh_launcher(void) {
 // last step of the game's build. Returns 1 started, 0 already there, -1 error.
 static int host_build_start(void) {
     char own[1600]; snprintf(own, sizeof own, "%s/nxhost", bld.final);
-    if (is_file(own)) return 0;
+    if (is_file(own) && !bld.host_only) return 0;   // host_only: missing or out of date (build_host.sh replaces it by rename)
     if (!is_file(g_hostbuild)) { fprintf(stderr, "nxb: sem %s\\n", g_hostbuild); return -1; }
     int pfd[2];
     if (pipe(pfd)) return -1;
@@ -1466,6 +1487,74 @@ static void build_env(void) {
     }
     setenv("PYTHONUNBUFFERED", "1", 1);
     setenv("PYTHONUTF8", "1", 1);
+}
+
+// game_status.py in the background (see stale[] above). Not while a build writes into a pack: it runs after it.
+static void status_start(void) {
+    if (st_pid > 0 || bld.active) { st_again = 1; return; }
+    st_again = 0;
+    // beside build_host.sh (the AppImage's tools), else host/ of the checkout (builder/build_host.sh only hands over to it)
+    char sc[1300] = "";
+    const char *cand[] = {"%s/game_status.py", "%s/../host/game_status.py", "%s/host/game_status.py"};
+    char hd[1250]; snprintf(hd, sizeof hd, "%s", g_hostbuild); char *sl = strrchr(hd, '/'); if (sl) *sl = 0;
+    const char *base[] = {hd, g_exe_dir, g_root};
+    for (int k = 0; k < 3 && !sc[0]; k++) { snprintf(sc, sizeof sc, cand[k], base[k]); if (!is_file(sc)) sc[0] = 0; }
+    if (!sc[0] || !is_file(g_python) || !builds_dir[0] || !is_dir(builds_dir)) return;
+    int pfd[2]; if (pipe(pfd)) return;
+    pid_t p = fork();
+    if (p == 0) {
+        setpgid(0, 0);
+        dup2(pfd[1], 1); close(pfd[0]); close(pfd[1]);
+        int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 2); close(dn); }
+        build_env();
+        execl(g_python, g_python, sc, "check", builds_dir, "--fix", (char *)NULL);
+        _exit(127);
+    }
+    close(pfd[1]);
+    if (p < 0) { close(pfd[0]); return; }
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    st_pid = p; st_fd = pfd[0]; st_len = 0;
+}
+static void status_parse(void) {
+    nstale = 0;
+    st_buf[st_len] = 0;
+    for (char *line = st_buf, *nx; line && *line; line = nx) {
+        nx = strchr(line, '\n'); if (nx) *nx++ = 0;
+        char *f[4] = {line, NULL, NULL, NULL};
+        for (int k = 1; k < 4 && f[k - 1]; k++) { char *t = strchr(f[k - 1], '\t'); if (t) { *t = 0; f[k] = t + 1; } }
+        if (!f[2] || nstale >= MAXG) continue;
+        stale_t *e = &stale[nstale]; memset(e, 0, sizeof *e);
+        snprintf(e->folder, sizeof e->folder, "%s", f[0]);
+        snprintf(e->why, sizeof e->why, "%s", f[3] ? f[3] : "");
+        char parts[200]; snprintf(parts, sizeof parts, "%s", f[2]);
+        for (char *t = strtok(parts, ","); t; t = strtok(NULL, ",")) {
+            if (!strcmp(t, "host")) e->bits |= ST_HOST;
+            else if (!strcmp(t, "code")) e->bits |= ST_CODE;
+            else if (!strcmp(t, "shaders")) e->bits |= ST_SHADERS;
+            else if (!strcmp(t, "tsv")) e->bits |= ST_TSV;
+            else if (!strcmp(t, "pairs")) e->bits |= ST_PAIRS;
+            else if (!strcmp(t, "noprofile")) e->bits |= ST_NOPROF;
+        }
+        nstale++;
+        if (e->bits) fprintf(stderr, "nxb: status %s: %s (%s)\n", e->folder, f[2], e->why);
+    }
+}
+static void status_pump(void) {
+    if (st_pid <= 0) { if (st_again && !bld.active) status_start(); return; }
+    for (;;) {
+        ssize_t r = read(st_fd, st_buf + st_len, sizeof st_buf - 1 - st_len);
+        if (r > 0) { st_len += (size_t)r; if (st_len >= sizeof st_buf - 1) st_len = sizeof st_buf - 2; continue; }
+        if (r < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        break;   // the end of its output
+    }
+    close(st_fd); st_fd = -1;
+    int ws = 0; waitpid(st_pid, &ws, 0); st_pid = 0;
+    if (!WIFEXITED(ws) || WEXITSTATUS(ws)) { fprintf(stderr, "nxb: game_status.py failed\n"); return; }
+    status_parse();
+    detect_games();   // need_host now counts an out-of-date host
+    int any = 0;
+    for (int i = 0; i < ndet; i++) if (det[i].done && det[i].need_host) any = 1;
+    if (any && !g_noauto && !bld.active && !qactive) { autohost_done = 0; auto_host_queue(); }
 }
 
 // one dump's files (base + updates/DLC) are already in base_file/upd_sel when this is called
@@ -1553,7 +1642,6 @@ static int build_start(void) {
 }
 
 // ---------------------------------------------------------------- build queue (the marked games, one after the other)
-static int qactive;
 static char qapp[14];   // application id of the game the queue is building (so it leaves the queue when done)
 // The queue is the marked games, built in the order they were added. It can change while a game builds: a game marked
 // then joins the end, an unmarked one leaves (the one building now stays until it ends or is cancelled: queue_skip).
@@ -1582,7 +1670,9 @@ static int queue_prepare(int i) {
         snprintf(upd_sel[upd_n++], sizeof upd_sel[0], "%s", det[i].add[k]);
     }
     build_anyver = det[i].force;
-    bld.host_only = det[i].done && det[i].need_host;   // only the host is missing
+    bld.host_only = det[i].done && det[i].need_host;   // only the host is missing (or out of date)
+    for (int j = 0; bld.host_only && j < ngames; j++)    // unless the code or the shaders are behind too: then the whole game is redone
+        if (!strncmp(games[j].tid, det[i].app, 13) && (stale_bits(games[j].dir) & (ST_CODE | ST_SHADERS))) bld.host_only = 0;
     if (bld.host_only) {
         for (int j = 0; j < ngames; j++)
             if (!strncmp(games[j].tid, det[i].app, 13) && games[j].dir[0]) {
@@ -1638,8 +1728,11 @@ static void auto_host_queue(void) {
     if (autohost_done || bld.active || qactive || !ndet) return;
     autohost_done = 1;
     int n = 0;
+    static char tried[MAXG][14]; static int ntried;   // a host that failed is not retried on its own in the same session
     for (int i = 0; i < ndet; i++) {
         int todo = det[i].done && det[i].need_host;
+        for (int k = 0; todo && k < ntried; k++) if (!strcmp(tried[k], det[i].app)) todo = 0;
+        if (todo && ntried < MAXG) snprintf(tried[ntried++], sizeof tried[0], "%s", det[i].app);
         det[i].sel = todo ? 1 : 0;
         if (todo) n++;
     }
@@ -1718,6 +1811,7 @@ static void build_pump(void) {
         }
         scan_library();
         detect_games();   // refreshes "done" and keeps the marks
+        st_again = 1;     // and what is out of date (game_status.py, once no build runs)
         for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) det[i].sel = 0;   // this one is done with
         if (qactive) qdone++;
         int skipped = bld.canceled && qskip; qskip = 0;
@@ -1787,7 +1881,8 @@ static int play_game(game_t *g) {
     }
     int st = 0;
     while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
-    fprintf(stderr, "nxb: game exited (status %d)\n", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+    int rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    fprintf(stderr, "nxb: game exited (status %d)\n", rc);
     // the build frozen above goes on (its whole process group: the host build, the importer, the packer, the translators)
     if (was_building && bld.active && bld.pid > 0 && !qstopped) { kill(-bld.pid, SIGCONT); fprintf(stderr, "nxb: build resumed\n"); }
     cache_clear();
@@ -1796,6 +1891,12 @@ static int play_game(game_t *g) {
     if (sdl.SetWindowInputFocus) sdl.SetWindowInputFocus(win);
     memset(&cur, 0, sizeof cur);
     memset(&prev, 0, sizeof prev);
+    if (rc == 78) {   // the host and the pack disagree (slot_tls_neg): the game has to be brought up to date in the builder
+        snprintf(msg, sizeof msg, "%s", ui_lang ? "This game needs an update: open it and choose Update" : "Este jogo precisa ser atualizado: abra-o e escolha Atualizar");
+        msg_until = sdl.GetTicks() + 8000;
+        status_start();
+        return 1;
+    }
     snprintf(msg, sizeof msg, "Jogo encerrado");
     msg_until = sdl.GetTicks() + 3000;
     return 1;
@@ -2410,6 +2511,7 @@ static void shot_setup(const char *name) {
     // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, game, gameset, saves, copy, settings, wizard0..5, confirm
     if (getenv("NXB_LANG")) ui_lang = !strcmp(getenv("NXB_LANG"), "en");
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
+    if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.1.3"); upd.app_size = 491904; upd.got = 200000; upd.tools_size = 461943515; }   // --shot settings: the update row's states
     if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
     if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; return; }
     if (!strcmp(name, "install")) {   // NXB_IFILTER 0..2, NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
@@ -2428,7 +2530,7 @@ static void shot_setup(const char *name) {
         return;
     }
     if (!strcmp(name, "game") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; scr = SCR_GAME; return; }
-    if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_load(&games[cur_game]); scr = SCR_GAMESET; return; }
+    if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); scr = SCR_GAMESET; return; }
     if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
     if (!strcmp(name, "copy") && ngames) { cur_game = 0; dest_for = 1; scr = SCR_DEST; return; }
     if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; return; }
@@ -2804,6 +2906,7 @@ static void run_installer_ui(void) {
 
 // ------------------------------------------------------------------ main
 int main(int argc, char **argv) {
+    g_argv = argv;
     paths_init();
     snprintf(keys_path, sizeof keys_path, "%s", g_keys);
     snprintf(build_keys, sizeof build_keys, "%s", g_keys);
@@ -2968,9 +3071,18 @@ int main(int argc, char **argv) {
     }
     detect_games();
     auto_host_queue();
+    status_start();
+    if (!getenv("NXB_DRY") && !getenv("NXB_NOUPD")) upd_check(1);   // quietly: the Settings row and a note when there is a new version
     ui_start();
     fprintf(stderr, "nxb: font %s, %d build(s), %d jogo(s) na pasta\n", font_file, ngames, ndet);
     if (argc >= 4 && !strcmp(argv[1], "--shot")) {
+        g_noauto = 1;
+        for (int t = 0; st_pid > 0 && t < 400; t++) { status_pump(); usleep(50000); }   // the real status of the games shown
+        if (getenv("NXB_STALE")) {   // or a made-up one: "Folder=bits" (1 host, 2 code, 4 shaders)
+            char v[400]; snprintf(v, sizeof v, "%s", getenv("NXB_STALE")); char *eq = strrchr(v, '=');
+            if (eq && nstale < MAXG) { *eq = 0; stale_t *e = (stale_t *)stale_of_dir(v); if (!e) { e = &stale[nstale++]; memset(e, 0, sizeof *e); snprintf(e->folder, sizeof e->folder, "%s", v); } e->bits = atoi(eq + 1); }
+        }
+        if (getenv("NXB_UPDTEST")) { upd_check(0); for (int t = 0; upd.pid > 0 && t < 600; t++) { upd_pump(); usleep(50000); } }   // the real release check
         shot_setup(argv[2]);
         int ok = shot_save(argv[3]);
         fprintf(stderr, "nxb: shot %s: %s\n", argv[3], ok ? "ok" : "failed");
@@ -3078,11 +3190,18 @@ int main(int argc, char **argv) {
         }
         poll_pad();
         if (bld.active) build_pump();
+        status_pump();
+        upd_pump();
         keys_merge(&cur);   // the keyboard works in the screens and in the picker alike
         // The screen blanked while installing (Select, ui.c): anything on the pad or the keyboard lights it again, and that press does nothing else
         if (ui_blank && !bld.active && !qactive) { ui_blank = 0; cache_clear(); fprintf(stderr, "nxb: screen on: the install queue ended\n"); }   // the queue is done (or failed): light the screen to show it
-        if (ui_blank) { if (any_input()) { ui_blank = 0; prev = cur; cache_clear(); fprintf(stderr, "nxb: screen on\n"); } }
-        else if (bld.active && press_sel()) { ui_blank = 1; fprintf(stderr, "nxb: screen off while installing\n"); }
+        // Only a press that starts after everything was let go lights it: the Select that blanked it is still down for a few frames
+        static int blank_armed;
+        if (ui_blank) {
+            if (!blank_armed) { if (!any_input()) blank_armed = 1; }
+            else if (any_input()) { ui_blank = 0; prev = cur; cache_clear(); fprintf(stderr, "nxb: screen on\n"); }
+        }
+        else if (bld.active && press_sel()) { ui_blank = 1; blank_armed = 0; fprintf(stderr, "nxb: screen off while installing\n"); }
         else if (dest_active) { dest_handle(); }
         else if (pick_active) { picker_handle(); }
         else ui_handle();
