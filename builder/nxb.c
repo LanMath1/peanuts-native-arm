@@ -2652,7 +2652,7 @@ static void shot_setup(const char *name) {
 // The AppImage is read-only: the tools live under PEANUTS_ROOT. The first run finds the package (next to the
 // AppImage, on an SD card, in ~/Downloads) or downloads it, then extracts it — with a progress screen.
 #ifndef TOOLS_URL_DEFAULT
-#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm-downloads/releases/download/v0.1.3/peanuts-tools.tar.zst"
+#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.1.3/peanuts-tools.tar.zst"
 #endif
 #define TOOLS_TAG "v0.1.3"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 

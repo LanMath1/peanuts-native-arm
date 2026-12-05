@@ -1544,11 +1544,11 @@ static void padmap_handle(void) {
     }
     if (press_y()) { int k = pm_kind_m(pm_cur); k = k >= PRE_N ? 0 : (k + 1) % PRE_N; memcpy(pm_cur, PM_PRESET[k], sizeof pm_cur); pm_store(pm_cur); say(pm_kind_label(k)); }   // the next preset
 }
-// ---------- app updates (Settings › System): the latest release of LanMath1/peanuts-native-arm-downloads. Publishing a
-// release there (the lite / complete AppImage, and peanuts-tools.tar.zst when the tools change) is what reaches the players.
-// From an AppImage the lite one replaces the running file (the old one stays as .prev) and the app restarts; a checkout
+// ---------- app updates (Settings › System): the latest release of LanMath1/peanuts-native-arm. Publishing a release there
+// (the complete AppImage, and peanuts-tools.tar.zst when the tools change) is what reaches the players.
+// From an AppImage the new one replaces the running file (the old one stays as .prev) and the app restarts; a checkout
 // (a development install) is only told which version is out: it updates through git.
-#define UPD_API "https://api.github.com/repos/LanMath1/peanuts-native-arm-downloads/releases/latest"
+#define UPD_API "https://api.github.com/repos/LanMath1/peanuts-native-arm/releases/latest"
 enum { UP_IDLE, UP_CHECK, UP_LATEST, UP_AVAIL, UP_TOOLS, UP_DL, UP_READY, UP_ERR };
 static struct {
     int st, quiet; pid_t pid; int fd; char buf[131072]; size_t len;
@@ -1605,7 +1605,7 @@ static void upd_parse(void) {
         const char *sp = NULL; for (const char *q = prev; (q = strstr(q, "\"size\"")) && q < u; q++) sp = q;
         if (sp) js_str(sp, u, "size", sz, sizeof sz);
         const char *nm = strrchr(url, '/'); nm = nm ? nm + 1 : url;
-        if (strstr(nm, "lite") && strstr(nm, ".AppImage")) { snprintf(upd.app_url, sizeof upd.app_url, "%s", url); upd.app_size = atoll(sz); }
+        if (strstr(nm, ".AppImage") && (strstr(nm, "complete") || !upd.app_url[0])) { snprintf(upd.app_url, sizeof upd.app_url, "%s", url); upd.app_size = atoll(sz); }   // the complete AppImage (the only one published)
         else if (!strcmp(nm, "peanuts-tools.tar.zst")) { snprintf(upd.tools_url, sizeof upd.tools_url, "%s", url); upd.tools_size = atoll(sz); }
     }
     char tt[40]; tools_tag(tt, sizeof tt);
@@ -1670,8 +1670,17 @@ static void upd_download(void) {
                    upd.app_url, upd.part)) { upd.st = UP_ERR; snprintf(upd.err, sizeof upd.err, "fork"); return; }
     upd.st = UP_DL;
 }
+static int upd_tools_inside(void) {   // the complete AppImage of this same release carries that package: no download
+    const char *pk = getenv("NXB_TOOLS_PKG");
+    return pk && is_file(pk) && ver_num(upd.tag) == ver_num(NXB_VERSION);
+}
 static void upd_tools(void) {
     if (bld.active || qactive) { say(L("Espere a instalação terminar", "Wait for the installation to finish")); return; }
+    if (upd_tools_inside()) {
+        cache_clear(); run_installer_ui(); cache_clear();
+        if (tools_ok()) { char p[1300]; snprintf(p, sizeof p, "%s/tools.tag", g_app); FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%s\n", upd.tag); fclose(f); } upd.st = UP_LATEST; }
+        return;
+    }
     setenv("PEANUTS_TOOLS_URL", upd.tools_url, 1); setenv("NXB_FORCE_DOWNLOAD", "1", 1);
     cache_clear(); run_installer_ui(); cache_clear();
     unsetenv("NXB_FORCE_DOWNLOAD");
@@ -1688,7 +1697,9 @@ static void upd_value(char *v, size_t n, SDL_Color *c) {
         case UP_CHECK: snprintf(v, n, "%s", L("verificando...", "checking...")); break;
         case UP_LATEST: snprintf(v, n, "nxb %s · %s", NXB_VERSION, L("em dia", "up to date")); *c = U_OK; break;
         case UP_AVAIL: snprintf(v, n, "%s %s · %s", L("nova", "new"), upd.tag, getenv("APPIMAGE") ? L("A baixa", "A downloads") : L("instalação de desenvolvimento", "development install")); *c = U_WARN; break;
-        case UP_TOOLS: snprintf(v, n, "%s %s · %lld MB", L("ferramentas novas", "new tools"), upd.tag, upd.tools_size >> 20); *c = U_WARN; break;
+        case UP_TOOLS: if (upd_tools_inside()) snprintf(v, n, "%s %s · %s", L("ferramentas novas", "new tools"), upd.tag, L("A instala", "A installs"));
+                       else snprintf(v, n, "%s %s · %lld MB", L("ferramentas novas", "new tools"), upd.tag, upd.tools_size >> 20);
+                       *c = U_WARN; break;
         case UP_DL: if (upd.app_size > 0) snprintf(v, n, "%s %d%%", L("baixando", "downloading"), (int)(100 * upd.got / upd.app_size)); else snprintf(v, n, "%s", L("baixando...", "downloading...")); *c = U_ACC; break;
         case UP_READY: snprintf(v, n, "%s %s · %s", L("instalada", "installed"), upd.tag, L("A reinicia", "A restarts")); *c = U_OK; break;
         default: snprintf(v, n, "%s", upd.err[0] ? upd.err : L("erro", "error")); *c = U_BAD; break;
@@ -1699,10 +1710,13 @@ static void upd_action(void) {
         case UP_CHECK: case UP_DL: break;
         case UP_AVAIL:
             if (!getenv("APPIMAGE")) { char s[200]; snprintf(s, sizeof s, "%s %s %s", L("Instalação de desenvolvimento: atualize pelo git (", "Development install: update with git ("), upd.tag, ")"); say(s); break; }
-            if (!upd.app_url[0]) { say(L("A versão nova não tem o AppImage lite", "The new version has no lite AppImage")); break; }
-            { static char q[200]; snprintf(q, sizeof q, "%s %s (%lld KB)?", L("Baixar o Peanuts", "Download Peanuts"), upd.tag, upd.app_size >> 10); ask(q, upd_download); }
+            if (!upd.app_url[0]) { say(L("A versão nova não tem o AppImage", "The new version has no AppImage")); break; }
+            { static char q[200]; snprintf(q, sizeof q, "%s %s (%lld MB)?", L("Baixar o Peanuts", "Download Peanuts"), upd.tag, (upd.app_size + (1 << 20) - 1) >> 20); ask(q, upd_download); }
             break;
-        case UP_TOOLS: { static char q[200]; snprintf(q, sizeof q, "%s %s (%lld MB)?", L("Baixar as ferramentas de build", "Download the build tools"), upd.tag, upd.tools_size >> 20); ask(q, upd_tools); break; }
+        case UP_TOOLS: { static char q[200];
+            if (upd_tools_inside()) snprintf(q, sizeof q, "%s %s?", L("Instalar as ferramentas de build", "Install the build tools"), upd.tag);
+            else snprintf(q, sizeof q, "%s %s (%lld MB)?", L("Baixar as ferramentas de build", "Download the build tools"), upd.tag, upd.tools_size >> 20);
+            ask(q, upd_tools); break; }
         case UP_READY: ask(L("Reiniciar o Peanuts agora?", "Restart Peanuts now?"), upd_restart); break;
         default: upd_check(0); break;
     }
@@ -1738,7 +1752,7 @@ static const char *set_help(int i) {
         case S_INVH: return L("Inverte o giro para os lados (mirar para a esquerda vira direita).", "Inverts turning sideways (aiming left becomes right).");
         case S_INVV: return L("Inverte o giro para cima e para baixo.", "Inverts turning up and down.");
         case S_PADMAP: return L("‹ › escolhe o padrão: Xbox ou Nintendo; A abre o editor: detectar o controle, mapear em sequência ou um botão por vez.", "‹ › picks the preset: Xbox or Nintendo; A opens the editor: detect the controller, map in sequence or one button at a time.");
-        case S_UPDATE: return L("Procura a versão nova do Peanuts no GitHub (releases de peanuts-native-arm-downloads). No AppImage ela é baixada e o app reinicia; o arquivo antigo fica como .prev.", "Looks for a new Peanuts on GitHub (the peanuts-native-arm-downloads releases). In the AppImage it is downloaded and the app restarts; the old file stays as .prev.");
+        case S_UPDATE: return L("Procura a versão nova do Peanuts no GitHub (releases de peanuts-native-arm). No AppImage ela é baixada e o app reinicia; o arquivo antigo fica como .prev.", "Looks for a new Peanuts on GitHub (the peanuts-native-arm releases). In the AppImage it is downloaded and the app restarts; the old file stays as .prev.");
         case S_XBOX: return L("Desenha os botões do jogo com as letras do Xbox (A/B e X/Y trocados nos ícones).", "Draws the game's button prompts with Xbox letters (A/B and X/Y swapped in the icons).");
         default: return "";
     }
