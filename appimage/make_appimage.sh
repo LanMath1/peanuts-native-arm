@@ -26,6 +26,16 @@ for d in env dotnet cmake bin toolchain zlib-install lib third_party; do
   [ -d "$ROOT/peanuts-port/$d" ] && rsync -a "$ROOT/peanuts-port/$d" "$A/usr/share/peanuts/peanuts-port/"
 done
 [ -f "$ROOT/peanuts-port/nxhost" ] && cp "$ROOT/peanuts-port/nxhost" "$A/usr/share/peanuts/peanuts-port/nxhost"
+# the compiler wrappers as setup_tools.sh writes them: zig found next to them (the tools land in another folder on every
+# console) and the generic ARMv8 target. A port set up long ago may still carry wrappers with its own absolute path
+ZD=$(cd "$A/usr/share/peanuts/peanuts-port/toolchain" && ls -d zig-aarch64-linux-* | head -1)
+[ -n "$ZD" ] || { echo "sem zig em peanuts-port/toolchain"; exit 1; }
+B="$A/usr/share/peanuts/peanuts-port/bin"
+for t in cc gcc clang; do printf "#!/bin/sh\nexec \"\$(dirname \"\$0\")/../toolchain/%s/zig\" cc -target aarch64-linux-gnu \"\$@\"\n" "$ZD" > "$B/$t"; done
+for t in g++ c++ clang++; do printf "#!/bin/sh\nexec \"\$(dirname \"\$0\")/../toolchain/%s/zig\" c++ -target aarch64-linux-gnu \"\$@\"\n" "$ZD" > "$B/$t"; done
+for t in ar ranlib; do printf "#!/bin/sh\nexec \"\$(dirname \"\$0\")/../toolchain/%s/zig\" %s \"\$@\"\n" "$ZD" "$t" > "$B/$t"; done
+chmod +x "$B"/cc "$B"/gcc "$B"/clang "$B"/g++ "$B"/c++ "$B"/clang++ "$B"/ar "$B"/ranlib
+if grep -rlI -e /home/ -e /var/home/ "$B" "$A/usr/share/peanuts/peanuts-port/env/bin/python"* 2>/dev/null; then echo "caminho absoluto sobrou nos wrappers"; exit 1; fi
 
 cat > "$A/AppRun" <<'EOF'
 #!/bin/sh

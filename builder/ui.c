@@ -1677,12 +1677,12 @@ static int upd_tools_inside(void) {   // the complete AppImage of this same rele
 static void upd_tools(void) {
     if (bld.active || qactive) { say(L("Espere a instalação terminar", "Wait for the installation to finish")); return; }
     if (upd_tools_inside()) {
-        cache_clear(); run_installer_ui(); cache_clear();
+        cache_clear(); run_installer_ui(); if (tools_ok()) tools_heal(); cache_clear();
         if (tools_ok()) { char p[1300]; snprintf(p, sizeof p, "%s/tools.tag", g_app); FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%s\n", upd.tag); fclose(f); } upd.st = UP_LATEST; }
         return;
     }
     setenv("PEANUTS_TOOLS_URL", upd.tools_url, 1); setenv("NXB_FORCE_DOWNLOAD", "1", 1);
-    cache_clear(); run_installer_ui(); cache_clear();
+    cache_clear(); run_installer_ui(); if (tools_ok()) tools_heal(); cache_clear();
     unsetenv("NXB_FORCE_DOWNLOAD");
     if (tools_ok()) {
         char p[1300]; snprintf(p, sizeof p, "%s/tools.tag", g_app);
@@ -1838,7 +1838,7 @@ static void settings_handle(void) {
         case S_KEYS: if (a) pick_start(PICK_SKEYS); break;
         case S_DEST: if (a) dest_open(); break;
         case S_UPDATE: if (a) upd_action(); break;
-        case S_TOOLS: if (a) { cache_clear(); run_installer_ui(); cache_clear(); } break;
+        case S_TOOLS: if (a) { cache_clear(); run_installer_ui(); if (tools_ok()) tools_heal(); cache_clear(); } break;
         case S_LOG: if (a) go(SCR_LOG); break;
         case S_WIZ: if (a) { wiz_step = 0; wiz_sel = 0; go(SCR_WIZARD); } break;
         case S_QUIT: if (a) ask_quit(); break;

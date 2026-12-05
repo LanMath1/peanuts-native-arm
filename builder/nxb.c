@@ -26,7 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.1.3"
+#define NXB_VERSION "0.1.4"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -333,6 +333,42 @@ static const char *pjoin(const char *root, const char *suffix) {
 
 // The build tools (repo + toolchain) installed under PEANUTS_ROOT, or missing (the app installs them).
 static int tools_ok(void) { return is_file(g_python) && is_dir(g_repo); }
+// The compiler wrappers in <port>/bin must find zig next to themselves and pass the generic ARMv8 target (setup_tools.sh writes
+// them so). Packages up to 0.1.3 carried wrappers with the absolute path of the machine they were made on: on any other console
+// every build stopped at "the importer build failed". They are rewritten here, and the importer they built is built again.
+static void rm_rf(const char *path);
+static void tools_heal(void) {
+    char bin[1300], tc[1300], zv[200] = "";
+    snprintf(tc, sizeof tc, "%s/toolchain", g_port);
+    DIR *d = opendir(tc); if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) if (!strncmp(e->d_name, "zig-aarch64-linux-", 18)) { snprintf(zv, sizeof zv, "%s", e->d_name); break; }
+    closedir(d);
+    if (!zv[0]) return;
+    snprintf(bin, sizeof bin, "%s/bin", g_port);
+    if (!is_dir(bin)) return;
+    static const char *names[] = {"cc", "gcc", "clang", "c++", "g++", "clang++", "ar", "ranlib"};
+    static const char *sub[] = {"cc -target aarch64-linux-gnu", "cc -target aarch64-linux-gnu", "cc -target aarch64-linux-gnu",
+                                "c++ -target aarch64-linux-gnu", "c++ -target aarch64-linux-gnu", "c++ -target aarch64-linux-gnu", "ar", "ranlib"};
+    int fixed = 0;
+    for (int i = 0; i < 8; i++) {
+        char f[1400], want[600], have[600] = "";
+        snprintf(f, sizeof f, "%s/%s", bin, names[i]);
+        snprintf(want, sizeof want, "#!/bin/sh\nexec \"$(dirname \"$0\")/../toolchain/%s/zig\" %s \"$@\"\n", zv, sub[i]);
+        FILE *r = fopen(f, "r"); if (r) { size_t n = fread(have, 1, sizeof have - 1, r); have[n] = 0; fclose(r); }
+        if (!strcmp(have, want)) continue;
+        if (r && strncmp(have, "#!", 2)) continue;   // a real binary there: left alone
+        char tmp[1500]; snprintf(tmp, sizeof tmp, "%s.new", f);
+        FILE *w = fopen(tmp, "w"); if (!w) continue;
+        fputs(want, w); fclose(w); chmod(tmp, 0755);
+        if (rename(tmp, f) == 0) fixed++;
+    }
+    if (fixed) {
+        char imp[1400]; snprintf(imp, sizeof imp, "%s/peanuts/.build/nximport", g_repo);
+        if (is_dir(imp)) rm_rf(imp);
+        fprintf(stderr, "nxb: tools: %d compiler wrapper(s) rewritten (relative to %s); the importer is built again\n", fixed, g_port);
+    }
+}
 
 static char keys_path[1024];                    // the default (Settings) and the build's own below
 static char build_keys[1024];                   // the keys of the next build
@@ -2652,9 +2688,9 @@ static void shot_setup(const char *name) {
 // The AppImage is read-only: the tools live under PEANUTS_ROOT. The first run finds the package (next to the
 // AppImage, on an SD card, in ~/Downloads) or downloads it, then extracts it — with a progress screen.
 #ifndef TOOLS_URL_DEFAULT
-#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.1.3/peanuts-tools.tar.zst"
+#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.1.4/peanuts-tools.tar.zst"
 #endif
-#define TOOLS_TAG "v0.1.3"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.1.4"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 
 static struct {
     int active, extracting, downloaded, failed;
@@ -3108,9 +3144,11 @@ int main(int argc, char **argv) {
     fprintf(stderr, "nxb: %s root=%s repo=%s python=%s tools_ok=%d pkg=%s\n",
             NXB_VERSION, proot ? proot : "-", g_repo, g_python, tools_ok(),
             getenv("NXB_TOOLS_PKG") ? getenv("NXB_TOOLS_PKG") : "-");
+    if (tools_ok()) tools_heal();
     if (proot && *proot && !tools_ok() && !getenv("NXB_NO_TOOLS")) {
         fprintf(stderr, "nxb: ferramentas ausentes, instalando\n");
         run_installer_ui();
+        if (tools_ok()) tools_heal();
     }
     load_config();
     write_controls();   // the games' controls file matches the settings (and exists) before any game starts
