@@ -110,9 +110,6 @@ static SDL_Texture *img_get(const char *path, int *w, int *h) {
     m->w = iw; m->h = ih; if (w) *w = iw; if (h) *h = ih;
     return m->t;
 }
-static void img_forget(const char *path) {
-    for (int i = 0; i < nimgs; i++) if (!strcmp(imgs[i].path, path)) { if (imgs[i].t) sdl.DestroyTexture(imgs[i].t); imgs[i] = imgs[--nimgs]; return; }
-}
 
 // ------------------------------------------------------------------ covers
 static char cover_dir[1100];
@@ -715,6 +712,8 @@ static void inst_handle(void) {
 
 // ------------------------------------------------------------------ per-game files: settings.ini (the host) and game.env (the options)
 typedef struct { char k[64], v[256]; } kv_t;
+// a value with an apostrophe is written as '...'\''...' (the shell's way inside single quotes) and read back here; the in-game menu does the same
+static void kv_unquote(char *v) { for (char *r = v, *w = v; ; ) { if (!strncmp(r, "'\\''", 4)) { *w++ = '\''; r += 4; continue; } if (!(*w++ = *r++)) break; } }
 static int kv_load(const char *path, kv_t *kv, int max) {
     FILE *f = fopen(path, "r"); if (!f) return 0;
     char line[512]; int n = 0;
@@ -723,7 +722,7 @@ static int kv_load(const char *path, kv_t *kv, int max) {
         if (!line[0] || line[0] == '#') continue;
         char *eq = strchr(line, '='); if (!eq) continue; *eq = 0;
         char *v = eq + 1; size_t vl = strlen(v);
-        if (vl >= 2 && v[0] == '\'' && v[vl - 1] == '\'') { v[vl - 1] = 0; v++; }
+        if (vl >= 2 && v[0] == '\'' && v[vl - 1] == '\'') { v[vl - 1] = 0; v++; kv_unquote(v); }
         snprintf(kv[n].k, sizeof kv[n].k, "%s", line); snprintf(kv[n].v, sizeof kv[n].v, "%s", v); n++;
     }
     fclose(f); return n;
@@ -738,7 +737,12 @@ static void kv_save(const char *path, kv_t *kv, int n, int quote, const char *he
     char tmp[1400]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "w"); if (!f) return;
     if (head) fprintf(f, "%s", head);
-    for (int i = 0; i < n; i++) fprintf(f, quote ? "%s='%s'\n" : "%s=%s\n", kv[i].k, kv[i].v);
+    for (int i = 0; i < n; i++) {
+        if (!quote) { fprintf(f, "%s=%s\n", kv[i].k, kv[i].v); continue; }
+        fprintf(f, "%s='", kv[i].k);
+        for (const char *c = kv[i].v; *c; c++) { if (*c == '\'') fputs("'\\''", f); else fputc(*c, f); }
+        fputs("'\n", f);
+    }
     fclose(f); rename(tmp, path);
 }
 
@@ -1874,7 +1878,6 @@ static void wiz_option(int i, const char *label, const char *detail, int good) {
     text(x + 34, y + 14, F_ROW, label, U_TEXT, w - 140);
     if (detail && detail[0]) text(x + 34, y + 56, F_SMALL, detail, good ? U_OK : U_DIM, w - 140);
 }
-static int wiz_count_dumps(const char *dir) { char save[1024]; snprintf(save, sizeof save, "%s", games_dir); snprintf(games_dir, sizeof games_dir, "%s", dir); detect_games(); int n = ndet; snprintf(games_dir, sizeof games_dir, "%s", save); detect_games(); return n; }
 static void scr_wizard(void) {
     char d[1400];
     switch (wiz_step) {

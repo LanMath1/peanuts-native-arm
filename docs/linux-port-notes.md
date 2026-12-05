@@ -1,0 +1,45 @@
+# Linux port: reference notes
+
+Problems found while bringing the builder and the host to ARM Linux handhelds (AYN Odin 2 / Pocknix, AYN Odin 3 / ArmadaOS),
+what caused them and how they were fixed. Newest first.
+
+## The builder crashed every time Steam closed it (0.1.5)
+
+- **Symptom:** a core dump of `nxb` at every exit from Game Mode; the stack is `_XIOErrorFunction` → `gameoverlayrenderer.so` → address 0.
+- **Cause:** when Steam stops the app, gamescope drops its X connection. Xlib calls its I/O error handler, which Steam's overlay (preloaded) hooks; the hook called a null pointer.
+- **Fix:** `nxb` installs its own `XSetIOErrorHandler` (and `XSetIOErrorExitHandler` on libX11 1.7+) that ends the process at once (`x11_init`).
+
+## Movies crashed the game when it was started from Steam (0.1.5)
+
+- **Symptom:** `CRASH sig=11 pc=av_buffer_unref+0x14 lr=av_frame_unref+0x84` on the first frame of a movie (Super Mario Odyssey on the Odin 3); the log reports a libavcodec build the system does not have (62.28.102 against the system's 62.28.103).
+- **Cause:** a non-Steam shortcut inherits `LD_LIBRARY_PATH` with Steam's runtime folders (`steamrtarm64`), which carry their own FFmpeg. The host opened that one by name, and looked up libavutil's functions by name too, so the frame functions could come from a different build than the decoder.
+- **Fix:** `run.sh` (launcher 6) drops the inherited `LD_LIBRARY_PATH` and keeps only the game folder's `lib/`. `movie_avc_linux.c` tries the versioned names first and resolves libavutil's functions through the libavcodec handle, so both always come from the same build.
+- **Check:** a standalone harness of `movie_avc_linux.c` decodes a 90-frame 480x272 H.264 stream with the system FFmpeg 8 (`units 90 pictures 90`).
+
+## Every build failed on a fresh install: "the importer build failed" (0.1.4)
+
+- **Symptom:** the importer's CMake test compile fails; `peanuts-port/bin/gcc: line 2: /var/home/armada/Workspace/peanuts-port/toolchain/zig-aarch64-linux-0.17.1/zig: No such file or directory`.
+- **Cause:** the compiler wrappers in the tools package carried the absolute path of the machine the toolchain was first set up on. The console that made the package still had a built importer, so it never noticed.
+- **Fix:** `make_appimage.sh` writes the wrappers as `setup_tools.sh` does (zig found next to them, `-target aarch64-linux-gnu`) and refuses to package an absolute path; `nxb` rewrites old wrappers at start (`tools_heal`) and drops the importer they built.
+
+## Values with an apostrophe broke game.env (0.1.5)
+
+- **Cause:** the builder and the in-game menu wrote `KEY='value'` without escaping; a value with `'` (a path under "Link's Awakening") made the file a shell syntax error, and `run.sh` stopped before the game.
+- **Fix:** both write `'` as `'\''` and read it back (`kv_unquote`, `env_unquote`).
+
+## Input lagged and the menu stalled
+
+- **Cause:** the controller rescan opened every `/dev/input/event*` node once a second, 24 to 55 ms each on these consoles, on the input thread.
+- **Fix:** `input_linux.c` keeps what each node was (by device number and change time) and opens only new or changed nodes.
+
+## No "preparing shaders" screen and no profile options on Linux
+
+- **Cause:** the Android app passes `DM_PROFILE_PAIRS`, the aspect plan and the profile's option patches; the Linux host never set them.
+- **Fix:** `plat_linux.c` (`profile_env`) sets `DM_PROFILE_PAIRS` from `<pack>/kit/pairs.bin`, `DM_PACK_DIR`, `DM_ASPECT_PLAN` and `DM_OPTION_PATCHES` from the pack's `game.tsv`.
+
+## Open, upstream (not in this repository's code)
+
+These crash in code shared with the Android host. Drafts for an upstream report:
+
+- **Kirby and the Forgotten Land, Odin 2:** `CRASH sig=11 addr=0x1000200006194 pc=main+0x72db3c` on a job worker (thread `0x100f`) after about 7 minutes of play (60 fps target, running near 30); the loaded pointer `0x0501000200006188` looks like two 32-bit fields. Backtrace `main+0x68add4 main+0x6d9e80 main+0x78a5b8 main+0x78a1d0 main+0x78a7c4 main+0x808a64`, the same job frames (`main+0x6d9e80 main+0x78a5b8`) as the open "crash after Continue with the silent sink" in the profile's README. Audio was the real ALSA output.
+- **Tears of the Kingdom 1.4.3, Odin 2:** `CRASH sig=11` in `fence_syncs` (`vka_worker.c:375`) from `mtl_sub_commit` ← `nvnQueueSubmitCommands`, after 8:38 of play at 30 fps: an `OP_CALL` in a submitted list points to `0x4168b04598`, which is not mapped. Same family as issue #61 (list memory overwritten or freed while a list still calls into it).

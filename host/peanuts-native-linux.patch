@@ -2275,10 +2275,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..1f7d09b1
+index 00000000..e87206d7
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1487 @@
+@@ -0,0 +1,1494 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2383,6 +2383,13 @@ index 00000000..1f7d09b1
 +static kv_t g_env0[NKV]; static int g_nenv0;   // as this run started (what the host read): a different value needs a restart
 +static char g_env_path[1024];
 +static const char *kv_get(const kv_t *kv, int n, const char *k) { for (int i = 0; i < n; i++) if (!strcmp(kv[i].k, k)) return kv[i].v; return NULL; }
++// a value with an apostrophe goes in as '...'\''...' (the shell's way inside single quotes), and comes back out here
++static void env_unquote(char *v) { for (char *r = v, *w = v; ; ) { if (!strncmp(r, "'\\''", 4)) { *w++ = '\''; r += 4; continue; } if (!(*w++ = *r++)) break; } }
++static void env_line(FILE *f, const char *k, const char *v) {
++    fprintf(f, "%s='", k);
++    for (; *v; v++) { if (*v == '\'') fputs("'\\''", f); else fputc(*v, f); }
++    fputs("'\n", f);
++}
 +static void env_load(void) {
 +    const char *e = getenv("DM_GAME_ENV"), *s = getenv("DM_SAVE");
 +    if (e && *e) snprintf(g_env_path, sizeof g_env_path, "%s", e);
@@ -2397,7 +2404,7 @@ index 00000000..1f7d09b1
 +            if (!line[0] || line[0] == '#') continue;
 +            char *eq = strchr(line, '='); if (!eq) continue; *eq = 0;
 +            char *v = eq + 1; size_t vl = strlen(v);
-+            if (vl >= 2 && v[0] == '\'' && v[vl - 1] == '\'') { v[vl - 1] = 0; v++; }
++            if (vl >= 2 && v[0] == '\'' && v[vl - 1] == '\'') { v[vl - 1] = 0; v++; env_unquote(v); }
 +            snprintf(g_env[g_nenv].k, sizeof g_env[0].k, "%s", line); snprintf(g_env[g_nenv].v, sizeof g_env[0].v, "%s", v); g_nenv++;
 +        }
 +        fclose(f);
@@ -2408,7 +2415,7 @@ index 00000000..1f7d09b1
 +    char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", g_env_path);
 +    FILE *f = fopen(tmp, "w"); if (!f) { LOG("[RED] menu: cannot write %s", g_env_path); return; }
 +    fprintf(f, "# Peanuts Native: this game's options (the builder's game page and the in-game menu write them; run.sh exports them)\n");
-+    for (int i = 0; i < g_nenv; i++) fprintf(f, "%s='%s'\n", g_env[i].k, g_env[i].v);
++    for (int i = 0; i < g_nenv; i++) env_line(f, g_env[i].k, g_env[i].v);
 +    fclose(f); rename(tmp, g_env_path);
 +}
 +static void env_put(const char *k, const char *v) {   // v NULL or "" removes
@@ -3796,10 +3803,10 @@ index 00000000..e33378b5
 +void menu_text_key(unsigned long keysym, unsigned codepoint);   // a key while the box is up (front_x11.c): codepoint 0 = no character (an editing key)
 diff --git a/dm/host/plat/movie_avc_linux.c b/dm/host/plat/movie_avc_linux.c
 new file mode 100644
-index 00000000..f85fed59
+index 00000000..347dd1ff
 --- /dev/null
 +++ b/dm/host/plat/movie_avc_linux.c
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,265 @@
 +// H.264 movies on Linux through the system's FFmpeg (ff_linux.h), with the interface hle_movie_avc.c gives on VideoToolbox: SPS / PPS from Configure (csd-0 / csd-1)
 +// or the MP4 avcC box, one access unit per packet with Annex B start codes or 4-byte lengths, pictures out in presentation order as NV12 (or RGBA, the native
 +// texture mode). The decoder is FFmpeg's own "h264", else "libopenh264" (Fedora's ffmpeg-free has only that one); without either, the movie has no picture
@@ -3824,12 +3831,16 @@ index 00000000..f85fed59
 +static pthread_once_t g_ff_once = PTHREAD_ONCE_INIT;
 +static void *open_first(const char *const *names) { for (int i = 0; names[i]; i++) { void *h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL); if (h) return h; } return NULL; }
 +static void ff_load(void) {
-+    static const char *const avc[] = {"libavcodec.so", "libavcodec.so.63", "libavcodec.so.62", "libavcodec.so.61", "libavcodec.so.60", "libavcodec.so.59", "libavcodec.so.58", NULL};
-+    static const char *const avu[] = {"libavutil.so", "libavutil.so.61", "libavutil.so.60", "libavutil.so.59", "libavutil.so.58", "libavutil.so.57", "libavutil.so.56", NULL};
++    // versioned names first (the system's), the bare name (a development package, or a runtime folder on the path) last
++    static const char *const avc[] = {"libavcodec.so.63", "libavcodec.so.62", "libavcodec.so.61", "libavcodec.so.60", "libavcodec.so.59", "libavcodec.so.58", "libavcodec.so", NULL};
++    static const char *const avu[] = {"libavutil.so.61", "libavutil.so.60", "libavutil.so.59", "libavutil.so.58", "libavutil.so.57", "libavutil.so.56", "libavutil.so", NULL};
 +    void *c = open_first(avc), *u = c ? open_first(avu) : NULL;
 +    if (!c || !u) { LOG("[RED] movie: no FFmpeg on this system (libavcodec / libavutil): movies play without picture and sound"); return; }
 +    int ok = 1;
-+#define S(lib, field, name) do { *(void **)&g_ff.field = dlsym(lib, name); if (!g_ff.field) { LOG("[RED] movie: FFmpeg has no %s", name); ok = 0; } } while (0)
++    // libavutil's functions are looked up through libavcodec first: its handle reaches the libavutil it was linked with, so the frames it fills and the
++    // av_frame_* that read them always agree (a libavutil found by name could be another build; Steam's runtime folders carry their own FFmpeg)
++#define S(lib, field, name) do { *(void **)&g_ff.field = (lib) == u ? dlsym(c, name) : NULL; if (!g_ff.field) *(void **)&g_ff.field = dlsym(lib, name); \
++                                 if (!g_ff.field) { LOG("[RED] movie: FFmpeg has no %s", name); ok = 0; } } while (0)
 +    S(c, find_decoder_by_name, "avcodec_find_decoder_by_name"); S(c, alloc_context3, "avcodec_alloc_context3"); S(c, free_context, "avcodec_free_context");
 +    S(c, open2, "avcodec_open2"); S(c, send_packet, "avcodec_send_packet"); S(c, receive_frame, "avcodec_receive_frame"); S(c, flush_buffers, "avcodec_flush_buffers");
 +    S(c, packet_alloc, "av_packet_alloc"); S(c, packet_free, "av_packet_free");
@@ -3837,7 +3848,7 @@ index 00000000..f85fed59
 +    S(u, frame_alloc, "av_frame_alloc"); S(u, frame_free, "av_frame_free"); S(u, frame_unref, "av_frame_unref"); S(u, malloc_, "av_malloc");
 +    S(u, opt_set_int, "av_opt_set_int"); S(u, opt_get_int, "av_opt_get_int");
 +#undef S
-+    *(void **)&g_ff.opt_get_chlayout = dlsym(u, "av_opt_get_chlayout");
++    *(void **)&g_ff.opt_get_chlayout = dlsym(c, "av_opt_get_chlayout"); if (!g_ff.opt_get_chlayout) *(void **)&g_ff.opt_get_chlayout = dlsym(u, "av_opt_get_chlayout");
 +    unsigned (*ver)(void) = (unsigned (*)(void))dlsym(c, "avcodec_version");
 +    g_ff.avcodec_version = ver ? ver() : 0;
 +    if (!ok) return;
@@ -4151,7 +4162,7 @@ index 5de7ae95..9cb9d0e3 100644
  #endif
 diff --git a/dm/host/plat/plat_linux.c b/dm/host/plat/plat_linux.c
 new file mode 100644
-index 00000000..fc0a1b42
+index 00000000..6491c1d7
 --- /dev/null
 +++ b/dm/host/plat/plat_linux.c
 @@ -0,0 +1,1023 @@
@@ -4336,7 +4347,7 @@ index 00000000..fc0a1b42
 +void *plat_zone_memalign(plat_zone_t *z, size_t align, size_t n) { (void)z; void *p = NULL; return posix_memalign(&p, align < sizeof(void *) ? sizeof(void *) : align, n) ? NULL : p; }
 +void *plat_zone_realloc(plat_zone_t *z, void *p, size_t n) { (void)z; return realloc(p, n); }
 +void plat_zone_free(plat_zone_t *z, void *p) { (void)z; free(p); }
-+size_t plat_malloc_size(const void *p) { return malloc_usable_size(p); }
++size_t plat_malloc_size(const void *p) { return malloc_usable_size((void *)p); }
 +size_t plat_malloc_good_size(size_t n) { return n; }
 +
 +// Open addressing, keys never NULL; the callers hold their own lock (as with CFDictionary)

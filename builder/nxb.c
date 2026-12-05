@@ -26,7 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.1.4"
+#define NXB_VERSION "0.1.5"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -164,6 +164,10 @@ static void *xdpy; static unsigned long xwin;
 static int (*pXSetInputFocus)(void *, unsigned long, int, unsigned long);
 static int (*pXSync)(void *, int);
 
+// The display going away (Steam closes the app: gamescope drops its X connection) ends nxb here, at once and cleanly. Without a handler of our own
+// Xlib's default one went through Steam's overlay (gameoverlayrenderer.so hooks it), which called a null pointer: a core dump at every exit
+static int x11_io_gone(void *dpy) { (void)dpy; fprintf(stderr, "nxb: the display closed: exiting\n"); _exit(0); return 0; }
+static void x11_io_gone_exit(void *dpy, void *data) { (void)dpy; (void)data; _exit(0); }
 static void x11_init(SDL_Window *w) {
     wminfo_t info;
     memset(&info, 0, sizeof info);
@@ -176,6 +180,10 @@ static void x11_init(SDL_Window *w) {
     if (lib) {
         *(void **)(&pXSetInputFocus) = dlsym(lib, "XSetInputFocus");
         *(void **)(&pXSync) = dlsym(lib, "XSync");
+        void *(*seth)(int (*)(void *)) = (void *(*)(int (*)(void *)))dlsym(lib, "XSetIOErrorHandler");
+        if (seth) seth(x11_io_gone);
+        void (*setx)(void *, void (*)(void *, void *), void *) = (void (*)(void *, void (*)(void *, void *), void *))dlsym(lib, "XSetIOErrorExitHandler");
+        if (setx) setx(xdpy, x11_io_gone_exit, NULL);   // libX11 1.7 and later: called instead of exit() after the handler
     }
     fprintf(stderr, "nxb: X11 window 0x%lx\n", xwin);
 }
@@ -1300,7 +1308,7 @@ static void build_env(void);
 //   game.env          this game's options (the builder's game page): environment switches, exported before the host starts
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
-#define LAUNCHER_TAG "# nxb-launcher 5"
+#define LAUNCHER_TAG "# nxb-launcher 6"
 static void game_folder_portable(const char *dir) {
     char p[1600];
     snprintf(p, sizeof p, "%s/fonts", dir);
@@ -1341,7 +1349,10 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "export DM_SAVE=\"$D/save\"\n"
             "export DM_TEMP=\"$D/cache\"\n"
             "mkdir -p \"$DM_SAVE\" \"$DM_TEMP\"\n"
-            "[ -d \"$D/lib\" ] && export LD_LIBRARY_PATH=\"$D/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n"
+            "# only this folder's own libraries: a start from Steam brings Steam's runtime folders, whose FFmpeg (another build of the\n"
+            "# same version) crashed the movies\n"
+            "unset LD_LIBRARY_PATH\n"
+            "[ -d \"$D/lib\" ] && export LD_LIBRARY_PATH=\"$D/lib\"\n"
             "for F in \"$D\"/fonts/*.ttf; do [ -f \"$F\" ] && export DM_SHARED_FONT=\"$F\" && break; done\n"
             "export DM_X11_QUIT=1\n"
             "# the controls for every game (the builder's Settings > Controls), then this game's options (its game page), which win\n"
@@ -1984,59 +1995,12 @@ static int play_game(game_t *g) {
     return 1;
 }
 
-// ------------------------------------------------------------------ tabs
-static const char *TAB_NAME[TAB_N] = {"Play", "Build", "Settings", "Log"};
+// ------------------------------------------------------------------ the old tabbed screen's state (only --shot still sets it)
 static int sel[TAB_N];
-
-// The Play list: the games waiting in the recompile queue first, then the built ones.
-typedef struct { int det_i, game_i; char name[220]; } prow_t;
-static prow_t prows[MAXG + MAXG]; static int nprows;
-static void build_play_rows(void) {
-    nprows = 0;
-    for (int i = 0; i < ndet && nprows < (int)(sizeof prows / sizeof *prows); i++) {
-        if (!det[i].sel || det[i].done) continue;   // queued, not built yet
-        prows[nprows].det_i = i; prows[nprows].game_i = -1;
-        snprintf(prows[nprows].name, sizeof prows[nprows].name, "%s", det[i].name);
-        nprows++;
-    }
-    for (int i = 0; i < ngames && nprows < (int)(sizeof prows / sizeof *prows); i++) {
-        prows[nprows].det_i = -1; prows[nprows].game_i = i;
-        snprintf(prows[nprows].name, sizeof prows[nprows].name, "%s", games[i].name);
-        nprows++;
-    }
-}
 
 static void run_installer_ui(void);   // defined with the installer (needs the window)
 
-static int tab_rows(int t) {
-    if (t == TAB_PLAY) { build_play_rows(); return (qpaused ? 1 : 0) + (nprows ? nprows : 1); }
-    if (t == TAB_BUILD) return 5 + (ndet ? ndet : 1);   // folder x3, action, then the detected games
-    if (t == TAB_SETTINGS) return 8;
-    return 2;   // Log: Jogar, Limpar
-}
-static void clamp_sel(void) { int n = tab_rows(tab); if (sel[tab] >= n) sel[tab] = n - 1; if (sel[tab] < 0) sel[tab] = 0; }
 
-static void draw_tabs(void) {
-    fill(0, 0, DW, 150, C_BG);
-    fill(0, 148, DW, 2, C_LINE);
-    text(70, 18, F_BIG, "PEANUTS NATIVE", C_TEXT, 0);
-    int tw = text_w(F_BIG, "PEANUTS NATIVE");
-    text(70 + tw + 14, 26, F_ROW, "builder", C_ACCENT, 0);
-    int x = 70;
-    for (int i = 0; i < TAB_N; i++) {
-        int w = text_w(F_BIG, TAB_NAME[i]);
-        if (i == tab) { fill(x - 14, 78, w + 28, 54, C_SEL); text(x, 86, F_BIG, TAB_NAME[i], C_TEXT, 0); fill(x - 14, 132, w + 28, 4, C_ACCENT); }
-        else text(x, 86, F_BIG, TAB_NAME[i], C_DIM, 0);
-        x += w + 60;
-    }
-    if (bld.active) {
-        uint64_t el = (sdl.GetTicks() - (uint32_t)bld.start) / 1000;
-        char s[80];
-        if (prog.pct > 0) snprintf(s, sizeof s, "build %d%%  %02llu:%02llu", prog.pct, (unsigned long long)(el / 60), (unsigned long long)(el % 60));
-        else snprintf(s, sizeof s, "build %02llu:%02llu", (unsigned long long)(el / 60), (unsigned long long)(el % 60));
-        text_right(DW - 70, 86, F_SMALL, s, C_ACCENT);
-    }
-}
 static void draw_footer(const char *hint) {
     int y = DH - 64;
     fill(0, y - 12, DW, 2, C_LINE);
@@ -2074,203 +2038,6 @@ static void draw_log_box(int x, int y, int w, int h, int maxlines) {
     if (!nl) text(x + 26, y + 18, F_SMALL, "(sem log ainda)", C_DIM, w - 52);
 }
 
-static void tab_play(void) {
-    int x = 90, y = 175, w = DW - 180, rh = 64;
-    build_play_rows();
-    int n = tab_rows(TAB_PLAY);
-    clamp_sel();
-    int row0 = qpaused ? 1 : 0;
-    int top = sel[TAB_PLAY] - 8; if (top < 0) top = 0;
-    for (int r = top; r < n && r < top + 9; r++) {
-        int ry = y + (r - top) * rh;
-        if (r == sel[TAB_PLAY]) fill(x, ry - 6, w, rh - 4, C_SEL);
-        if (r == 0 && qpaused) {
-            int left = queue_left();
-            char t[160];
-            snprintf(t, sizeof t, "Retomar fila  (%d jogo%s restante%s)", left, left > 1 ? "s" : "", left > 1 ? "s" : "");
-            text(x + 34, ry + 8, F_ROW, t, C_GOOD, w - 260);
-            text_right(x + w - 40, ry + 14, F_SMALL, "A retomar", C_GOOD);
-            continue;
-        }
-        int i = r - row0;
-        if (i < 0 || i >= nprows) {
-            if (nprows == 0) { text(x + 34, ry + 8, F_ROW, "Nenhum jogo recompilado ainda. Use a aba Build.", C_DIM, w - 80); break; }
-            continue;
-        }
-        prow_t *pr = &prows[i];
-        char st[64] = ""; SDL_Color sc = C_DIM;
-        if (pr->game_i >= 0) {
-            game_t *g = &games[pr->game_i];
-            if (g->bringup) { snprintf(st, sizeof st, "em bring-up"); sc = C_BAD; }
-            else { snprintf(st, sizeof st, "%s", g->playable ? "pronto" : "pack ausente"); sc = g->playable ? C_GOOD : C_BAD; }
-        } else {
-            det_t *d = &det[pr->det_i];
-            if (bld.active && qapp[0] && !strcmp(d->app, qapp)) { snprintf(st, sizeof st, "recompilando %d%%", prog.pct); sc = C_ACCENT; }
-            else if (qpaused && qapp[0] && !strcmp(d->app, qapp)) { snprintf(st, sizeof st, "pausado"); sc = C_ACCENT; }
-            else { snprintf(st, sizeof st, "na fila"); sc = C_DIM; }
-        }
-        text(x + 34, ry + 8, F_ROW, pr->name, pr->game_i >= 0 ? C_TEXT : C_DIM, w - 320);
-        text_right(x + w - 40, ry + 14, F_SMALL, st, sc);
-    }
-    int dy = y + 9 * rh + 12;
-    if (sel[TAB_PLAY] == 0 && qpaused) {
-        text(x + 10, dy, F_SMALL, "A fila continua de onde parou, a partir do proximo jogo marcado.", C_DIM, w - 20);
-    } else {
-        int i = sel[TAB_PLAY] - row0;
-        if (i >= 0 && i < nprows) {
-            prow_t *pr = &prows[i];
-            if (pr->game_i >= 0) {
-                game_t *g = &games[pr->game_i];
-                text(x + 10, dy, F_SMALL, g->dir[0] ? g->dir : g->nup, C_DIM, w - 20);
-                char line[900];
-                if (g->dir[0]) snprintf(line, sizeof line, "atalho: %s/run.sh", g->dir);
-                else snprintf(line, sizeof line, "pack: %s", g->pack);
-                text(x + 10, dy + 28, F_SMALL, line, C_DIM, w - 20);
-                text(x + 10, dy + 56, F_SMALL, g->playable ? "A: Jogar" : "Sem pack: recompile este jogo na aba Build", g->playable ? C_GOOD : C_BAD, w - 20);
-                if (g->bringup) text(x + 10, dy + 84, F_SMALL, "Perfil em bring-up: o port ainda nao suporta este jogo por completo (pode travar)", C_BAD, w - 20);
-            } else {
-                det_t *d = &det[pr->det_i];
-                text(x + 10, dy, F_SMALL, d->path, C_DIM, w - 20);
-                if (bld.active && qapp[0] && !strcmp(d->app, qapp)) {
-                    char line[260]; snprintf(line, sizeof line, "recompilando: %d%%  %s", prog.pct, prog.stage);
-                    text(x + 10, dy + 28, F_SMALL, line, C_ACCENT, w - 20);
-                } else {
-                    text(x + 10, dy + 28, F_SMALL, "na fila de recompilacao (aba Build)", C_DIM, w - 20);
-                }
-            }
-        }
-    }
-    draw_footer(qpaused ? "D-pad navegar    A retomar fila / jogar    L/R abas    START sair"
-                        : "D-pad navegar    A jogar    L/R abas    START sair");
-}
-static void tab_build(void) {
-    int x = 90, y = 168, w = DW - 180, rh = 70;
-    clamp_sel();
-    for (int i = 0; i < 4; i++) {
-        int ry = y + i * rh;
-        if (i == sel[TAB_BUILD]) fill(x, ry - 6, w, rh - 4, C_SEL);
-        const char *label = i == 0 ? "Games Folder" : i == 1 ? "Update / DLCs Folder" : i == 2 ? "prod.keys" : "Saida (builds)";
-        const char *val = i == 0 ? games_dir
-                        : i == 1 ? (addons_dir[0] ? addons_dir : "(mesma pasta dos jogos)")
-                        : i == 2 ? build_keys : builds_dir;
-        text(x + 34, ry + 12, F_ROW, label, C_TEXT, 0);
-        text_right(x + w - 40, ry + 18, F_SMALL, val, i == 2 && !is_file(build_keys) ? C_BAD : C_DIM);
-    }
-    int ry = y + 4 * rh, nsel = queue_left();
-    if (sel[TAB_BUILD] == 4) fill(x, ry - 6, w, rh - 4, C_SEL);
-    char s[240];
-    if (bld.active) {
-        if (qtotal > 1) {
-            int cur = qtotal - queue_left() + 1;
-            if (cur > qtotal) cur = qtotal;
-            snprintf(s, sizeof s, "Recompilando  jogo %d de %d", cur, qtotal);
-        } else snprintf(s, sizeof s, "Recompilando");
-        text(x + 34, ry + 2, F_ROW, s, C_TEXT, w - 420);
-        char eta[64], right[240];
-        fmt_eta(prog.eta_sec, eta, sizeof eta);
-        if (prog.pct > 0) snprintf(right, sizeof right, "%d%%   restam %s", prog.pct, eta);
-        else snprintf(right, sizeof right, "preparando...");
-        text_right(x + w - 40, ry + 6, F_ROW, right, C_ACCENT);
-        int bx = x + 34, bw = w - 68, by = ry + 34, bh = 10;
-        fill(bx, by, bw, bh, C_HEAD);
-        int fw = (int)((double)bw * (prog.pct > 0 ? prog.pct : 0) / 100.0);
-        if (fw > 0) fill(bx, by, fw, bh, C_ACCENT);
-        frame(bx, by, bw, bh, C_LINE);
-        text(bx, by + 13, F_TINY, prog.stage, C_DIM, bw - 140);
-        text_right(x + w - 40, by + 13, F_TINY, "A cancela", C_DIM);
-    } else if (qpaused && queue_left() > 0) {
-        int left = queue_left();
-        snprintf(s, sizeof s, "Retomar fila (%d jogo%s)", left, left > 1 ? "s" : "");
-        text(x + 34, ry + 12, F_ROW, s, C_GOOD, w - 400);
-        text_right(x + w - 40, ry + 18, F_SMALL, "A continua do proximo jogo", C_DIM);
-    } else {
-        snprintf(s, sizeof s, "Recompilar selecionados (%d)", nsel);
-        text(x + 34, ry + 12, F_ROW, s, nsel ? C_GOOD : C_DIM, w - 400);
-        if (!ndet) text_right(x + w - 40, ry + 18, F_SMALL, "escolha a Games Folder", C_DIM);
-        else if (!nsel) text_right(x + w - 40, ry + 18, F_SMALL, "A marca os jogos na lista", C_DIM);
-    }
-
-    // the games found in the folders
-    int ly = y + 5 * rh + 4;
-    int lh = 54, panel_h = DH - ly - 92;
-    fill(x, ly, w, panel_h, C_PANEL);
-    frame(x, ly, w, panel_h, C_LINE);
-    int maxrows = (panel_h - 16) / lh;
-    if (maxrows < 1) maxrows = 1;
-    if (!ndet) {
-        text(x + 26, ly + 16, F_SMALL, "Nenhum jogo detectado nesta pasta (os arquivos precisam ter o title id entre [ ]).", C_DIM, w - 52);
-        draw_footer("A pasta / marcar    X todos    Y reescanear    L/R abas");
-        return;
-    }
-    int first = sel[TAB_BUILD] >= 5 ? sel[TAB_BUILD] - 5 : 0;
-    int top = first - maxrows + 1; if (top < 0) top = 0;
-    for (int i = top; i < ndet && i < top + maxrows; i++) {
-        int yy = ly + 10 + (i - top) * lh;
-        if (sel[TAB_BUILD] == 5 + i) fill(x + 8, yy - 4, w - 16, lh - 6, C_SEL);
-        text(x + 26, yy + 2, F_SMALL, det[i].sel ? "[x]" : "[ ]", det[i].sel ? C_GOOD : C_DIM, 0);
-        text(x + 84, yy - 2, F_ROW, det[i].name, det[i].done ? C_DIM : C_TEXT, w - 520);
-        char sub[160];
-        int nu = 0, nd = 0;
-        for (int k = 0; k < det[i].nadd; k++) {
-            char t[17]; if (!tid_of(det[i].add[k], t)) continue;
-            if (t[13] == '8') nu++; else nd++;
-        }
-        if (nu && nd) snprintf(sub, sizeof sub, "%d update%s + %d DLC", nu, nu > 1 ? "s" : "", nd);
-        else if (nu) { if (nu > 1) snprintf(sub, sizeof sub, "%d updates", nu); else snprintf(sub, sizeof sub, "1 update"); }
-        else if (nd) { if (nd > 1) snprintf(sub, sizeof sub, "%d DLCs", nd); else snprintf(sub, sizeof sub, "1 DLC"); }
-        else snprintf(sub, sizeof sub, "so o base");
-        text_right(x + w - 240, yy + 2, F_SMALL, sub, C_DIM);
-        text_right(x + w - 30, yy + 2, F_SMALL, det[i].done ? "pronto" : "novo", det[i].done ? C_GOOD : C_ACCENT);
-    }
-    draw_footer("A pasta / marcar jogo    X marcar todos    Y reescanear    L/R abas");
-}
-static void tab_settings(void) {
-    int x = 90, y = 175, w = DW - 180, rh = 84;
-    clamp_sel();
-    char v[1300];
-    for (int i = 0; i < 8; i++) {
-        int ry = y + i * rh;
-        if (i == sel[TAB_SETTINGS]) fill(x, ry - 8, w, rh - 6, C_SEL);
-        const char *label = i == 0 ? "prod.keys padrao" : i == 1 ? "Pasta de builds" : i == 2 ? "Host (nxhost)" : i == 3 ? "Janela padrao" :
-                            i == 4 ? "Fullscreen padrao" : i == 5 ? "Volume padrao" : i == 6 ? "FPS counter padrao" : "Ferramentas de build";
-        text(x + 34, ry + 14, F_ROW, label, C_TEXT, 0);
-        switch (i) {
-            case 0: snprintf(v, sizeof v, "%s", keys_path); break;
-            case 1: snprintf(v, sizeof v, "%s", builds_dir); break;
-            case 2: snprintf(v, sizeof v, "%s", host_path); break;
-            case 3: snprintf(v, sizeof v, "%s", WINDOWS[def_window]); break;
-            case 4: snprintf(v, sizeof v, "%s", def_fullscreen ? "On" : "Off"); break;
-            case 5: snprintf(v, sizeof v, "%d%%", def_volume); break;
-            case 6: snprintf(v, sizeof v, "%s", def_hud ? "On" : "Off"); break;
-            case 7: snprintf(v, sizeof v, "%s", tools_ok() ? "OK" : "ausentes - A instala"); break;
-        }
-        text_right(x + w - 40, ry + 20, F_SMALL, v, i == 7 ? (tools_ok() ? C_GOOD : C_BAD) : C_DIM);
-    }
-    text(x + 10, y + 8 * rh + 20, F_SMALL, "Estes padroes sao gravados no settings.ini de cada jogo no primeiro Play.", C_DIM, w - 20);
-    draw_footer("A editar / alternar / instalar ferramentas    Esq/Dir ajustar    L/R abas");
-}
-static void tab_log(void) {
-    int x = 90, y = 175, w = DW - 180;
-    int lh = DH - y - 260;
-    draw_log_box(x, y, w, lh, 18);
-    int ry = y + lh + 20;
-    clamp_sel();
-    if (bld.ok && bld.nup[0]) {
-        const char *n = strrchr(bld.nup, '/'); n = n ? n + 1 : bld.nup;
-        text(x + 10, ry, F_SMALL, n, C_GOOD, w - 20);
-        ry += 34;
-    } else if (!bld.active && !bld.ok) {
-        text(x + 10, ry, F_SMALL, bld.err[0] ? bld.err : "Nenhum build ainda.", bld.err[0] ? C_BAD : C_DIM, w - 20);
-        ry += 34;
-    }
-    const char *rows[2] = {"Jogar", "Limpar log"};
-    for (int i = 0; i < 2; i++) {
-        int yy = ry + i * 58;
-        if (i == sel[TAB_LOG]) fill(x, yy - 8, w, 50, C_SEL);
-        text(x + 34, yy, F_ROW, rows[i], i == 0 ? (bld.ok ? C_GOOD : C_DIM) : C_TEXT, 0);
-    }
-    draw_footer("A escolher    L/R abas");
-}
 
 // ------------------------------------------------------------------ input
 static int dest_active;
@@ -2278,83 +2045,7 @@ static void dest_open(void);
 static void dest_handle(void);
 static void screen_dest(void);
 
-static void go_tab(int t) {
-    tab = (t + TAB_N) % TAB_N;
-    fprintf(stderr, "nxb: tab -> %s\n", TAB_NAME[tab]);
-    clamp_sel(); cache_clear();
-}
 
-static void handle(void) {
-    if (press_start()) { sdl.Quit(); exit(0); }
-    if (press_lb()) go_tab(tab - 1);
-    else if (press_rb()) go_tab(tab + 1);
-    switch (tab) {
-        case TAB_PLAY: {
-            int n = tab_rows(TAB_PLAY);
-            if (edge_up()) sel[TAB_PLAY] = (sel[TAB_PLAY] + n - 1) % n;
-            if (edge_down()) sel[TAB_PLAY] = (sel[TAB_PLAY] + 1) % n;
-            if (press_a()) {
-                int r = sel[TAB_PLAY];
-                if (r == 0 && qpaused) { cache_clear(); queue_resume(); break; }
-                int i = r - (qpaused ? 1 : 0);
-                if (i >= 0 && i < nprows) {
-                    if (prows[i].game_i >= 0) { cache_clear(); play_game(&games[prows[i].game_i]); }
-                    else {
-                        snprintf(msg, sizeof msg, "Ainda na fila de recompilacao");
-                        msg_until = sdl.GetTicks() + 3000;
-                    }
-                }
-            }
-            break;
-        }
-        case TAB_BUILD: {
-            int n = tab_rows(TAB_BUILD);
-            if (edge_up()) sel[TAB_BUILD] = (sel[TAB_BUILD] + n - 1) % n;
-            if (edge_down()) sel[TAB_BUILD] = (sel[TAB_BUILD] + 1) % n;
-            if (press_x() && ndet) {   // mark / unmark every detected game
-                int all = 1;
-                for (int i = 0; i < ndet; i++) if (!det[i].sel) { all = 0; break; }
-                for (int i = 0; i < ndet; i++) det[i].sel = all ? 0 : 1;
-            }
-            if (press_y()) { detect_games(); autohost_done = 0; auto_host_queue(); snprintf(msg, sizeof msg, "%d jogo(s) detectado(s)", ndet); msg_until = sdl.GetTicks() + 3000; }
-            if (press_a()) {
-                int s = sel[TAB_BUILD];
-                if (s == 0) pick_start(PICK_GAMES);
-                else if (s == 1) pick_start(PICK_ADDONS);
-                else if (s == 2) pick_start(PICK_BKEYS);
-                else if (s == 3) dest_open();
-                else if (s == 4) { if (bld.active) build_cancel(); else if (qpaused) queue_resume(); else if (queue_start()) cache_clear(); }
-                else if (s >= 5 && s - 5 < ndet) det[s - 5].sel = !det[s - 5].sel;
-            }
-            break;
-        }
-        case TAB_SETTINGS: {
-            if (edge_up()) sel[TAB_SETTINGS] = (sel[TAB_SETTINGS] + 7) % 8;
-            if (edge_down()) sel[TAB_SETTINGS] = (sel[TAB_SETTINGS] + 1) % 8;
-            int s = sel[TAB_SETTINGS];
-            if (s == 3) { if (edge_left()) { def_window = (def_window + NWINDOWS - 1) % NWINDOWS; save_config(); } if (edge_right()) { def_window = (def_window + 1) % NWINDOWS; save_config(); } }
-            else if (s == 4) { if (edge_left() || edge_right() || press_a()) { def_fullscreen = !def_fullscreen; save_config(); } }
-            else if (s == 5) { if (edge_left()) { def_volume -= 5; if (def_volume < 0) def_volume = 0; save_config(); } if (edge_right()) { def_volume += 5; if (def_volume > 100) def_volume = 100; save_config(); } }
-            else if (s == 6) { if (edge_left() || edge_right() || press_a()) { def_hud = !def_hud; save_config(); } }
-            else if (s == 7) { if (press_a()) { cache_clear(); run_installer_ui(); cache_clear(); } }
-            else if (press_a()) {
-                if (s == 0) pick_start(PICK_SKEYS);
-                else if (s == 1) pick_start(PICK_BUILDS);
-                else if (s == 2) pick_start(PICK_HOST);
-            }
-            break;
-        }
-        case TAB_LOG: {
-            if (edge_up() || edge_down()) sel[TAB_LOG] = (sel[TAB_LOG] + 1) % 2;
-            if (press_a()) {
-                if (sel[TAB_LOG] == 0 && bld.ok) {
-                    for (int i = 0; i < ngames; i++) if (!strcmp(games[i].nup, bld.nup)) { cache_clear(); play_game(&games[i]); break; }
-                } else if (sel[TAB_LOG] == 1) { bld.len = 0; bld.tail[0] = 0; bld.ok = 0; bld.err[0] = 0; cache_clear(); }
-            }
-            break;
-        }
-    }
-}
 
 // ------------------------------------------------------------------ destination menu
 // "Onde salvar os jogos": the two places that matter (the user's home, a mounted SD card), plus the browser.
@@ -2428,8 +2119,10 @@ static int copy_file(const char *src, const char *dst) {
     if (!out) { fclose(in); return 0; }
     char buf[65536]; size_t n;
     while ((n = fread(buf, 1, sizeof buf, in)) > 0)
-        if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); return 0; }
-    fclose(in); fclose(out);
+        if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); unlink(dst); return 0; }
+    int bad = ferror(in);
+    fclose(in);
+    if (fclose(out) != 0 || bad) { unlink(dst); return 0; }   // a full disk shows here (the last buffer is written at the close)
     return 1;
 }
 // The old layout keeps the save in <builds>/<titleID>; when the destination changes, the save follows.
@@ -2481,47 +2174,6 @@ static void screen_dest(void) {
 }
 
 
-static void picker_handle(void) {
-    if (press_start()) { pick_active = 0; cache_clear(); return; }   // START cancels the picker
-    if (edge_up()) { pick_sel--; if (pick_sel < 0) pick_sel = nent ? nent - 1 : 0; }
-    if (edge_down()) { pick_sel++; if (pick_sel >= nent) pick_sel = 0; }
-    if (press_a()) { pick_enter(); cache_clear(); }
-    if (press_b()) {
-        if (!strcmp(pick_path, "/")) { pick_active = 0; cache_clear(); return; }
-        char *sl = strrchr(pick_path, '/');
-        if (sl == pick_path) snprintf(pick_path, sizeof pick_path, "/"); else if (sl) *sl = 0;
-        scan_pick(); cache_clear();
-    }
-    if (press_y()) { snprintf(pick_path, sizeof pick_path, "%s", g_src); scan_pick(); cache_clear(); }
-    if (press_lb()) {   // the SD card (the first removable medium mounted), else the folder media mounts under
-        if (!first_removable(pick_path, sizeof pick_path)) {
-            snprintf(pick_path, sizeof pick_path, "/run/media/%s", getenv("USER") ? getenv("USER") : "");
-            if (!is_dir(pick_path)) snprintf(pick_path, sizeof pick_path, "/run/media");
-        }
-        scan_pick(); cache_clear();
-    }
-    if (press_rb()) { snprintf(pick_path, sizeof pick_path, "%s", g_home); scan_pick(); cache_clear(); }
-}
-static void screen_pick(void) {
-    fill(0, 0, DW, DH, C_BG);
-    text(70, 40, F_TITLE, PICK_TITLE[pick_mode], C_TEXT, 0);
-    text(70, 118, F_SMALL, pick_path, C_DIM, DW - 140);
-    int x = 90, y = 165, w = DW - 180, rh = 58;
-    if (pick_sel >= nent) pick_sel = nent ? nent - 1 : 0;
-    if (pick_sel < pick_top) pick_top = pick_sel;
-    if (pick_sel >= pick_top + 13) pick_top = pick_sel - 12;
-    for (int i = pick_top; i < nent && i < pick_top + 13; i++) {
-        int ry = y + (i - pick_top) * rh;
-        if (i == pick_sel) fill(x, ry - 4, w, rh - 2, C_SEL);
-        const char *icon = ent[i].kind == 0 ? "> " : ent[i].kind == 2 ? "* " : "  ";
-        text(x + 30, ry + 6, F_ROW, icon, ent[i].kind == 2 ? C_GOOD : C_ACCENT, 0);
-        int iw = text_w(F_ROW, icon);
-        text(x + 30 + iw + 10, ry + 6, F_ROW, ent[i].name, ent[i].kind == 2 ? C_GOOD : C_TEXT, w - 80 - iw);
-    }
-    draw_footer(pick_dir_mode(pick_mode) ? "A escolher esta pasta    B subir    START cancelar    LB SD    RB Home    Y ROMS"
-                                         : "A abrir / selecionar    B subir / voltar    START cancelar    LB SD    RB Home    Y ROMS");
-    draw_msg();
-}
 
 // ------------------------------------------------------------------ the interface (ui.c) and its images (stb, from the repo: build.sh)
 #define STB_IMAGE_IMPLEMENTATION
@@ -2532,24 +2184,6 @@ static void screen_pick(void) {
 #include "stb_image_write.h"
 #include "ui.c"
 
-static void render(void) {
-    fill(0, 0, DW, DH, C_BG);
-    if (dest_active) {
-        screen_dest();
-    } else if (pick_active) {
-        screen_pick();
-    } else {
-        draw_tabs();
-        switch (tab) {
-            case TAB_PLAY: tab_play(); break;
-            case TAB_BUILD: tab_build(); break;
-            case TAB_SETTINGS: tab_settings(); break;
-            case TAB_LOG: tab_log(); break;
-        }
-        draw_msg();
-    }
-    sdl.RenderPresent(ren);
-}
 
 // ------------------------------------------------------------------ screenshot mode
 static int write_bmp(const char *path, const uint32_t *px, int w, int h, int pitch) {
@@ -2688,9 +2322,9 @@ static void shot_setup(const char *name) {
 // The AppImage is read-only: the tools live under PEANUTS_ROOT. The first run finds the package (next to the
 // AppImage, on an SD card, in ~/Downloads) or downloads it, then extracts it — with a progress screen.
 #ifndef TOOLS_URL_DEFAULT
-#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.1.4/peanuts-tools.tar.zst"
+#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.1.5/peanuts-tools.tar.zst"
 #endif
-#define TOOLS_TAG "v0.1.4"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.1.5"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 
 static struct {
     int active, extracting, downloaded, failed;
