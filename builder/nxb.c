@@ -26,7 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.1.2"
+#define NXB_VERSION "0.1.3"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -2652,8 +2652,9 @@ static void shot_setup(const char *name) {
 // The AppImage is read-only: the tools live under PEANUTS_ROOT. The first run finds the package (next to the
 // AppImage, on an SD card, in ~/Downloads) or downloads it, then extracts it — with a progress screen.
 #ifndef TOOLS_URL_DEFAULT
-#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm-downloads/releases/download/v0.1.0/peanuts-tools.tar.zst"
+#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm-downloads/releases/download/v0.1.3/peanuts-tools.tar.zst"
 #endif
+#define TOOLS_TAG "v0.1.3"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 
 static struct {
     int active, extracting, downloaded, failed;
@@ -2817,6 +2818,11 @@ static void inst_pump(void) {
             if (ok) {
                 if (inst.downloaded) unlink(inst.pkg);   // the 441 MB package is not needed after extracting
                 snprintf(inst.msg, sizeof inst.msg, "ferramentas instaladas");
+                const char *cu = getenv("PEANUTS_TOOLS_URL");
+                if (!cu || !*cu || strstr(cu, "/" TOOLS_TAG "/")) {   // the default package: say which release it is (a custom URL: the caller knows)
+                    char tp[1300]; snprintf(tp, sizeof tp, "%s/tools.tag", g_app);
+                    FILE *tf = fopen(tp, "w"); if (tf) { fprintf(tf, "%s\n", TOOLS_TAG); fclose(tf); }
+                }
             } else {
                 inst.failed = 1;
                 inst_read_err();

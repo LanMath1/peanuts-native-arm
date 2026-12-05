@@ -1611,7 +1611,7 @@ static void upd_parse(void) {
     char tt[40]; tools_tag(tt, sizeof tt);
     fprintf(stderr, "nxb: release %s: app %s (%lld), tools %s (%lld), installed tools %s\n", upd.tag, upd.app_url, upd.app_size, upd.tools_url[0] ? upd.tools_url : "-", upd.tools_size, tt[0] ? tt : "-");
     if (ver_num(upd.tag) > ver_num(NXB_VERSION)) upd.st = UP_AVAIL;
-    else if (upd.tools_url[0] && strcmp(tt, upd.tag)) upd.st = UP_TOOLS;
+    else if (upd.tools_url[0] && strcmp(tt, upd.tag) && getenv("APPIMAGE")) upd.st = UP_TOOLS;   // a checkout keeps its own tools (git)
     else upd.st = UP_LATEST;
     if (upd.st == UP_AVAIL && upd.quiet) { char s[160]; snprintf(s, sizeof s, "%s %s %s", L("Nova versão", "New version"), upd.tag, L("em Configurações › Sistema", "in Settings › System")); say(s); }
 }
