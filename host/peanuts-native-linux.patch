@@ -735,6 +735,37 @@ index 5e7143fc..22517da4 100644
              if (a->au && atomic_load(&((struct aa_out *)a->au)->lost)) lost = 1;
  #endif
              if (a->backend != BK_AU || g_suspended) {
+diff --git a/dm/host/hle_fpslock.c b/dm/host/hle_fpslock.c
+index a856d5de..7db482b7 100644
+--- a/dm/host/hle_fpslock.c
++++ b/dm/host/hle_fpslock.c
+@@ -636,7 +636,7 @@ static _Atomic int g_fps_limit = -1; static _Atomic uint32_t g_fps_limit_gen; st
+ void dm_fps_step_fold(void);
+ __attribute__((visibility("default"))) void nxhost_fps_limit_set(int fps) { atomic_store(&g_fps_limit, fps > 0 ? fps : 0); atomic_fetch_add(&g_fps_limit_gen, 1); g_fps_limit_src = "the launcher's in-game panel"; LOG("main: frame limit %d fps%s", fps, fps > 0 ? "" : " (none)"); dm_fps_step_fold(); }   // PEANUTS(upstream-candidate)
+ static int fps_limit_start(void) {
+-    const char *e = getenv("DM_FPS_LIMIT"); int l = e ? atoi(e) : PLAT_ANDROID ? DM_GAME_FPS_LIMIT : 0;
++    const char *e = getenv("DM_FPS_LIMIT"); int l = e ? atoi(e) : (PLAT_ANDROID || PLAT_LINUX) ? DM_GAME_FPS_LIMIT : 0;   // PEANUTS-LINUX: the handhelds' launcher too (plat_linux.c fps_env)
+     if (l < 0) l = 0;
+     int was = -1;
+     if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOG("main: frame limit %d fps (%s)", l, g_fps_limit_src); }
+@@ -713,7 +713,7 @@ int nxhost_fps_decoupled(void) {
+     return PLAT_ANDROID && gate_obs_present(OBS_SEAD_RATE) && sead_rate_on();   // live: the in-game panel may turn it off
+ }
+ static void fps_limit_wait(void) {
+-    if (!PLAT_ANDROID) return;   // only the Android launcher sets a frame limit
++    if (!PLAT_ANDROID && !PLAT_LINUX) return;   // only the Android launcher and the Linux one (plat_linux.c fps_env) set a frame limit
+     int lim = limit_raw();
+     // PEANUTS: Preserve fixed-rate cinematics.
+     int fixed = dm_fps_elapsed_step() && (__atomic_load_n((const uint32_t *)(dm_fps_state + 0x24), __ATOMIC_RELAXED) || dm_movie_playing());
+@@ -749,7 +749,7 @@ static int hold60_on(void) {
+ }
+ // The host's frame step (hle_nvn.c fstep_hold, a game with FRAME_STEP stubs: Ocarina of Time) takes Hold 60 fps as fps_hold off: frames are not held longer than the cap's
+ // vsyncs, each shown as soon as it is ready, and a late frame's time is paid back one extra step a frame (game time = real time down to 30 fps) instead of the hold going to 2
+-int dm_fps_hold60(void) { return PLAT_ANDROID && hold60_on(); }
++int dm_fps_hold60(void) { return (PLAT_ANDROID || PLAT_LINUX) && hold60_on(); }
+ static struct { int32_t game, mine; uint8_t ours; int nlog; } g_st[NROWS];   // ours: the mode in is the host's (mine); game: the game's own, given back
+ static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
+ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
 diff --git a/dm/host/loader.c b/dm/host/loader.c
 index 585a816d..33f9a967 100644
 --- a/dm/host/loader.c
@@ -4162,10 +4193,10 @@ index 5de7ae95..9cb9d0e3 100644
  #endif
 diff --git a/dm/host/plat/plat_linux.c b/dm/host/plat/plat_linux.c
 new file mode 100644
-index 00000000..6491c1d7
+index 00000000..c47b4e69
 --- /dev/null
 +++ b/dm/host/plat/plat_linux.c
-@@ -0,0 +1,1023 @@
+@@ -0,0 +1,1074 @@
 +// Platform layer, Linux side (glibc, arm64): the services plat.h names, on the Linux kernel.
 +// Derived from plat_android.c (the Bionic side). Differences from Android are marked LINUX: below.
 +#ifndef _GNU_SOURCE
@@ -4421,11 +4452,52 @@ index 00000000..6491c1d7
 +//   <ENV>=1 implied      an option on (game.env) turns on the option it names with implies=<ENV>
 +//   DM_OPTION_PATCHES    the option_patch rows of the options that are on, "<build>,m<offset>,<expected>,<new>" (loader.c option_apply_patches)
 +static int opt_on(const char *env) { const char *v = getenv(env); return v && *v && strcmp(v, "0"); }
++// PEANUTS-LINUX: the frame rate the way the Android launcher sets it (GameActivity settingsEnv, Profile.fpsModeEnv), for a profile with reviewed FPSLocker
++// rows (fpslocker / fps_memory, fpslocker_plan / fps_plan, fps_plan_120) or fps_modes. The player's choice is DM_FPS_TARGET (the builder's game page and the
++// in-game menu): unset = the profile's default (Game owned for fps_owned_default, else its fps_limit), 0 = Game owned, a rate = that cap. Without these
++// rows nothing changes: DM_FPS_TARGET goes to the frame step as before (Tears of the Kingdom, Echoes of Wisdom). A plan that names no build of this main
++// starts Game owned, as on Android (fpsLockerPlanMatches). Before this, a rate for such a game reached only DM_FPS_TARGET: the game's interval changed without
++// the reviewed memory writes that keep its logic in step (Kirby at 60 crashed on a job worker; at 30, its own rate, it did not)
++typedef struct { char locker[8192], plan[16384], plan120[8192], modes[64]; int owned_default, limit, nl, np, n120; } fps_rows;
++static void fps_env(const char *pack, const fps_rows *r) {
++    if (!r->nl && !r->np && !r->n120 && !r->modes[0]) return;
++    char main_build[64] = "", path[4200], line[512];
++    snprintf(path, sizeof path, "%s/pack.tsv", pack);
++    FILE *f = fopen(path, "r");
++    if (f) { while (fgets(line, sizeof line, f)) if (!strncmp(line, "build\tmain=", 11)) { snprintf(main_build, sizeof main_build, "%.32s", line + 11); break; } fclose(f); }
++    int plan_ok = !r->np || !main_build[0];
++    if (!plan_ok) { size_t ml = strlen(main_build); for (const char *q = r->plan; *q; ) { if (!strncmp(q, main_build, ml) && q[ml] == ',') { plan_ok = 1; break; } q = strchr(q, ';'); if (!q) break; q++; } }
++    const char *t = getenv("DM_FPS_TARGET");
++    int chosen = t && *t, rate = chosen ? atoi(t) : r->owned_default ? 0 : r->limit > 0 ? r->limit : 60;
++    if (!r->nl && !r->np && !r->n120) {   // fps_modes alone (Link's Awakening): the engine's mode is DM_FPS_TARGET, and the cap the player chose holds the presents
++        if (chosen && rate > 0) { char v[16]; snprintf(v, sizeof v, "%d", rate); setenv("DM_FPS_LIMIT", v, 0); }
++        return;
++    }
++    if (rate <= 0 || !plan_ok) {   // Game owned: the game's own interval, no memory writes, no limit
++        setenv("DM_FPSLOCKER", "", 1); setenv("DM_FPSLOCKER_OWNED", "1", 1); setenv("DM_FPSLOCKER_INTERVAL", "0", 1);
++        setenv("DM_FPS_TARGET", "0", 1); setenv("DM_FPS_LIMIT", "0", 1); setenv("DM_PRESENT_INTERVAL", "game", 1); setenv("DM_FPS_DECOUPLE", "0", 1);
++        fprintf(stderr, "[dm] peanuts: frame rate: Game owned (%s)\n", !plan_ok ? "the profile's plan names no build of this main" : chosen ? "chosen" : "the profile's default");
++        return;
++    }
++    char v[16]; snprintf(v, sizeof v, "%d", rate);
++    if (r->n120 && rate >= 120) {   // the reviewed 120 fps plan (Profile.fpsModeEnv): a launch-time static plan
++        setenv("DM_FPSLOCKER_PLAN", r->plan120, 1); setenv("DM_FPSLOCKER", r->locker, 1); setenv("DM_FPSLOCKER_INTERVAL", "1", 1);
++        setenv("DM_FPS_TARGET", "0", 1); setenv("DM_PRESENT_INTERVAL", "game", 1); setenv("DM_PRESENT_HZ", "120", 0); setenv("DM_VSYNC_HZ", "120", 0);
++    } else {
++        if (r->np) setenv("DM_FPSLOCKER_PLAN", r->plan, 1);
++        if (!r->n120 && r->nl) setenv("DM_FPSLOCKER", r->locker, 1);
++        if (!r->n120) setenv("DM_FPSLOCKER_INTERVAL", "1", 1);
++        if (r->n120) setenv("DM_FPS_TARGET", rate == 30 ? "30" : "60", 1); else unsetenv("DM_FPS_TARGET");   // the reviewed rows carry the rate: the profile's own target stays
++    }
++    setenv("DM_FPS_LIMIT", v, 1);
++    fprintf(stderr, "[dm] peanuts: frame rate: %d fps through the profile's reviewed FPSLocker rows (%d memory, %d plan%s)\n", rate, r->nl, r->np, r->n120 ? ", a 120 plan" : "");
++}
 +static void profile_env(const char *pack) {
 +    setenv("DM_PACK_DIR", pack, 0);
 +    char path[4200]; snprintf(path, sizeof path, "%s/game.tsv", pack);
 +    FILE *f = fopen(path, "r"); if (!f) return;
 +    static char aspect[16384], patches[16384]; size_t na = 0, np = 0;
++    static fps_rows fr; memset(&fr, 0, sizeof fr); size_t fl = 0, fp = 0, f120 = 0;
 +    char line[2048], tsv_opts[64][96]; int nopt = 0;
 +    // first pass: aspect rows, options and what they imply
 +    while (fgets(line, sizeof line, f)) {
@@ -4433,6 +4505,15 @@ index 00000000..6491c1d7
 +        char *c[12]; int n = 0; for (char *sv = NULL, *t = strtok_r(line, "\t", &sv); t && n < 12; t = strtok_r(NULL, "\t", &sv)) c[n++] = t;
 +        if (n == 5 && !strcmp(c[0], "aspect_plan") && na + 200 < sizeof aspect)
 +            na += (size_t)snprintf(aspect + na, sizeof aspect - na, "%s%s,%s,%s,%s", na ? ";" : "", c[1], c[2], c[3], c[4]);
++        else if (n == 6 && (!strcmp(c[0], "fpslocker") || !strcmp(c[0], "fps_memory")) && fl + 300 < sizeof fr.locker) {
++            fl += (size_t)snprintf(fr.locker + fl, sizeof fr.locker - fl, "%s%s,%s,%s,%s,%s", fl ? ";" : "", c[1], c[2], c[3], c[4], c[5]); fr.nl++; }
++        else if (n == 5 && (!strcmp(c[0], "fpslocker_plan") || !strcmp(c[0], "fps_plan")) && fp + 300 < sizeof fr.plan) {
++            fp += (size_t)snprintf(fr.plan + fp, sizeof fr.plan - fp, "%s%s,%s,%s,%s", fp ? ";" : "", c[1], c[2], c[3], c[4]); fr.np++; }
++        else if (n == 5 && !strcmp(c[0], "fps_plan_120") && f120 + 300 < sizeof fr.plan120) {
++            f120 += (size_t)snprintf(fr.plan120 + f120, sizeof fr.plan120 - f120, "%s%s,%s,%s,%s", f120 ? ";" : "", c[1], c[2], c[3], c[4]); fr.n120++; }
++        else if (n >= 1 && !strcmp(c[0], "fps_owned_default")) fr.owned_default = 1;
++        else if (n >= 2 && !strcmp(c[0], "fps_limit")) fr.limit = atoi(c[1]);
++        else if (n >= 2 && !strcmp(c[0], "fps_modes")) snprintf(fr.modes, sizeof fr.modes, "%s", c[1]);
 +        else if (n >= 2 && !strcmp(c[0], "option") && nopt < 64) {
 +            snprintf(tsv_opts[nopt++], sizeof tsv_opts[0], "%s", c[1]);
 +            if (opt_on(c[1])) for (int k = 4; k < n; k++) for (char *sv = NULL, *t = strtok_r(c[k], " ", &sv); t; t = strtok_r(NULL, " ", &sv))
@@ -4450,6 +4531,7 @@ index 00000000..6491c1d7
 +    fclose(f);
 +    if (na) setenv("DM_ASPECT_PLAN", aspect, 0);
 +    if (np) setenv("DM_OPTION_PATCHES", patches, 0);
++    fps_env(pack, &fr);
 +    (void)tsv_opts;
 +}
 +static void slot_tls_check(int argc, char **argv, char **envp) {

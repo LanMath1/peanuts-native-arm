@@ -3,6 +3,12 @@
 Problems found while bringing the builder and the host to ARM Linux handhelds (AYN Odin 2 / Pocknix, AYN Odin 3 / ArmadaOS),
 what caused them and how they were fixed. Newest first.
 
+## 60 fps did not really reach the FPSLocker games (0.1.6)
+
+- **Symptom:** Kirby and the Forgotten Land at 60 crashed on a job worker after some minutes; at 30, its own rate, it did not.
+- **Cause:** the frame rate of the games with reviewed FPSLocker rows (`fpslocker` / `fps_memory`, `fpslocker_plan` / `fps_plan`, `fps_plan_120` in `game.tsv`) is set by the Android launcher: it passes the rows (`DM_FPSLOCKER`, `DM_FPSLOCKER_PLAN`, `DM_FPSLOCKER_INTERVAL`) and a frame limit (`DM_FPS_LIMIT`), and the host's limiter waits only on Android. On Linux only `DM_FPS_TARGET` reached the host: the game's interval changed without the memory writes that keep its logic in step.
+- **Fix:** `plat_linux.c` (`fps_env`) makes the launcher's environment from the pack's rows and the player's choice (unset: the profile's default, Game owned for `fps_owned_default`; 0: Game owned; a rate: that cap through the rows), and starts Game owned when the plan names no build of this main, as Android does. `hle_fpslock.c` lets the frame limit and Hold 60 work on Linux too. Games without these rows keep the frame step (`DM_FPS_TARGET`) as before.
+
 ## The builder crashed every time Steam closed it (0.1.5)
 
 - **Symptom:** a core dump of `nxb` at every exit from Game Mode; the stack is `_XIOErrorFunction` → `gameoverlayrenderer.so` → address 0.
@@ -43,3 +49,4 @@ These crash in code shared with the Android host. Drafts for an upstream report:
 
 - **Kirby and the Forgotten Land, Odin 2:** `CRASH sig=11 addr=0x1000200006194 pc=main+0x72db3c` on a job worker (thread `0x100f`) after about 7 minutes of play (60 fps target, running near 30); the loaded pointer `0x0501000200006188` looks like two 32-bit fields. Backtrace `main+0x68add4 main+0x6d9e80 main+0x78a5b8 main+0x78a1d0 main+0x78a7c4 main+0x808a64`, the same job frames (`main+0x6d9e80 main+0x78a5b8`) as the open "crash after Continue with the silent sink" in the profile's README. Audio was the real ALSA output.
 - **Tears of the Kingdom 1.4.3, Odin 2:** `CRASH sig=11` in `fence_syncs` (`vka_worker.c:375`) from `mtl_sub_commit` ← `nvnQueueSubmitCommands`, after 8:38 of play at 30 fps: an `OP_CALL` in a submitted list points to `0x4168b04598`, which is not mapped. Same family as issue #61 (list memory overwritten or freed while a list still calls into it).
+  A later run on the same console stopped at 35 s with a GPU hang (`vkWaitSemaphores -4`, the device lost) in submission 908 (3372 draws). If both come from list memory that was reused while still referenced, the GPU would execute stale commands. Being tested with `DM_VK_WORKER=0` (submissions replayed inline).
