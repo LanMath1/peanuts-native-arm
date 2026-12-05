@@ -972,6 +972,51 @@ static void scan_pick(void) {
     qsort(ent, nent, sizeof *ent, cmp_ent);
     pick_sel = 0; pick_top = 0;
 }
+static void pick_enter(void);
+// Desktop Mode (no gamescope, a real desktop session): the system's own file dialog, kdialog (KDE, SteamOS) or zenity. Game Mode, or no
+// dialog installed, uses the in-app picker (ui.c, laid out like Steam's). 1: handled (chosen or cancelled), 0: use the in-app one.
+static int pick_system(void) {
+    const char *xd = getenv("XDG_CURRENT_DESKTOP"), *vd = getenv("SDL_VIDEODRIVER");
+    if (getenv("NXB_NO_SYSDIALOG") || getenv("GAMESCOPE_WAYLAND_DISPLAY") || (xd && strcasestr(xd, "gamescope"))) return 0;
+    if ((vd && !strcmp(vd, "offscreen")) || (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY"))) return 0;
+    int dir = pick_dir_mode(pick_mode);
+    int pfd[2]; if (pipe(pfd)) return 0;
+    pid_t p = fork();
+    if (p == 0) {
+        dup2(pfd[1], 1); close(pfd[0]); close(pfd[1]);
+        int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 2); close(dn); }
+        execlp("sh", "sh", "-c",
+               "if command -v kdialog >/dev/null 2>&1; then "
+               "  if [ \"$1\" = d ]; then exec kdialog --title \"$2\" --getexistingdirectory \"$3\"; else exec kdialog --title \"$2\" --getopenfilename \"$3\"; fi; "
+               "elif command -v zenity >/dev/null 2>&1; then "
+               "  if [ \"$1\" = d ]; then exec zenity --file-selection --directory --title=\"$2\" --filename=\"$3/\"; else exec zenity --file-selection --title=\"$2\" --filename=\"$3/\"; fi; "
+               "else exit 99; fi",
+               "sh", dir ? "d" : "f", PICK_TITLE[pick_mode], pick_path, (char *)NULL);
+        _exit(99);
+    }
+    close(pfd[1]);
+    if (p < 0) { close(pfd[0]); return 0; }
+    char out[1300] = ""; size_t n = 0; ssize_t r;
+    while ((r = read(pfd[0], out + n, sizeof out - 1 - n)) > 0 || (r < 0 && errno == EINTR)) if (r > 0) n += (size_t)r;
+    out[n] = 0; close(pfd[0]);
+    int ws = 0; while (waitpid(p, &ws, 0) < 0 && errno == EINTR) {}
+    int rc = WIFEXITED(ws) ? WEXITSTATUS(ws) : -1;
+    if (rc == 99) return 0;   // no dialog on this system
+    out[strcspn(out, "\r\n")] = 0;
+    fprintf(stderr, "nxb: system dialog: %d \"%s\"\n", rc, out);
+    if (rc || !out[0]) { pick_active = 0; return 1; }   // cancelled
+    if (dir) {
+        if (!is_dir(out)) return 0;
+        snprintf(pick_path, sizeof pick_path, "%s", out); scan_pick();
+        for (int i = 0; i < nent; i++) if (ent[i].kind == 2) { pick_sel = i; pick_enter(); break; }
+        return 1;
+    }
+    char *sl = strrchr(out, '/'); if (!sl) return 0;
+    *sl = 0; snprintf(pick_path, sizeof pick_path, "%s", out[0] ? out : "/"); scan_pick();
+    for (int i = 0; i < nent; i++) if (ent[i].kind == 1 && !strcmp(ent[i].name, sl + 1)) { pick_sel = i; pick_enter(); return 1; }
+    snprintf(msg, sizeof msg, "%s", ui_lang ? "That file can't be used here" : "Esse arquivo não serve aqui"); msg_until = sdl.GetTicks() + 4000;
+    return 1;   // stays open in the in-app picker, in that folder
+}
 static void pick_start(int mode) {
     pick_mode = mode;
     const char *start = g_src;
@@ -989,6 +1034,7 @@ static void pick_start(int mode) {
     if (!is_dir(pick_path)) snprintf(pick_path, sizeof pick_path, "%s", g_src);
     pick_active = 1;
     scan_pick();
+    pick_system();
 }
 static void pick_return(void) { pick_active = 0; cache_clear(); }
 
@@ -2513,7 +2559,7 @@ static void shot_setup(const char *name) {
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
     if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.1.3"); upd.app_size = 491904; upd.got = 200000; upd.tools_size = 461943515; }   // --shot settings: the update row's states
     if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
-    if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; return; }
+    if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; if (getenv("NXB_STEAMALL")) steam_all(); return; }
     if (!strcmp(name, "install")) {   // NXB_IFILTER 0..2, NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
         scr = SCR_INSTALL;
         if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % 3;
@@ -2568,7 +2614,7 @@ static void shot_setup(const char *name) {
         if (bld.ok) snprintf(bld.nup, sizeof bld.nup, "%s/SUPER MARIO ODYSSEY [0100000000010000][v393216].nup", builds_dir);
         else snprintf(bld.err, sizeof bld.err, "[RED] no base game among the inputs");
     }
-    else if (!strcmp(name, "picker")) { pick_start(PICK_GAMES); }
+    else if (!strcmp(name, "picker")) { pick_start(getenv("NXB_PKMODE") ? atoi(getenv("NXB_PKMODE")) : PICK_GAMES); if (getenv("NXB_PKF")) { pk_focus = atoi(getenv("NXB_PKF")); pk_places(); pk_place = 1; } if (getenv("NXB_PKSEL")) pick_sel = atoi(getenv("NXB_PKSEL")); }
     else if (!strcmp(name, "dest")) { tab = TAB_BUILD; sel[TAB_BUILD] = 3; dest_open(); }
     else if (!strcmp(name, "play_queue") || !strcmp(name, "play_paused")) {
         tab = TAB_PLAY; sel[TAB_PLAY] = 0;
@@ -3203,7 +3249,7 @@ int main(int argc, char **argv) {
         }
         else if (bld.active && press_sel()) { ui_blank = 1; blank_armed = 0; fprintf(stderr, "nxb: screen off while installing\n"); }
         else if (dest_active) { dest_handle(); }
-        else if (pick_active) { picker_handle(); }
+        else if (pick_active) { pick_ui_handle(); }
         else ui_handle();
         now = sdl.GetTicks();
         if (now - last_build_render > (ui_blank ? 500 : 30)) {   // about 30 frames a second: enough for a menu, light on the software renderer (blanked: twice a second)

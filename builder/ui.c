@@ -377,10 +377,43 @@ static void scr_lib(void) {
     if (lib_sel < 0) lib_sel = 0;
     if (lib_view == 0) lib_carousel(); else if (lib_view == 1) lib_grid(); else lib_list();
     char vy[80]; snprintf(vy, sizeof vy, "%s", L("Mudar vista", "Change view"));
-    if (lib_sel < ngames) { const char *h[] = {"A", L("Jogar", "Play"), "X", L("Opções do jogo", "Game options"), "Y", vy, "B", L("Sair", "Quit"), ""}; hints(h); }
+    if (lib_sel < ngames) { const char *h[] = {"A", L("Jogar", "Play"), "X", L("Opções do jogo", "Game options"), "Y", vy, "Start", L("Todos na Steam", "All to Steam"), "B", L("Sair", "Quit"), ""}; hints(h); }
     else { const char *h[] = {"A", L("Instalar jogos", "Install games"), "Y", vy, "B", L("Sair", "Quit"), ""}; hints(h); }
 }
+// Start on the library: every game with a folder of its own goes into Steam as a shortcut, the ones already there are left as they are
+static int steam_has(const game_t *g); static int steam_add(const game_t *g, char *err, size_t en);   // steam.c, further down
+static int steam_todo(int *have) {
+    int n = 0; *have = 0;
+    for (int i = 0; i < ngames; i++) {
+        char run[1300]; snprintf(run, sizeof run, "%s/run.sh", games[i].dir);
+        if (!games[i].dir[0] || !games[i].playable || !is_file(run)) continue;
+        if (steam_has(&games[i])) (*have)++; else n++;
+    }
+    return n;
+}
+static void steam_all_yes(void) {
+    int added = 0, fail = 0; char err[300] = "";
+    for (int i = 0; i < ngames; i++) {
+        char run[1300]; snprintf(run, sizeof run, "%s/run.sh", games[i].dir);
+        if (!games[i].dir[0] || !games[i].playable || !is_file(run) || steam_has(&games[i])) continue;
+        if (steam_add(&games[i], err, sizeof err)) added++; else { fail++; fprintf(stderr, "nxb: steam: %s: %s\n", games[i].name, err); }
+    }
+    char s[400];
+    if (fail && !added) snprintf(s, sizeof s, "%s", err);
+    else if (fail) snprintf(s, sizeof s, "%d %s, %d %s", added, L("adicionado(s)", "added"), fail, L("com erro", "failed"));
+    else snprintf(s, sizeof s, "%d %s", added, L("jogo(s) na Steam: reinicie a Steam para ver", "game(s) in Steam: restart Steam to see them"));
+    say(s);
+}
+static void steam_all(void) {
+    int have = 0, n = steam_todo(&have);
+    if (!n) { say(have ? L("Todos os jogos já estão na Steam", "Every game is in Steam already") : L("Nenhum jogo para adicionar", "No game to add")); return; }
+    static char q[300];
+    if (have) snprintf(q, sizeof q, "%s %d %s (%d %s)", L("Adicionar", "Add"), n, L("jogo(s) à Steam?", "game(s) to Steam?"), have, L("já estão lá e ficam como estão", "are there already and stay as they are"));
+    else snprintf(q, sizeof q, "%s %d %s", L("Adicionar", "Add"), n, L("jogo(s) à Steam?", "game(s) to Steam?"));
+    ask(q, steam_all_yes);
+}
 static void lib_handle(void) {
+    if (press_start() && ngames) { steam_all(); return; }
     int n = lib_n();
     if (lib_view == 1) {
         if (edge_left() && lib_sel > 0) lib_sel--;
@@ -1933,11 +1966,124 @@ static void confirm_handle(void) {
     if (press_b()) { confirm_on = 0; cache_clear(); return; }
     if (press_a()) { confirm_on = 0; cache_clear(); if (confirm_sel == 0 && confirm_yes) confirm_yes(); }
 }
+// ---------- folder / file picker, laid out like Steam's file browser: the places on the left (Home, the SD card, Downloads,
+// ROMS, the installed games, the whole system), the path on top, the folder's contents on the right; ‹ › moves between
+// the two. In Desktop Mode (no gamescope) the system's own dialog (kdialog / zenity) opens instead, when there is one.
+static int pk_focus = 1, pk_place;   // 0 the places, 1 the list
+typedef struct { char label[80]; char path[1200]; } place_t;
+static place_t pk_pl[8]; static int pk_npl;
+static void pk_places(void) {
+    pk_npl = 0;
+    char sd[1000];
+    struct { const char *pt, *en; const char *p; } c[] = {
+        {"Início", "Home", g_home},
+        {"Cartão SD", "SD card", first_removable(sd, sizeof sd) ? sd : ""},
+        {"Downloads", "Downloads", pjoin(g_home, "/Downloads")},
+        {"ROMS", "ROMS", g_src},
+        {"Jogos instalados", "Installed games", builds_dir},
+        {"Sistema de arquivos", "File system", "/"},
+    };
+    for (size_t i = 0; i < sizeof c / sizeof *c && pk_npl < 8; i++) {
+        if (!c[i].p[0] || !is_dir(c[i].p)) continue;
+        int dup = 0; for (int k = 0; k < pk_npl; k++) if (!strcmp(pk_pl[k].path, c[i].p)) dup = 1;
+        if (dup) continue;
+        snprintf(pk_pl[pk_npl].label, sizeof pk_pl[0].label, "%s", ui_lang ? c[i].en : c[i].pt);
+        snprintf(pk_pl[pk_npl].path, sizeof pk_pl[0].path, "%s", c[i].p);
+        pk_npl++;
+    }
+}
+static const char *pk_title(void) {   // PICK_TITLE holds "Português  ·  English"
+    static char t[200]; snprintf(t, sizeof t, "%s", PICK_TITLE[pick_mode]);
+    char *dot = strstr(t, "  ·  ");
+    if (dot) { if (ui_lang) memmove(t, dot + 5, strlen(dot + 5) + 1); else *dot = 0; }
+    return t;
+}
+static void pk_folder_icon(int x, int y, SDL_Color c) { rrect(x, y + 6, 34, 24, 4, c); rrect(x, y, 16, 10, 3, c); }
+static void pk_file_icon(int x, int y, SDL_Color c) { rrect(x + 4, y, 26, 32, 4, c); fill(x + 10, y + 10, 14, 2, U_BG); fill(x + 10, y + 17, 14, 2, U_BG); }
+static void pk_up(void) {
+    if (!strcmp(pick_path, "/")) return;
+    char *sl = strrchr(pick_path, '/');
+    char was[300]; snprintf(was, sizeof was, "%s", sl ? sl + 1 : "");
+    if (sl == pick_path) snprintf(pick_path, sizeof pick_path, "/"); else if (sl) *sl = 0;
+    scan_pick();
+    for (int i = 0; i < nent; i++) if (!strcmp(ent[i].name, was)) pick_sel = i;   // back on the folder we came from
+}
+static void scr_pick(void) {
+    if (!pk_npl) pk_places();
+    fill(0, 0, DW, DH, U_BG);
+    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, U_BG);
+    text(70, 34, F_BIG, pk_title(), U_TEXT, DW - 140);
+    // the places
+    int sx = 70, sy = 150, sw = 420;
+    rrect(sx, sy, sw, DH - sy - 120, 22, U_BG2);
+    text(sx + 30, sy + 22, F_TINY, L("LOCAIS", "PLACES"), U_FAINT, 0);
+    for (int i = 0; i < pk_npl; i++) {
+        int y = sy + 60 + i * 74, on = pk_focus == 0 && i == pk_place;
+        int here = !strncmp(pick_path, pk_pl[i].path, strlen(pk_pl[i].path)) && strcmp(pk_pl[i].path, "/");
+        if (on) rrect(sx + 14, y, sw - 28, 64, 16, U_SEL);
+        else if (here) rrect(sx + 14, y, sw - 28, 64, 16, U_CARD);
+        pk_folder_icon(sx + 34, y + 16, on ? U_TEXT : U_ACC);
+        text(sx + 88, y + 14, F_ROW, pk_pl[i].label, on || here ? U_TEXT : U_DIM, sw - 110);
+    }
+    // the path and the list
+    int lx = sx + sw + 30, lw = DW - lx - 70, ly = sy;
+    rrect(lx, ly, lw, 64, 16, U_CARD);
+    text(lx + 26, ly + 16, F_SMALL, pick_path, U_DIM, lw - 52);
+    int rh = 70, top_y = ly + 84, vis = (DH - 120 - top_y) / rh;
+    if (pick_sel >= nent) pick_sel = nent ? nent - 1 : 0;
+    if (pick_sel < pick_top) pick_top = pick_sel;
+    if (pick_sel >= pick_top + vis) pick_top = pick_sel - vis + 1;
+    if (!nent) text(lx + 26, top_y + 20, F_SMALL, L("Pasta vazia", "Empty folder"), U_FAINT, 0);
+    for (int i = pick_top; i < nent && i < pick_top + vis; i++) {
+        int y = top_y + (i - pick_top) * rh, on = pk_focus == 1 && i == pick_sel;
+        entry_t *e = &ent[i];
+        if (e->kind == 2) {   // "use this folder": a button
+            rrect(lx, y, lw, rh - 10, 16, on ? U_OK : (SDL_Color){28, 60, 44, 255});
+            text(lx + 26, y + 14, F_ROW, L("Usar esta pasta", "Use this folder"), U_TEXT, lw - 52);
+            continue;
+        }
+        rrect(lx, y, lw, rh - 10, 16, on ? U_SEL : U_CARD);
+        if (e->kind == 0) pk_folder_icon(lx + 24, y + 13, on ? U_TEXT : U_ACC); else pk_file_icon(lx + 24, y + 13, on ? U_TEXT : U_OK);
+        text(lx + 78, y + 14, F_ROW, !strcmp(e->name, "..") ? L(".. (voltar)", ".. (up)") : e->name, U_TEXT, lw - 110);
+    }
+    if (nent > vis) {   // the scroll bar
+        int bh = (DH - 120 - top_y), th = bh * vis / nent; if (th < 40) th = 40;
+        int ty = top_y + (bh - th) * pick_top / (nent - vis);
+        rrect(DW - 60, top_y, 6, bh, 3, U_CARD); rrect(DW - 60, ty, 6, th, 3, U_DIM);
+    }
+    if (pick_dir_mode(pick_mode)) { const char *h[] = {"A", L("Abrir", "Open"), "X", L("Usar esta pasta", "Use this folder"), "B", L("Voltar uma pasta", "Up a folder"), "‹ ›", L("Locais / lista", "Places / list"), "Start", L("Cancelar", "Cancel"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Abrir / escolher", "Open / choose"), "B", L("Voltar uma pasta", "Up a folder"), "‹ ›", L("Locais / lista", "Places / list"), "Start", L("Cancelar", "Cancel"), ""}; hints(h); }
+}
+static void pick_ui_handle(void) {
+    if (!pk_npl) pk_places();
+    if (press_start()) { pick_active = 0; pk_npl = 0; cache_clear(); return; }
+    if (edge_left()) pk_focus = 0;
+    if (edge_right()) pk_focus = 1;
+    if (pk_focus == 0) {
+        if (edge_up() && pk_place > 0) pk_place--;
+        if (edge_down() && pk_place < pk_npl - 1) pk_place++;
+        if (press_a() && pk_place < pk_npl) { snprintf(pick_path, sizeof pick_path, "%s", pk_pl[pk_place].path); scan_pick(); pk_focus = 1; }
+        if (press_b()) { pick_active = 0; pk_npl = 0; cache_clear(); }
+        return;
+    }
+    if (edge_up() && pick_sel > 0) pick_sel--;
+    if (edge_down() && pick_sel < nent - 1) pick_sel++;
+    if (press_a()) { pick_enter(); if (!pick_active) pk_npl = 0; cache_clear(); return; }
+    if (press_x() && pick_dir_mode(pick_mode)) {
+        for (int i = 0; i < nent; i++) if (ent[i].kind == 2) { pick_sel = i; pick_enter(); break; }
+        if (!pick_active) pk_npl = 0;
+        cache_clear(); return;
+    }
+    if (press_b()) {
+        if (!strcmp(pick_path, "/")) { pick_active = 0; pk_npl = 0; cache_clear(); return; }
+        pk_up(); cache_clear();
+    }
+}
 static void ui_render(void) {
     if (ui_blank) { sdl.SetRenderDrawColor(ren, 0, 0, 0, 255); sdl.RenderClear(ren); sdl.RenderPresent(ren); return; }   // blanked while installing
     ui_blend(1);
     if (dest_active) screen_dest();
-    else if (pick_active) screen_pick();
+    else if (pick_active) scr_pick();
     else {
         switch (scr) {
             case SCR_LIB: scr_lib(); break;
