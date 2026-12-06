@@ -254,9 +254,10 @@ static void status_of(const game_t *g, char *s, size_t n, SDL_Color *c) {
     if (g->dir[0] && !is_file(own)) { snprintf(s, n, "%s", L("Falta o host", "Host missing")); *c = U_WARN; return; }
     int sb = stale_bits(g->dir);
     if (sb & (ST_CODE | ST_SHADERS)) { snprintf(s, n, "%s", L("Atualizar", "Update")); *c = U_WARN; return; }
-    if (sb & ST_HOST) {
+    if (sb & ST_HOST) {   // a host that cannot run is rebuilt on its own; an only older one plays as it is (its update is on the game's page)
         int now = bld.active && bld.host_only && !strcmp(base_name(bld.final), base_name(g->dir));
-        snprintf(s, n, "%s", now ? L("Atualizando", "Updating") : L("Host antigo", "Old host")); *c = U_WARN; return;
+        if (now) { snprintf(s, n, "%s", L("Atualizando", "Updating")); *c = U_WARN; return; }
+        if (sb & ST_HOST_MUST) { snprintf(s, n, "%s", L("Atualizar host", "Update host")); *c = U_WARN; return; }
     }
     if (g->bringup) { snprintf(s, n, "%s", L("Experimental", "Experimental")); *c = U_WARN; return; }
     snprintf(s, n, "%s", L("Pronto", "Ready")); *c = U_OK;
@@ -1058,10 +1059,11 @@ static void scr_game(void) {
         int sb = stale_bits(g->dir); char why[300] = "";
         const char *nm[] = {L("host", "host"), L("código", "code"), L("shaders", "shaders"), "game.tsv", "pairs.bin"};
         for (int b = 0; b < 5; b++) if (sb & (1 << b)) { size_t l = strlen(why); snprintf(why + l, sizeof why - l, "%s%s", l ? ", " : "", nm[b]); }
-        char tl[400];
-        if (why[0]) snprintf(tl, sizeof tl, "%s   ·   %s %s", g->tid, L("Desatualizado:", "Out of date:"), why);
+        char tl[400]; int soft = (sb & (ST_HOST | ST_HOST_MUST | ST_CODE | ST_SHADERS)) == ST_HOST;   // only host improvements: offered, not needed
+        if (soft) snprintf(tl, sizeof tl, "%s   ·   %s", g->tid, L("Melhorias do host disponíveis (opcional)", "Host improvements available (optional)"));
+        else if (why[0]) snprintf(tl, sizeof tl, "%s   ·   %s %s", g->tid, L("Desatualizado:", "Out of date:"), why);
         else snprintf(tl, sizeof tl, "%s", g->tid);
-        text(cx, cy + cs + 180, F_TINY, tl, why[0] ? U_WARN : U_FAINT, cs + 260);
+        text(cx, cy + cs + 180, F_TINY, tl, soft ? U_DIM : why[0] ? U_WARN : U_FAINT, cs + 260);
     }
     // the actions
     int ax = 760, ay = 150, aw = DW - ax - 90, ah = 86;
@@ -1075,7 +1077,7 @@ static void scr_game(void) {
         if (i == 3) {   // rebuild becomes the update when something is behind: only what is needed is redone
             int sb = stale_bits(g->dir);
             if (sb & (ST_CODE | ST_SHADERS)) { snprintf(tmp, sizeof tmp, "%s", L("Atualizar o jogo (perfil novo)", "Update the game (new profile)")); lab = tmp; c = U_WARN; }
-            else if (sb & ST_HOST) { snprintf(tmp, sizeof tmp, "%s", L("Atualizar o host do jogo", "Update the game's host")); lab = tmp; c = U_WARN; }
+            else if (sb & ST_HOST) { snprintf(tmp, sizeof tmp, "%s", L("Atualizar o host do jogo", "Update the game's host")); lab = tmp; if (sb & ST_HOST_MUST) c = U_WARN; }
         }
         text(ax + 40, y + 24, F_ROW, lab, on ? U_TEXT : c, aw - 80);
     }

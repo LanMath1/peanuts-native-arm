@@ -748,7 +748,8 @@ typedef struct {
     int nadd; char add[40][1000];   // updates and DLC of the same application
     int sel;            // in the install queue: 0 no, else its place (the order it was added in: queue_mark)
     int done;           // already built (a game folder with this title id exists)
-    int need_host;      // built, but its folder has no nxhost yet (the game's own host binary)
+    int need_host;      // built, but its folder has no nxhost yet (the game's own host binary), or one that cannot run its pack: built on its own
+    int host_old;       // the host runs, but newer host sources are there (ST_HOST): built again only when the player asks (the game's page)
     // the versions (the [vNNN] in the file names) and what the game's profile (dm/games/<titleID>/game.tsv, its "build vNNN" rows) can build
     int base_ver;       // the base dump's version (0 for a plain base)
     int upd_ver;        // the newest update among the add-ons, -1 without one
@@ -768,7 +769,10 @@ static int qactive;   // the install queue is running (below)
 // host/game_status.py compares each built game with the tools as they are now (a new profile, a new rewriter, a new
 // host source) and says which part is behind: host, code, shaders (and the profile copies game.tsv / pairs.bin,
 // which "--fix" updates in place when the code is current). It runs in the background at start and after each build.
-enum { ST_HOST = 1, ST_CODE = 2, ST_SHADERS = 4, ST_TSV = 8, ST_PAIRS = 16, ST_NOPROF = 32 };
+// ST_HOST: the host's sources changed since it was built (an app update brought host fixes): offered on the game's page, never rebuilt on its own.
+// ST_HOST_MUST: this host cannot run this pack (its thread slot offset differs: the start would stop with 78): rebuilt on its own, like a missing host.
+// A game's whole update (a new pack) builds its host again anyway.
+enum { ST_HOST = 1, ST_CODE = 2, ST_SHADERS = 4, ST_TSV = 8, ST_PAIRS = 16, ST_NOPROF = 32, ST_HOST_MUST = 64 };
 typedef struct { char folder[220]; int bits; char why[240]; } stale_t;
 static stale_t stale[MAXG]; static int nstale;
 static int g_noauto;   // --shot: the status is read, nothing is built
@@ -856,7 +860,9 @@ static void detect_games(void) {
                 d->done = 1;
                 if (games[j].dir[0]) {
                     char own[1400]; snprintf(own, sizeof own, "%s/nxhost", games[j].dir);
-                    if (!is_file(own) || (stale_bits(games[j].dir) & ST_HOST)) d->need_host = 1;   // the folder needs its own host built (or rebuilt: game_status.py)
+                    int sb = stale_bits(games[j].dir);
+                    if (!is_file(own) || (sb & ST_HOST_MUST)) d->need_host = 1;   // the folder needs its own host built (or rebuilt: game_status.py)
+                    else if (sb & ST_HOST) d->host_old = 1;
                 }
                 break;
             }
@@ -1621,7 +1627,7 @@ static void status_parse(void) {
         snprintf(e->why, sizeof e->why, "%s", f[3] ? f[3] : "");
         char parts[200]; snprintf(parts, sizeof parts, "%s", f[2]);
         for (char *t = strtok(parts, ","); t; t = strtok(NULL, ",")) {
-            if (!strcmp(t, "host")) e->bits |= ST_HOST;
+            if (!strcmp(t, "host")) e->bits |= ST_HOST | (strstr(e->why, "slot differs") ? ST_HOST_MUST : 0);
             else if (!strcmp(t, "code")) e->bits |= ST_CODE;
             else if (!strcmp(t, "shaders")) e->bits |= ST_SHADERS;
             else if (!strcmp(t, "tsv")) e->bits |= ST_TSV;
@@ -1644,7 +1650,7 @@ static void status_pump(void) {
     int ws = 0; waitpid(st_pid, &ws, 0); st_pid = 0;
     if (!WIFEXITED(ws) || WEXITSTATUS(ws)) { fprintf(stderr, "nxb: game_status.py failed\n"); return; }
     status_parse();
-    detect_games();   // need_host now counts an out-of-date host
+    detect_games();   // need_host now counts a host that cannot run its pack (an only older one waits for the player)
     int any = 0;
     for (int i = 0; i < ndet; i++) if (det[i].done && det[i].need_host) any = 1;
     if (any && !g_noauto && !bld.active && !qactive) { autohost_done = 0; auto_host_queue(); }
@@ -1763,7 +1769,7 @@ static int queue_prepare(int i) {
         snprintf(upd_sel[upd_n++], sizeof upd_sel[0], "%s", det[i].add[k]);
     }
     build_anyver = det[i].force;
-    bld.host_only = det[i].done && det[i].need_host;   // only the host is missing (or out of date)
+    bld.host_only = det[i].done && (det[i].need_host || det[i].host_old);   // only the host is missing, unusable or (the player asked) older than the tools
     for (int j = 0; bld.host_only && j < ngames; j++)    // unless the code or the shaders are behind too: then the whole game is redone
         if (!strncmp(games[j].tid, det[i].app, 13) && (stale_bits(games[j].dir) & (ST_CODE | ST_SHADERS))) bld.host_only = 0;
     if (bld.host_only) {
