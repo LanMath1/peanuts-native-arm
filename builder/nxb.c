@@ -419,11 +419,16 @@ static SDL_Window *win; static SDL_Renderer *ren;
 static int DW = 1920, DH = 1080;
 static TTF_Font *fonts[5];
 static const int font_sizes[5] = {50, 34, 30, 20, 16};
-static int ui_scale = 1;   // Settings > Interface scale: 0 small, 1 normal, 2 large (the row, small and tiny text grow)
+static int ui_scale = 100;   // Settings > Interface scale, in percent (80..150): the text grows; titles grow half as much
+static int font_shift[5];   // larger text is drawn this much higher, so it stays centred on the line the layout gave it
 static void fonts_open(void) {
-    static const int pct[3][5] = {{100, 100, 94, 92, 92}, {100, 100, 100, 100, 100}, {104, 106, 108, 114, 116}};
-    int k = ui_scale < 0 || ui_scale > 2 ? 1 : ui_scale;
-    for (int i = 0; i < 5; i++) { if (fonts[i]) sdl.TTF_CloseFont(fonts[i]); fonts[i] = sdl.TTF_OpenFont(font_file, font_sizes[i] * pct[k][i] / 100); }
+    if (ui_scale < 80 || ui_scale > 150) ui_scale = 100;
+    for (int i = 0; i < 5; i++) {
+        int pc = i <= 1 ? 100 + (ui_scale - 100) / 2 : ui_scale;   // F_TITLE, F_BIG: half
+        if (fonts[i]) sdl.TTF_CloseFont(fonts[i]);
+        fonts[i] = sdl.TTF_OpenFont(font_file, font_sizes[i] * pc / 100);
+        font_shift[i] = font_sizes[i] * (pc - 100) * 55 / 10000;
+    }
 }
 static const int F_TITLE = 0, F_BIG = 1, F_ROW = 2, F_SMALL = 3, F_TINY = 4;
 static const SDL_Color C_BG = {13, 15, 19, 255}, C_PANEL = {22, 26, 33, 250}, C_HEAD = {28, 34, 48, 255},
@@ -485,7 +490,7 @@ static int text(int x, int y, int fi, const char *s, SDL_Color c, int maxw) {
     SDL_Texture *t = tex_for(fi, s, c);
     if (t) {
         int tw = 0, th = 0; sdl.QueryTexture(t, NULL, NULL, &tw, &th);
-        SDL_Rect dst = {x, y, tw, th};
+        SDL_Rect dst = {x, y - font_shift[fi], tw, th};
         sdl.RenderCopy(ren, t, NULL, &dst);
     }
     return w;
@@ -916,7 +921,7 @@ static void load_config(void) {
         else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
         else if (!strcmp(line, "theme")) ui_theme = atoi(v);
         else if (!strcmp(line, "order")) { lib_order = atoi(v); if (lib_order < 0 || lib_order > 3) lib_order = 0; }
-        else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale < 0 || ui_scale > 2) ui_scale = 1; }
+        else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale >= 0 && ui_scale <= 2) ui_scale = ui_scale == 0 ? 90 : ui_scale == 2 ? 115 : 100; if (ui_scale < 80 || ui_scale > 150) ui_scale = 100; }
         else if (!strcmp(line, "auto_saves")) auto_saves = atoi(v) != 0;
         else if (!strcmp(line, "rumble")) ctl_rumble = atoi(v) != 0;
         else if (!strcmp(line, "rumble_gain")) { ctl_rumble_gain = atoi(v); if (ctl_rumble_gain < 25) ctl_rumble_gain = 25; if (ctl_rumble_gain > 200) ctl_rumble_gain = 200; }
@@ -2259,6 +2264,7 @@ static int shot_save(const char *path) {
 static void shot_setup(const char *name) {
     // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, game, gameset, saves, copy, settings, wizard0..5, confirm
     if (getenv("NXB_LANG")) ui_lang = !strcmp(getenv("NXB_LANG"), "en");
+    if (getenv("NXB_SCALE")) { ui_scale = atoi(getenv("NXB_SCALE")); fonts_open(); cache_clear(); }
     if (getenv("NXB_THEME")) { ui_theme = atoi(getenv("NXB_THEME")); theme_apply(); }
     if (getenv("NXB_TOAST")) { const char *t = getenv("NXB_TOAST"); say_k(t[0] - '0', t + 2); }   // "kind:text"
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
@@ -2853,7 +2859,7 @@ int main(int argc, char **argv) {
     }
     load_config();
     theme_apply();
-    if (ui_scale != 1) fonts_open();
+    if (ui_scale != 100) fonts_open();
     write_controls();   // the games' controls file matches the settings (and exists) before any game starts
     mkdir_p(builds_dir);
     scan_library();

@@ -2257,7 +2257,7 @@ static const char *set_help(int i) {
     switch (i) {
         case S_LANG: return L("O idioma do Peanuts e do menu dentro do jogo.", "The language of Peanuts and of the in-game menu.");
         case S_THEME: return L("As cores do Peanuts. Muda na hora.", "Peanuts' colours. Changes at once.");
-        case S_SCALE: return L("O tamanho dos textos. Grande ajuda na tela pequena do console.", "How big the text is. Large helps on the console's small screen.");
+        case S_SCALE: return L("‹ › muda o tamanho das letras, de 80% a 150%. Vale na hora.", "‹ › changes the letter size, 80% to 150%. Applies at once.");
         case S_VIEW: return L("Como a biblioteca mostra os jogos (Y na biblioteca também muda).", "How the library shows the games (Y in the library changes it too).");
         case S_ORDER: return L("A ordem dos jogos na biblioteca.", "The order of the games in the library.");
         case S_WIZ: return L("Refaz a configuração inicial: pastas, chaves, controle.", "Runs the first-time setup again: folders, keys, controller.");
@@ -2316,7 +2316,7 @@ static void scr_settings(void) {
         switch (i) {
             case S_LANG: lab = L("Idioma", "Language"); val = ui_lang ? "English" : "Português"; break;
             case S_THEME: lab = L("Tema", "Theme"); val = ui_lang ? THEMES[ui_theme].en : THEMES[ui_theme].pt; vc = U_ACC; break;
-            case S_SCALE: lab = L("Escala da interface", "Interface scale"); val = ui_scale == 0 ? L("Pequena", "Small") : ui_scale == 2 ? L("Grande", "Large") : L("Normal", "Normal"); break;
+            case S_SCALE: lab = L("Tamanho do texto", "Text size"); snprintf(v, sizeof v, "%d%%", ui_scale); val = v; break;
             case S_VIEW: lab = L("Vista da biblioteca", "Library view"); val = lib_view == 0 ? L("Carrossel", "Carousel") : lib_view == 1 ? L("Grade", "Grid") : L("Lista", "List"); break;
             case S_ORDER: lab = L("Ordem da biblioteca", "Library order"); val = order_name(lib_order); break;
             case S_STEAMALL: { int have = 0, m = steam_todo(&have); lab = L("Todos os jogos na Steam", "Every game in Steam");
@@ -2347,12 +2347,22 @@ static void scr_settings(void) {
         int vw = text_w(F_SMALL, val); if (vw > w / 2) vw = w / 2;
         text(x + 30, ry + 14, F_ROW, lab, i == S_QUIT ? U_BAD : U_TEXT, w - vw - 120);
         text(x + 30, ry + 58, F_TINY, set_help(i), on ? U_TEXT : U_FAINT, w - vw - 120);
+        if (i == S_SCALE) {   // a slider, 80% to 150%, and the value at its end
+            int sw = 420, sx = x + w - 30 - 110 - sw, sy = ry + 40, kx = sx + (ui_scale - 80) * sw / 70;
+            rrect(sx, sy - 4, sw, 8, 4, on ? alpha(U_TEXT, 70) : U_CARD2);
+            rrect(sx, sy - 4, kx - sx, 8, 4, U_ACC);
+            for (int st = 80; st <= 150; st += 10) circle(sx + (st - 80) * sw / 70, sy, 3, st <= ui_scale ? U_ACC : U_FAINT);
+            circle(kx, sy, on ? 15 : 12, U_TEXT);
+            text(sx, sy + 14, F_TINY, "A", U_FAINT, 0); text_right(sx + sw, sy + 8, F_SMALL, "A", U_FAINT);
+            text_right(x + w - 30, ry + 26, F_ROW, v, on ? U_TEXT : U_ACC);
+            continue;
+        }
         if (i == S_THEME) {   // the theme's colours, beside its name
             const theme_t *th = &THEMES[ui_theme]; int sx = x + w - 30 - vw - (on ? 76 : 0) - 100;
             SDL_Color sw[3] = {th->bg, th->card2, th->acc};
             for (int k2 = 0; k2 < 3; k2++) { circle(sx + k2 * 34, ry + 42, 15, alpha(U_TEXT, 120)); circle(sx + k2 * 34, ry + 42, 13, sw[k2]); }
         }
-        if (on && (i == S_THEME || i == S_SCALE || i == S_ORDER || i == S_VIEW || i == S_LANG)) { text(x + w - 86 - vw, ry + 28, F_SMALL, "‹", U_TEXT, 0); text_right(x + w - 30, ry + 28, F_SMALL, "›", U_TEXT); text_right(x + w - 56, ry + 30, F_SMALL, val, U_TEXT); }
+        if (on && (i == S_THEME || i == S_ORDER || i == S_VIEW || i == S_LANG)) { text(x + w - 86 - vw, ry + 28, F_SMALL, "‹", U_TEXT, 0); text_right(x + w - 30, ry + 28, F_SMALL, "›", U_TEXT); text_right(x + w - 56, ry + 30, F_SMALL, val, U_TEXT); }
         else text_right(x + w - 30, ry + 30, F_SMALL, val, vc);
     }
     if (n > vis) { int th = vis * rh - 12, bh = th * vis / n, by = y + (th - bh) * top / (n - vis); rrect(x + w + 12, y, 6, th, 3, U_CARD); rrect(x + w + 12, by, 6, bh, 3, U_DIM); }
@@ -2379,7 +2389,7 @@ static void settings_handle(void) {
             break;
         case S_LANG: if (d || a) { ui_lang = !ui_lang; save_config(); cache_clear(); } break;
         case S_THEME: if (d || a) { ui_theme = (ui_theme + (d < 0 ? NTHEMES - 1 : 1)) % NTHEMES; theme_apply(); save_config(); cache_clear(); } break;
-        case S_SCALE: if (d || a) { ui_scale = (ui_scale + (d < 0 ? 2 : 1)) % 3; fonts_open(); save_config(); cache_clear(); } break;
+        case S_SCALE: if (d) { int ns = ui_scale + 10 * d; if (ns < 80) ns = 80; if (ns > 150) ns = 150; if (ns != ui_scale) { ui_scale = ns; cache_clear(); fonts_open(); save_config(); } } break;
         case S_ORDER: if (d || a) { lib_order = (lib_order + (d < 0 ? 3 : 1)) % 4; save_config(); scan_library(); cache_clear(); } break;
         case S_STEAMALL: if (a) steam_all(); break;
         case S_AUTOSAVE: if (d || a) { auto_saves = !auto_saves; save_config(); } break;
