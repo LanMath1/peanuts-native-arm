@@ -1346,7 +1346,8 @@ static void build_env(void);
 //   game.env          this game's options (the builder's game page): environment switches, exported before the host starts
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
-#define LAUNCHER_TAG "# nxb-launcher 8"
+#include "ext_font.h"
+#define LAUNCHER_TAG "# nxb-launcher 9"
 static void game_folder_portable(const char *dir) {
     char p[1600];
     snprintf(p, sizeof p, "%s/fonts", dir);
@@ -1354,6 +1355,16 @@ static void game_folder_portable(const char *dir) {
     if (font_file[0] && fb) {
         char dst[1800]; snprintf(dst, sizeof dst, "%s%s", p, fb);
         if (!is_file(dst)) { mkdir_p(p); if (!copy_file(font_file, dst)) fprintf(stderr, "nxb: copy %s failed\n", font_file); }
+    }
+    {   // the button icons' font (ext_font.h): games draw their button prompts with it
+        char ef[1800]; snprintf(ef, sizeof ef, "%s/nintendo_ext.ttf", p);
+        struct stat st;
+        if (stat(ef, &st) || st.st_size != (off_t)sizeof NX_EXT_FONT) {
+            mkdir_p(p);
+            char tmp[1900]; snprintf(tmp, sizeof tmp, "%s.part", ef);
+            FILE *f = fopen(tmp, "wb");
+            if (f) { int ok = fwrite(NX_EXT_FONT, 1, sizeof NX_EXT_FONT, f) == sizeof NX_EXT_FONT; ok &= fclose(f) == 0; if (ok) rename(tmp, ef); else unlink(tmp); }
+        }
     }
     char lib[1200]; snprintf(lib, sizeof lib, "%s/lib", g_port);
     DIR *d = opendir(lib);
@@ -1391,7 +1402,9 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# same version) crashed the movies\n"
             "unset LD_LIBRARY_PATH\n"
             "[ -d \"$D/lib\" ] && export LD_LIBRARY_PATH=\"$D/lib\"\n"
-            "for F in \"$D\"/fonts/*.ttf; do [ -f \"$F\" ] && export DM_SHARED_FONT=\"$F\" && break; done\n"
+            "for F in \"$D\"/fonts/*.ttf; do [ -f \"$F\" ] && [ \"${F##*/}\" != nintendo_ext.ttf ] && export DM_SHARED_FONT=\"$F\" && break; done\n"
+            "# the button icons (A, B, X, Y, +, -, ...) that games draw their prompts with\n"
+            "[ -f \"$D/fonts/nintendo_ext.ttf\" ] && export DM_SHARED_FONT_EXT=\"$D/fonts/nintendo_ext.ttf\"\n"
             "export DM_X11_QUIT=1\n"
             "# the controls for every game (the builder's Settings > Controls), then this game's options (its game page), which win\n"
             "[ -f \"$HOME/.config/peanuts/controls.env\" ] && { set -a; . \"$HOME/.config/peanuts/controls.env\"; set +a; }\n"
