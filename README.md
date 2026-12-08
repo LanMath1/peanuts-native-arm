@@ -18,15 +18,20 @@ You need your own game dumps (`.nsp` `.xci` `.nsz` `.xcz`) and your own `prod.ke
 
 ## Using it
 
+Two looks, in **Settings → App → Interface**: *Peanuts Linux* (Library / Install / Settings, LB/RB between them) or
+*Peanuts Android* (one Home with every game in your folders, pages by areas, as the Android app). **Colours** change
+either one; **Text size** makes the letters larger.
+
 | Where | What |
 |---|---|
-| **Install** tab | Pick games with **A** (filter with **LT/RT**), choose with or without the update, start the queue. **Select** turns the screen off while building. |
-| **Library** | **A** play, **X** game page (settings, saves, update, remove), **Start** adds all games to Steam (skips the ones already there). |
-| **In game** | **Start + Select** opens the menu (graphics, controls, the game's own options). |
-| **Settings → System** | **App updates**: downloads the new version and restarts. **Build tools**: reinstall. **Last installation log**: errors. |
+| **Install** / **Builds** | Pick games with **A**, with or without the update, and start the queue. It shows the size and the time a build takes here; a failed build says why in plain words, with *Try again*. **Select** turns the screen off while building. |
+| **Library** / **Home** | **A** play, **X** / **Y** the game's page. The list shows play time and last played. |
+| **Game page** | Settings with presets (Balanced, Performance, Battery), **Mods & cheats**, saves (copy now, automatic copies, restore), Steam shortcut, copy / move, update or remove. |
+| **Mods & cheats** | Import an Atmosphère cheat `.txt` (named after the game's build) or a mod folder with `romfs/`; turn each one on or off. Mod code (`exefs`) does not run. |
+| **In game** | **Start + Select** opens the menu: *Quick* (back to the game, screenshot to `Pictures/Peanuts`, FPS counter, cheats on/off live, restart, quit), then the graphics, display, controls and game options. *General → Menu* has the menu size and the text size. |
+| **Settings** | Folders, keys, button mapping (with a drawn controller), every game to Steam, app updates, build tools, last log. |
 
-When a game falls behind the tools, the library shows **Update** or **Old host**. An old host is rebuilt on its own;
-for **Update**, open the game and choose *Update the game*.
+A game's host is rebuilt on its own only when it can no longer run; otherwise the game page offers the update.
 
 ## For developers
 
@@ -60,15 +65,20 @@ Você precisa dos seus próprios dumps (`.nsp` `.xci` `.nsz` `.xcz`) e do seu pr
 
 ## Como usar
 
+Duas aparências, em **Configurações → Aplicativo → Interface**: *Peanuts Linux* (Biblioteca / Instalar / Configurações,
+LB/RB entre elas) ou *Peanuts Android* (um Início com todos os jogos das suas pastas, páginas por áreas, como o app
+Android). **Cores** mudam as duas; **Tamanho do texto** aumenta as letras.
+
 | Onde | O quê |
 |---|---|
-| Aba **Instalar** | Escolha os jogos com **A** (filtro em **LT/RT**), com ou sem o update, e inicie a fila. **Select** apaga a tela durante a compilação. |
-| **Biblioteca** | **A** joga, **X** abre a página do jogo (configurações, saves, atualizar, remover), **Start** coloca todos os jogos na Steam (pula os que já estão lá). |
-| **No jogo** | **Start + Select** abre o menu (gráficos, controles, opções do próprio jogo). |
-| **Configurações → Sistema** | **Atualizações do app**: baixa a versão nova e reinicia. **Ferramentas de build**: reinstala. **Log da última instalação**: erros. |
+| **Instalar** / **Builds** | Escolha os jogos com **A**, com ou sem o update, e inicie a fila. Mostra o tamanho e o tempo que o build leva aqui; um build que falha diz o motivo em palavras simples, com *Tentar de novo*. **Select** apaga a tela durante a compilação. |
+| **Biblioteca** / **Início** | **A** joga, **X** / **Y** abre a página do jogo. A lista mostra o tempo jogado e a última vez. |
+| **Página do jogo** | Ajustes com perfis (Equilíbrio, Desempenho, Bateria), **Mods e cheats**, saves (cópia agora, cópias automáticas, restaurar), atalho na Steam, copiar / mover, atualizar ou remover. |
+| **Mods e cheats** | Importe um `.txt` de cheats do Atmosphère (com o nome do build do jogo) ou a pasta de um mod com `romfs/`; ligue ou desligue cada um. Código de mod (`exefs`) não roda. |
+| **No jogo** | **Start + Select** abre o menu: *Rápido* (voltar ao jogo, captura de tela em `Imagens/Peanuts`, contador de FPS, cheats na hora, reiniciar, sair), depois gráficos, tela, controles e opções do jogo. *Geral → Menu* tem o tamanho do menu e o tamanho da letra. |
+| **Configurações** | Pastas, chaves, mapeamento de botões (com o controle desenhado), todos os jogos na Steam, atualizações do app, ferramentas de build, último log. |
 
-Quando um jogo fica para trás das ferramentas, a biblioteca mostra **Atualizar** ou **Host antigo**. O host antigo é
-recompilado sozinho; para **Atualizar**, abra o jogo e escolha *Atualizar o jogo*.
+O host de um jogo só é recompilado sozinho quando não roda mais; fora isso, a página do jogo oferece a atualização.
 
 ## Para desenvolvedores
 
