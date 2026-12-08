@@ -2306,10 +2306,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..e87206d7
+index 00000000..1a008f0c
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1494 @@
+@@ -0,0 +1,1577 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2458,8 +2458,8 @@ index 00000000..e87206d7
 +}
 +
 +// ---------------------------------------------------------------- the options
-+enum { K_HEAD, K_INI, K_ENV, K_INFO, K_ACT };
-+enum { I_FPS, I_FT, I_GPU, I_RES, I_FACE, I_STICK, I_TRIG, I_MENU, I_KEYB, A_RESTART, A_QUIT, A_PADMAP, I_NOGAME };
++enum { K_HEAD, K_INI, K_ENV, K_INFO, K_ACT, K_CHEAT };   // K_CHEAT: a cheat of the loaded file (id: its index, hle_cheats.c)
++enum { I_FPS, I_FT, I_GPU, I_RES, I_FACE, I_STICK, I_TRIG, I_MENU, I_KEYB, A_RESTART, A_QUIT, A_PADMAP, I_NOGAME, A_RESUME, A_SHOT, I_NOCHEAT };
 +// choices: "pt|en=value;..." ("" value = the default: unset); live: the host takes a change while running
 +typedef struct { int kind; const char *key, *pt, *en, *choices, *help_pt, *help_en; int live, id; } mopt;
 +#define HEAD(pt, en) {K_HEAD, NULL, pt, en, NULL, NULL, NULL, 0, 0}
@@ -2542,10 +2542,57 @@ index 00000000..e87206d7
 +static mopt g_game_rows[NGR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0}};
 +static char g_gr_str[NGR][4][360];   // per row: key, label, choices, help
 +static struct { char name[64], members[600]; } g_grp[8]; static int g_ngrp;
-+enum { T_PERF, T_DISPLAY, T_CONTROLS, T_GAME, T_GENERAL, T_N };
-+static const mopt *const TABS[T_N] = {TAB_PERF, TAB_DISPLAY, TAB_CONTROLS, g_game_rows, TAB_GENERAL};
++// ---- the Quick tab, first, as the Android panel's: back to the game, a screenshot, the FPS counter, the cheats (live), restart and quit.
++// Made again each time the menu opens (quick_build): the cheats are the host's loaded file (hle_cheats.c), toggled at once
++#define NQR 96
++static mopt g_quick_rows[NQR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0}};
++static char g_shot_msg[200];   // where the last screenshot went
++static void quick_build(void) {
++    int n = 0;
++    #define QADD(...) do { if (n < NQR) g_quick_rows[n++] = (mopt){__VA_ARGS__}; } while (0)
++    QADD(K_HEAD, NULL, "Agora", "Right now", NULL, NULL, NULL, 0, 0);
++    QADD(K_ACT, NULL, "Continuar o jogo", "Back to the game", NULL, "Fecha este painel (B também).", "Closes this panel (B does too).", 1, A_RESUME);
++    QADD(K_ACT, NULL, "Tirar uma captura de tela", "Take a screenshot", NULL, "A imagem do jogo, sem este painel, em Imagens/Peanuts.", "The game's picture, without this panel, in Pictures/Peanuts.", 1, A_SHOT);
++    QADD(K_INI, "hud", "Contador de FPS", "FPS counter", ONOFF, "Mostra FPS e tempo de quadro no canto da tela.", "Shows fps and frame time in a corner of the screen.", 1, 0);
++    QADD(K_INFO, NULL, "Quadros por segundo", "Frame rate", NULL, "Medido nos últimos quadros.", "Measured over the last frames.", 1, I_FPS);
++    QADD(K_HEAD, NULL, "Cheats", "Cheats", NULL, NULL, NULL, 0, 0);
++    int nc = dm_cheats_found() ? dm_cheats_ncheats() : 0, shown = 0;
++    const char *sec = "";
++    for (int i = 0; i < nc && n < NQR - 4; i++) {
++        int k = dm_cheat_kind_at(i);
++        if (k == 1) continue;   // a master: always on, never listed
++        const char *nm = dm_cheat_name_at(i), *sc = dm_cheat_section_at(i);
++        if (sc && strcmp(sc, sec)) { sec = sc; if (*sc) QADD(K_HEAD, NULL, sc, sc, NULL, NULL, NULL, 0, 0); }   // a section of the file (EdiZon's markers)
++        if (k == 3) continue;   // a label: credits, a section marker
++        QADD(K_CHEAT, NULL, nm, nm, NULL, "Liga ou desliga na hora. Fica salvo para o próximo início.", "Turns it on or off at once. Kept for the next start.", 1, i);
++        shown++;
++    }
++    if (!shown) QADD(K_INFO, NULL, dm_cheats_dir_path()[0] ? "Nenhum cheat para esta versão" : "Cheats desligados neste jogo",
++                     dm_cheats_dir_path()[0] ? "No cheats for this version" : "Cheats are off for this game",
++                     NULL, "No builder: página do jogo › Mods e cheats.", "In the builder: the game's page › Mods & Cheats.", 1, I_NOCHEAT);
++    QADD(K_HEAD, NULL, "Jogo", "Game", NULL, NULL, NULL, 0, 0);
++    QADD(K_ACT, NULL, "Reiniciar o jogo", "Restart the game", NULL, "Fecha e abre o jogo de novo (as opções de próximo início passam a valer).", "Closes and opens the game again (the next-start options take effect).", 1, A_RESTART);
++    QADD(K_ACT, NULL, "Sair do jogo", "Quit the game", NULL, "Fecha o jogo. O progresso não salvo se perde.", "Closes the game. Unsaved progress is lost.", 1, A_QUIT);
++    #undef QADD
++    g_quick_rows[n].kind = -1;
++}
++static void screenshot_now(void) {
++    const char *h = getenv("HOME"); char dir[700];
++    snprintf(dir, sizeof dir, "%s/Pictures", h && *h ? h : ".");
++    { char alt[700]; snprintf(alt, sizeof alt, "%s/Imagens", h && *h ? h : "."); struct stat st; if (stat(dir, &st) && !stat(alt, &st)) snprintf(dir, sizeof dir, "%s", alt); }
++    mkdir(dir, 0755); strncat(dir, "/Peanuts", sizeof dir - strlen(dir) - 1); mkdir(dir, 0755);
++    char name[120]; snprintf(name, sizeof name, "%s", DM_GAME_NAME);
++    for (char *c = name; *c; c++) if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9'))) *c = '-';
++    time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
++    char path[1000]; snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d.png", dir, name, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
++    dm_gfx_shot_at(1, path);
++    snprintf(g_shot_msg, sizeof g_shot_msg, "%s", strrchr(path, '/') + 1);
++    LOG("menu: screenshot -> %s", path);
++}
++enum { T_QUICK, T_PERF, T_DISPLAY, T_CONTROLS, T_GAME, T_GENERAL, T_N };
++static const mopt *const TABS[T_N] = {g_quick_rows, TAB_PERF, TAB_DISPLAY, TAB_CONTROLS, g_game_rows, TAB_GENERAL};
 +static const char *tab_name(int t) {
-+    static const char *pt[T_N] = {"Desempenho", "Tela", "Controles", "Jogo", "Geral"}, *en[T_N] = {"Performance", "Display", "Controls", "Game", "General"};
++    static const char *pt[T_N] = {"Rápido", "Desempenho", "Tela", "Controles", "Jogo", "Geral"}, *en[T_N] = {"Quick", "Performance", "Display", "Controls", "Game", "General"};
 +    return g_en ? en[t] : pt[t];
 +}
 +static int tab_len(int t) { int n = 0; while (TABS[t][n].kind >= 0) n++; return n; }
@@ -2806,7 +2853,8 @@ index 00000000..e87206d7
 +static void first_row(void) { g_row = 0; g_top = 0; while (g_row < tab_len(g_tab) && !focusable(&TABS[g_tab][g_row])) g_row++; }
 +static void menu_open(void) {
 +    g_open = 1; g_suppress = 0; g_dlg = DLG_NONE;
-+    if (g_tab < 0 || g_tab >= T_N) g_tab = 0;
++    quick_build(); g_shot_msg[0] = 0;
++    g_tab = T_QUICK;   // the panel opens on Quick, as Android's
 +    first_row();
 +    LOG("menu: open");
 +    draw_menu(); push_menu();
@@ -3120,6 +3168,7 @@ index 00000000..e87206d7
 +    save_settings();
 +}
 +static void adjust(const mopt *o, int dir) {
++    if (o->kind == K_CHEAT) { if (dm_cheat_kind_at(o->id) == 0) { dm_cheat_toggle(o->id); LOG("menu: cheat %s %s", dm_cheat_name_at(o->id), dm_cheat_on_at(o->id) ? "on" : "off"); } return; }
 +    if (o->kind == K_INI) { ini_adjust(o, dir); return; }
 +    if (o->kind != K_ENV) return;
 +    char lb[200], v[512]; int n = 0;
@@ -3135,7 +3184,10 @@ index 00000000..e87206d7
 +        if (o->id == A_QUIT) { g_dlg = DLG_QUIT; g_dlg_sel = 1; return; }
 +        if (o->id == A_RESTART) { restart_now(); return; }
 +        if (o->id == A_PADMAP) { pm_enter(); return; }
++        if (o->id == A_RESUME) { menu_close(); return; }
++        if (o->id == A_SHOT) { screenshot_now(); return; }
 +    }
++    if (o->kind == K_INFO) return;
 +    if (o->kind == K_INI && !strcmp(o->key, "volume")) return;   // left / right
 +    adjust(o, 1);
 +}
@@ -3152,7 +3204,7 @@ index 00000000..e87206d7
 +        case I_TRIG: snprintf(out, n, "ZL / ZR"); break;
 +        case I_MENU: snprintf(out, n, "Start + Select"); break;
 +        case I_KEYB: snprintf(out, n, "F1"); break;
-+        case I_NOGAME: out[0] = 0; break;
++        case I_NOGAME: case I_NOCHEAT: out[0] = 0; break;
 +        default: out[0] = 0;
 +    }
 +}
@@ -3180,8 +3232,15 @@ index 00000000..e87206d7
 +    const char *label = g_en ? o->en : o->pt;
 +    int lw = text_w(S(16), label); if (lw > w / 2) lw = w / 2;
 +    text(lx, base, S(16), label, lc, w / 2);
++    if (o->kind == K_CHEAT) {
++        int k = dm_cheat_kind_at(o->id);
++        if (k == 2) { const char *why = dm_cheat_why_at(o->id); text_right(xr, base - S(1), S(12), why && *why ? why : TR("desligado", "off"), C_BAD); return; }
++        toggle(xr, cy, dm_cheat_on_at(o->id));
++        return;
++    }
 +    if (o->kind == K_ACT) {
 +        chevron(xr - S(4), cy, S(6), 1, focused ? C_TEXT : C_QUIET);
++        if (o->id == A_SHOT && g_shot_msg[0]) { char v[240]; snprintf(v, sizeof v, "%s %s", TR("salva:", "saved:"), g_shot_msg); text_right(xr - S(18), base - S(1), S(11), v, C_TAN); }
 +        if (o->id == A_PADMAP) {   // the map in use: by position / by label / custom, and whose
 +            int m[16]; const char *e = kv_get(g_env, g_nenv, "DM_PAD_MAP"); char gl[600] = ""; if (!e) { pm_global(gl, sizeof gl); e = gl; }
 +            pm_parse(e, m); int k = pm_kind_m(m);
@@ -3226,12 +3285,17 @@ index 00000000..e87206d7
 +    text(px + pad, S(68), S(12), TR("O jogo continua rodando atrás deste painel", "The game runs on behind this panel"), C_QUIET, pw - 2 * pad);
 +    // the tabs: L / R chips around them
 +    int ty = S(84), th = S(30), x = px + pad;
-+    x += glyph(x, ty + th / 2, "L") + S(8);
++    int fs = S(13), padx = S(24), gapx = S(6);
++    {   // six tabs may not fit the panel: a smaller face and less room around each
++        int tot = 0; for (int i = 0; i < T_N; i++) tot += text_w(fs, tab_name(i)) + padx + gapx;
++        if (tot + S(70) > pw - 2 * pad) { fs = S(11); padx = S(16); gapx = S(4); }
++    }
++    x += glyph(x, ty + th / 2, "L") + S(6);
 +    for (int i = 0; i < T_N; i++) {
-+        int w = text_w(S(13), tab_name(i)) + S(24);
++        int w = text_w(fs, tab_name(i)) + padx;
 +        rrect(x, ty, w, th, th / 2, i == g_tab ? C_YELLOW : C_CHIP);
-+        text(x + S(12), ty + th / 2 + S(5), S(13), tab_name(i), i == g_tab ? C_ON_YELLOW : C_TEXT, 0);
-+        x += w + S(6);
++        text(x + padx / 2, ty + th / 2 + fs * 2 / 5, fs, tab_name(i), i == g_tab ? C_ON_YELLOW : C_TEXT, 0);
++        x += w + gapx;
 +    }
 +    glyph(x + S(2), ty + th / 2, "R");
 +    rect(px + pad, ty + th + S(12), pw - 2 * pad, 1, C_HAIR);
@@ -3353,8 +3417,18 @@ index 00000000..e87206d7
 +    rect(0, 0, g_cw, g_ch, (col_t){21, 22, 24, 255});
 +    cover_load();
 +    int cs = S(240), cx = (g_cw - cs) / 2, cy = g_ch * 18 / 100;
-+    if (g_cover) blit_scaled(g_cover, g_cover_w, g_cover_h, cx, cy, cs, cs);
-+    else rrect(cx, cy, cs, cs, S(24), C_ROW);
++    int ri = S(24), ro = ri + S(6);
++    rrect(cx - S(6), cy - S(6), cs + S(12), cs + S(12), ro, C_YELLOW);   // the ring around the cover (Classic's rounded square)
++    if (g_cover) {
++        blit_scaled(g_cover, g_cover_w, g_cover_h, cx, cy, cs, cs);
++        col_t bg = {21, 22, 24, 255};   // its corners: the ring between the two curves, the screen past the outer one
++        for (int i = 0; i < ri; i++) for (int k = 0; k < ri; k++) {
++            double dx = ri - k - 0.5, dy = ri - i - 0.5, d = sqrt(dx * dx + dy * dy);
++            if (d <= ri) continue;
++            col_t c = d <= ro ? C_YELLOW : bg;
++            blend(cx + k, cy + i, c); blend(cx + cs - 1 - k, cy + i, c); blend(cx + k, cy + cs - 1 - i, c); blend(cx + cs - 1 - k, cy + cs - 1 - i, c);
++        }
++    } else rrect(cx, cy, cs, cs, ri, C_ROW);
 +    int y = cy + cs + S(56);
 +    const char *name = DM_GAME_NAME; int nw = text_w(S(22), name);
 +    text((g_cw - nw) / 2, y, S(22), name, C_TEXT, 0);
@@ -3384,6 +3458,15 @@ index 00000000..e87206d7
 +    const char *why = TR("Compila os shaders que o jogo já usou, para não travar durante o jogo. Depois de pronto, os próximos inícios são rápidos.",
 +                         "Compiles the shaders the game has used, so they do not stall the game. Once done, the next starts are quick.");
 +    text((g_cw - text_w(S(13), why)) / 2, by + S(78), S(13), why, C_QUIET, g_cw - S(80));
++    {   // the warning: on a pill, so it is read
++        const char *warn = TR("Não feche o jogo agora: o que já foi feito fica guardado, mas o resto recomeça no próximo início.",
++                              "Do not close the game now: what is done is kept, but the rest starts over at the next start.");
++        int ww = text_w(S(13), warn) + S(56); if (ww > g_cw - S(60)) ww = g_cw - S(60);
++        int wx = (g_cw - ww) / 2, wy = by + S(104);
++        rrect(wx, wy, ww, S(36), S(18), (col_t){63, 48, 20, 255});
++        circle(wx + S(20), wy + S(18), S(9), C_YELLOW); text(wx + S(17), wy + S(23), S(12), "!", C_ON_YELLOW, 0);
++        text(wx + S(38), wy + S(23), S(13), warn, C_TEXT, ww - S(48));
++    }
 +    if (!atomic_load(&g_prep_skip)) {   // B: Play anyway
 +        const char *lab = TR("Jogar mesmo assim", "Play anyway");
 +        int gw = S(22) + S(8) + text_w(S(14), lab), gx = (g_cw - gw) / 2, gy = g_ch - S(48);
@@ -3616,7 +3699,7 @@ index 00000000..e87206d7
 +    else if ((p & DM_BTN_RIGHT) || sr) adjust(o, 1);
 +    else if (p & (DM_BTN_R | DM_BTN_ZR)) set_tab(g_tab + 1);
 +    else if (p & (DM_BTN_L | DM_BTN_ZL)) set_tab(g_tab - 1);
-+    else if (p & DM_BTN_A) activate(o);
++    else if (p & DM_BTN_A) { activate(o); if (!g_open) { g_prev = buttons; pthread_mutex_unlock(&g_mu); return 4; } }
 +    g_prev = buttons;
 +    draw_menu(); push_menu();
 +    pthread_mutex_unlock(&g_mu);
@@ -3665,7 +3748,7 @@ index 00000000..e87206d7
 +        else if (keysym == DOWN) move_row(1);
 +        else if (keysym == LEFT) adjust(o, -1);
 +        else if (keysym == RIGHT) adjust(o, 1);
-+        else if (keysym == RET || keysym == KP_RET || keysym == 0x20) activate(o);
++        else if (keysym == RET || keysym == KP_RET || keysym == 0x20) { activate(o); if (!g_open) { pthread_mutex_unlock(&g_mu); return 1; } }
 +        draw_menu(); push_menu();
 +    }
 +    pthread_mutex_unlock(&g_mu);
@@ -3694,7 +3777,7 @@ index 00000000..e87206d7
 +    if (nxhost_fps(out, 6) > 0) memcpy(g_fps, out, sizeof g_fps);
 +    int w = front_x11_width(), h = front_x11_height();
 +    if (g_dlg && !g_open) { if (w != g_cw || h != g_ch) draw_dialog_scene(); }
-+    else if (g_open) { if (w != g_cw || h != g_ch || g_tab == T_PERF || g_tab == T_DISPLAY) { draw_menu(); push_menu(); } }   // the live numbers, a resized window
++    else if (g_open) { if (w != g_cw || h != g_ch || g_tab == T_PERF || g_tab == T_DISPLAY || g_tab == T_QUICK) { draw_menu(); push_menu(); } }   // the live numbers, a resized window
 +    else if (g_set.hud) draw_hud();
 +    else if (g_hud_shown) { nxhost_overlay_set(1, NULL, 0, 0, 0); g_hud_shown = 0; }
 +    pthread_mutex_unlock(&g_mu);
