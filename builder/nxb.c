@@ -917,7 +917,7 @@ static void load_config(void) {
         else if (!strcmp(line, "volume")) { def_volume = atoi(v); if (def_volume < 0) def_volume = 0; if (def_volume > 100) def_volume = 100; }
         else if (!strcmp(line, "hud")) def_hud = atoi(v) != 0;
         else if (!strcmp(line, "lang")) ui_lang = !strcmp(v, "en");
-        else if (!strcmp(line, "view")) { lib_view = atoi(v); if (lib_view < 0 || lib_view > 2) lib_view = 0; }
+        else if (!strcmp(line, "view")) { lib_view = atoi(v); if (lib_view < 0 || lib_view > 4) lib_view = 0; }
         else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
         else if (!strcmp(line, "theme")) ui_theme = atoi(v);
         else if (!strcmp(line, "order")) { lib_order = atoi(v); if (lib_order < 0 || lib_order > 3) lib_order = 0; }
@@ -965,7 +965,9 @@ static void write_controls(void) {
     if (ctl_padmap[0]) fprintf(f, "DM_PAD_MAP='%s'\n", ctl_padmap);
     fclose(f); rename(t, p);
 }
+static int g_shot;   // --shot: nothing is written back
 static void save_config(void) {
+    if (g_shot) return;
     FILE *f = fopen(g_config, "w");
     if (!f) return;
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
@@ -2270,7 +2272,7 @@ static void shot_setup(const char *name) {
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
     if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.1.3"); upd.app_size = 491904; upd.got = 200000; upd.tools_size = 461943515; }   // --shot settings: the update row's states
     if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
-    if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; if (getenv("NXB_STEAMALL")) steam_all(); return; }
+    if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; if (getenv("NXB_FILTER")) home_filter = atoi(getenv("NXB_FILTER")); if (getenv("NXB_HSEL")) home_sel = atoi(getenv("NXB_HSEL")); if (getenv("NXB_TOOL")) { home_focus = 1; home_tool = atoi(getenv("NXB_TOOL")); } if (getenv("NXB_STEAMALL")) steam_all(); return; }
     if (!strcmp(name, "install")) {   // NXB_IFILTER 0..2, NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
         scr = SCR_INSTALL;
         if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % 3;
@@ -2286,7 +2288,11 @@ static void shot_setup(const char *name) {
         prog_start(sdl.GetTicks()); prog_seg(SEG_SHADERS, 0.4, "traduzindo os shaders  ·  11200 / 27984"); prog.eta_sec = 1500;
         return;
     }
-    if (!strcmp(name, "game") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; scr = SCR_GAME; if (getenv("NXB_MORE")) { more_open = 1; more_sel = atoi(getenv("NXB_MORE")); } return; }
+    if (!strcmp(name, "game") && ngames) {   // NXB_GAME: the game; NXB_AREA: the area open; NXB_ROW: its row; NXB_PLAY: the focus on Play
+        game_open(getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0, getenv("NXB_AREA") ? atoi(getenv("NXB_AREA")) : -1);
+        if (getenv("NXB_TILE")) gp_tile = atoi(getenv("NXB_TILE")); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); gp_play = getenv("NXB_PLAY") != NULL; return;
+    }
+    if (!strcmp(name, "det")) { int k = getenv("NXB_DET") ? atoi(getenv("NXB_DET")) : 0; if (k < ndet) det_open(k); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); return; }
     if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_mode = getenv("NXB_GSCAT") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); if (gs_mode) gs_filter(); scr = SCR_GAMESET; return; }
     if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
     if (!strcmp(name, "copy") && ngames) { cur_game = 0; dest_for = 1; scr = SCR_DEST; return; }
@@ -2875,7 +2881,7 @@ int main(int argc, char **argv) {
     ui_start();
     fprintf(stderr, "nxb: font %s, %d build(s), %d jogo(s) na pasta\n", font_file, ngames, ndet);
     if (argc >= 4 && !strcmp(argv[1], "--shot")) {
-        g_noauto = 1;
+        g_noauto = 1; g_shot = 1;
         for (int t = 0; st_pid > 0 && t < 400; t++) { status_pump(); usleep(50000); }   // the real status of the games shown
         if (getenv("NXB_STALE")) {   // or a made-up one: "Folder=bits" (1 host, 2 code, 4 shaders)
             char v[400]; snprintf(v, sizeof v, "%s", getenv("NXB_STALE")); char *eq = strrchr(v, '=');
