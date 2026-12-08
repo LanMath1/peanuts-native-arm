@@ -11,13 +11,60 @@
 #define L(pt, en) (ui_lang ? (en) : (pt))
 
 // ------------------------------------------------------------------ drawing kit
-static const SDL_Color U_BG = {11, 13, 18, 255}, U_BG2 = {18, 22, 30, 255}, U_CARD = {24, 29, 39, 255}, U_CARD2 = {32, 39, 52, 255},
-    U_SEL = {52, 92, 170, 255}, U_TEXT = {236, 240, 246, 255}, U_DIM = {150, 158, 172, 255}, U_FAINT = {98, 106, 122, 255},
-    U_ACC = {98, 166, 255, 255}, U_OK = {82, 200, 140, 255}, U_WARN = {240, 186, 80, 255}, U_BAD = {232, 96, 96, 255},
-    U_LINE = {44, 52, 68, 255};
+// The colours, as Peanuts Android's themes have them (res/values/peanuts_themes.xml: 15 roles, Banana's bn_*): theme_apply() sets them.
+//   bg the screen, card cards and dialogs, stroke a card's edge, tint tonal buttons / icon tiles / chips and the focused card, banana the one
+//   primary button and the focus frame, on_banana the text on it, text / text2 the words, accent switches and the bar under the chosen tab,
+//   leaf ready / done, danger a fault, warn_tint / danger_tint the cards that say so
+static SDL_Color U_BG, U_BG2, U_CARD, U_CARD2, U_SEL, U_ACC, U_LINE, U_HEAD, U_TEXT, U_DIM, U_FAINT, U_OK, U_WARN, U_BAD,
+    U_BANANA, U_ONBAN, U_ONLEAF, U_DTINT, U_WTINT, U_SELFILL;
+typedef struct { const char *pt, *en; uint32_t bg, card, stroke, tint, banana, deep, onban, text, text2, accent, leaf, onleaf, danger, dtint, wtint, sel; } theme_t;   // sel: the Linux interface's selected fill (0: from the tint and the banana)
+// The colours: the Linux interface's seven first (Blue the default), then Peanuts Android's ten (Classic the Android interface's default)
+static const theme_t THEMES[] = {
+    {"Azul", "Blue", 0x0B0D12, 0x181D27, 0x2C3444, 0x202734, 0x62A6FF, 0xF0BA50, 0x0B0D12, 0xECF0F6, 0x969EAC, 0x62A6FF, 0x52C88C, 0x0B0D12, 0xE86060, 0x3E1E22, 0x3A2E18, 0x345CAA},
+    {"Preto (OLED)", "Black (OLED)", 0x000000, 0x101114, 0x22242A, 0x1A1C21, 0x62A6FF, 0xF0BA50, 0x000000, 0xECF0F6, 0x969EAC, 0x62A6FF, 0x52C88C, 0x0B0D12, 0xE86060, 0x3E1E22, 0x3A2E18, 0x2C4C8C},
+    {"Ametista", "Amethyst", 0x0E0B14, 0x1D172A, 0x362C4A, 0x28203A, 0xB28CFF, 0xF0BA50, 0x0E0B14, 0xECF0F6, 0x969EAC, 0xB28CFF, 0x52C88C, 0x0B0D12, 0xE86060, 0x3E1E22, 0x3A2E18, 0x6842AA},
+    {"Esmeralda", "Emerald", 0x090F0D, 0x14201C, 0x283C34, 0x1C2C26, 0x52D6A0, 0xF0BA50, 0x090F0D, 0xECF0F6, 0x969EAC, 0x52D6A0, 0x52C88C, 0x0B0D12, 0xE86060, 0x3E1E22, 0x3A2E18, 0x227658},
+    {"Âmbar", "Amber", 0x100D09, 0x221C14, 0x3E3426, 0x2E261B, 0xFFB85A, 0xF0BA50, 0x100D09, 0xECF0F6, 0x969EAC, 0xFFB85A, 0x52C88C, 0x0B0D12, 0xE86060, 0x3E1E22, 0x3A2E18, 0x925E1E},
+    {"Rosa", "Pink", 0x110B0F, 0x251720, 0x422A38, 0x321F2B, 0xFF80B4, 0xF0BA50, 0x110B0F, 0xECF0F6, 0x969EAC, 0xFF80B4, 0x52C88C, 0x0B0D12, 0xE86060, 0x3E1E22, 0x3A2E18, 0x9C3A6C},
+    {"Grafite", "Graphite", 0x101011, 0x202023, 0x38383E, 0x2C2C30, 0xC8CCD6, 0xF0BA50, 0x101011, 0xECF0F6, 0x969EAC, 0xC8CCD6, 0x52C88C, 0x0B0D12, 0xE86060, 0x3E1E22, 0x3A2E18, 0x52545C},
+    {"Clássico", "Classic", 0x17120C, 0x241C14, 0x3A2E20, 0x3A2D17, 0xFFD43B, 0xF2B705, 0x3B2611, 0xFFF1D2, 0xCDB48C, 0xFFD43B, 0x7FC79A, 0x10241A, 0xFF9670, 0x3D2016, 0x3F3014},
+    {"Clássico claro", "Classic light", 0xFFF6E0, 0xFFFDF6, 0xF1DFAE, 0xFFF0C2, 0xFFD43B, 0xF2B705, 0x3B2611, 0x3B2A1A, 0x7A6347, 0x9A6400, 0x1E5B3A, 0xFFF6E0, 0xB83A12, 0xFDE3D8, 0xFFE7B0},
+    {"Preto", "Black", 0x000000, 0x141210, 0x2A2622, 0x221F1B, 0xFFD43B, 0xF2B705, 0x3B2611, 0xF7F2EA, 0xADA497, 0xFFD43B, 0x7FC79A, 0x0E2117, 0xFF8A65, 0x2B1510, 0x2B2311},
+    {"Aurora", "Aurora", 0x071219, 0x0F1F27, 0x1C333D, 0x163039, 0xB9A4FF, 0x9A80F5, 0x1A0F3D, 0xE7F3F2, 0x9DBAB7, 0xB9A4FF, 0x74E0AE, 0x05261A, 0xFF8F85, 0x3A1A1C, 0x2E2A14},
+    {"Contornos", "Contours", 0x12171A, 0x1A2125, 0x2A3338, 0x232C31, 0xFF9F5A, 0xF07F33, 0x2E1404, 0xECEFEA, 0xA3AEAA, 0xFF9F5A, 0x8BD3A4, 0x0F2418, 0xFF8C82, 0x3A1D1B, 0x352A18},
+    {"Horizonte", "Horizon", 0x1B1230, 0x22172F, 0x3A2A4A, 0x31233F, 0xFFB36B, 0xF5934A, 0x3A1A05, 0xFBF0F2, 0xCDB0C2, 0xFFB36B, 0x8EDDB0, 0x0E2619, 0xFF8A8A, 0x3E1A22, 0x3A2A17},
+    {"Papel", "Paper", 0xF5F2EA, 0xFFFDF8, 0xE3DDD0, 0xECE6DA, 0x2D5BA8, 0x24498A, 0xFFFFFF, 0x1E2226, 0x5A616B, 0x2D5BA8, 0x2E7A4E, 0xFFFFFF, 0xB3261E, 0xF8DEDB, 0xF4E6C2},
+    {"Monocromático", "Monochrome", 0x111111, 0x1B1B1B, 0x2E2E2E, 0x262626, 0xEDEDED, 0xCFCFCF, 0x111111, 0xF2F2F2, 0xA8A8A8, 0xEDEDED, 0xD4D4D4, 0x111111, 0xE6E6E6, 0x3A3A3A, 0x303030},
+    {"Gelo", "Frost", 0xE6EEF5, 0xF8FBFD, 0xD2DEE8, 0xE2EBF2, 0x2C6CAA, 0x235889, 0xFFFFFF, 0x13202D, 0x4C5D6E, 0x2C6CAA, 0x2E7A4E, 0xFFFFFF, 0xB3261E, 0xF6DEDC, 0xF2E7C6},
+    {"Iridescente", "Iridescent", 0x0E0B16, 0x17131F, 0x2C2538, 0x221C2E, 0xF0A8E8, 0xD985D0, 0x2A0A28, 0xF5F0FA, 0xB9AFC8, 0x8FE3E0, 0x9BE8B4, 0x0B2616, 0xFF8F8F, 0x3A1820, 0x2F2A16},
+};
+#define NTHEMES ((int)(sizeof THEMES / sizeof *THEMES))
+static SDL_Color hexc(uint32_t v) { return (SDL_Color){(uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v, 255}; }
+static SDL_Color mixc(SDL_Color a, SDL_Color b, int pct) {   // pct of b over a
+    return (SDL_Color){(uint8_t)(a.r + (b.r - a.r) * pct / 100), (uint8_t)(a.g + (b.g - a.g) * pct / 100), (uint8_t)(a.b + (b.b - a.b) * pct / 100), 255};
+}
+static int theme_light(void) { return U_BG.r + U_BG.g + U_BG.b > 3 * 128; }
+static void theme_apply(void) {
+    if (ui_theme < 0 || ui_theme >= NTHEMES) ui_theme = 0;
+    const theme_t *t = &THEMES[ui_theme];
+    U_BG = hexc(t->bg); U_CARD = hexc(t->card); U_LINE = hexc(t->stroke); U_CARD2 = hexc(t->tint); U_BANANA = hexc(t->banana); U_WARN = hexc(t->deep);
+    U_ONBAN = hexc(t->onban); U_TEXT = hexc(t->text); U_DIM = hexc(t->text2); U_ACC = hexc(t->accent); U_OK = hexc(t->leaf); U_ONLEAF = hexc(t->onleaf);
+    U_BAD = hexc(t->danger); U_DTINT = hexc(t->dtint); U_WTINT = hexc(t->wtint);
+    U_BG2 = mixc(U_BG, U_CARD, 50); U_HEAD = U_BG; U_FAINT = mixc(U_DIM, U_BG, 38);
+    U_SEL = U_CARD2; U_SEL.a = 254;   // a focused card: drawn by rrect (the Linux interface: a solid fill; Android's: the tint and the banana frame, its FocusFrame)
+    U_SELFILL = t->sel ? hexc(t->sel) : mixc(U_CARD2, U_BANANA, 38);
+}
+static SDL_Color alpha(SDL_Color c, uint8_t a) { c.a = a; return c; }
 static void ui_blend(int on) { if (sdl.SetRenderDrawBlendMode) sdl.SetRenderDrawBlendMode(ren, on ? 1 : 0); }
-static void rrect(int x, int y, int w, int h, int r, SDL_Color c) {   // a rounded rectangle, filled
+static void rframe(int x, int y, int w, int h, int r, int t, SDL_Color c);
+static void rrect(int x, int y, int w, int h, int r, SDL_Color c) {   // a rounded rectangle, filled; U_SEL: the focused card, tint and banana frame
     if (w <= 0 || h <= 0) return;
+    if (c.a == 254 && c.r == U_SEL.r && c.g == U_SEL.g && c.b == U_SEL.b) {
+        if (!ui_style) { rrect(x, y, w, h, r, U_SELFILL); return; }
+        SDL_Color f = U_CARD2; f.a = 255; rrect(x, y, w, h, r, f);
+        rframe(x, y, w, h, r, 3, U_BANANA);
+        return;
+    }
     if (r * 2 > h) r = h / 2;
     if (r * 2 > w) r = w / 2;
     sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, c.a);
@@ -44,13 +91,14 @@ static void rframe(int x, int y, int w, int h, int r, int t, SDL_Color c) {   //
     }
 }
 static void circle(int cx, int cy, int r, SDL_Color c) { rrect(cx - r, cy - r, 2 * r, 2 * r, r, c); }
-static void check_mark(int x, int y, int s) {   // a tick in an s x s box, 4 pixels thick
-    sdl.SetRenderDrawColor(ren, U_TEXT.r, U_TEXT.g, U_TEXT.b, 255);
+static void check_mark_c(int x, int y, int s, SDL_Color c) {   // a tick in an s x s box, 4 pixels thick
+    sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, 255);
     for (int t = -2; t <= 2; t++) {
         sdl.RenderDrawLine(ren, x + s / 8, y + s / 2 + t, x + s * 3 / 8, y + s * 3 / 4 + t);
         sdl.RenderDrawLine(ren, x + s * 3 / 8, y + s * 3 / 4 + t, x + s * 7 / 8, y + s / 4 + t);
     }
 }
+static void check_mark(int x, int y, int s) { check_mark_c(x, y, s, U_TEXT); }
 static void vgrad(int x, int y, int w, int h, SDL_Color a, SDL_Color b) {   // a vertical gradient, in bands
     for (int i = 0; i < h; i += 4) {
         double t = (double)i / (h > 1 ? h - 1 : 1);
@@ -58,35 +106,102 @@ static void vgrad(int x, int y, int w, int h, SDL_Color a, SDL_Color b) {   // a
         fill(x, y + i, w, h - i < 4 ? h - i : 4, c);
     }
 }
-// a controller button: the letter in its colour (A green, B red, X blue, Y yellow, the others grey)
+// the controller in hand, for the button glyphs: Xbox-like (A green, B red, X blue, Y yellow), Nintendo (neutral,
+// + and − for Start and Select, L R ZL ZR), PlayStation (the four shapes' colours on a dark button), or a generic pad
+enum { PADK_XBOX, PADK_NINTENDO, PADK_PS, PADK_GENERIC };
+static int pad_kind(void) {
+    static SDL_GameController *seen; static int kind = PADK_GENERIC;
+    if (!pad) return PADK_GENERIC;
+    if (pad == seen) return kind;
+    seen = pad;
+    const char *nm = sdl.GameControllerName(pad); char n[200] = "";
+    for (int i = 0; nm && nm[i] && i < 199; i++) { n[i] = (char)tolower((unsigned char)nm[i]); n[i + 1] = 0; }
+    kind = (strstr(n, "nintendo") || strstr(n, "switch") || strstr(n, "pro controller") || strstr(n, "joy-con")) ? PADK_NINTENDO
+         : (strstr(n, "xbox") || strstr(n, "x-box") || strstr(n, "xinput") || strstr(n, "microsoft")) ? PADK_XBOX
+         : (strstr(n, "playstation") || strstr(n, "dualsense") || strstr(n, "dualshock") || strstr(n, "ps4") || strstr(n, "ps5") || strstr(n, "sony")) ? PADK_PS
+         : PADK_XBOX;   // the consoles' own pads (Odin) are laid out as an Xbox pad
+    return kind;
+}
+// the name printed on the button in hand for one of the builder's buttons (A, B, X, Y, LB, RB, LT, RT, Select, Start)
+static const char *btn_label(const char *b) {
+    int k = pad_kind();
+    if (k == PADK_NINTENDO) {
+        if (!strcmp(b, "Start")) return "+";
+        if (!strcmp(b, "Select")) return "−";
+        if (!strcmp(b, "LB")) return "L";
+        if (!strcmp(b, "RB")) return "R";
+        if (!strcmp(b, "LT")) return "ZL";
+        if (!strcmp(b, "RT")) return "ZR";
+        if (!strcmp(b, "LT RT")) return "ZL ZR";
+    } else if (k == PADK_XBOX) {
+        if (!strcmp(b, "Start")) return "Menu";
+        if (!strcmp(b, "Select")) return "View";
+    } else if (k == PADK_PS) {
+        if (!strcmp(b, "A")) return "✕";
+        if (!strcmp(b, "B")) return "○";
+        if (!strcmp(b, "X")) return "□";
+        if (!strcmp(b, "Y")) return "△";
+        if (!strcmp(b, "LB")) return "L1";
+        if (!strcmp(b, "RB")) return "R1";
+        if (!strcmp(b, "LT")) return "L2";
+        if (!strcmp(b, "RT")) return "R2";
+        if (!strcmp(b, "LT RT")) return "L2 R2";
+        if (!strcmp(b, "Start")) return "Options";
+        if (!strcmp(b, "Select")) return "Share";
+    }
+    return b;
+}
+// a controller button as printed on the pad in hand
 static int glyph(int x, int cy, const char *b) {
-    SDL_Color c = !strcmp(b, "A") ? (SDL_Color){70, 180, 110, 255} : !strcmp(b, "B") ? (SDL_Color){214, 84, 84, 255}
-                : !strcmp(b, "X") ? (SDL_Color){70, 130, 230, 255} : !strcmp(b, "Y") ? (SDL_Color){230, 180, 60, 255} : (SDL_Color){90, 98, 114, 255};
-    int len = (int)strlen(b), w = len > 1 ? text_w(F_TINY, b) + 26 : 34;
+    int k = pad_kind(), face = !strcmp(b, "A") || !strcmp(b, "B") || !strcmp(b, "X") || !strcmp(b, "Y");
+    SDL_Color c = (SDL_Color){90, 98, 114, 255}, tc = U_TEXT;
+    if (face && (k == PADK_XBOX || k == PADK_GENERIC))
+        c = !strcmp(b, "A") ? (SDL_Color){70, 180, 110, 255} : !strcmp(b, "B") ? (SDL_Color){214, 84, 84, 255}
+          : !strcmp(b, "X") ? (SDL_Color){70, 130, 230, 255} : (SDL_Color){230, 180, 60, 255};
+    else if (face && k == PADK_PS) {
+        c = (SDL_Color){34, 38, 48, 255};
+        tc = !strcmp(b, "A") ? (SDL_Color){120, 160, 240, 255} : !strcmp(b, "B") ? (SDL_Color){236, 100, 110, 255}
+           : !strcmp(b, "X") ? (SDL_Color){220, 130, 200, 255} : (SDL_Color){90, 200, 170, 255};
+    } else if (face && k == PADK_NINTENDO) c = (SDL_Color){62, 68, 82, 255};
+    const char *t = btn_label(b);
+    int len = (int)strlen(t), w = len > 1 && strcmp(t, "−") && strcmp(t, "✕") && strcmp(t, "○") && strcmp(t, "□") && strcmp(t, "△") ? text_w(F_TINY, t) + 26 : 34;
     rrect(x, cy - 17, w, 34, 17, c);
-    text_center(x + w / 2, cy - 11, F_TINY, b, U_TEXT);
+    text_center(x + w / 2, cy - 11, F_TINY, t, tc);
     return w;
 }
-// the hint bar: pairs of (button, label), "" ends
+// the hint bar: pairs of (button, label), "" ends; four at most, the most useful first
 static void hints(const char *const *p) {
     int y = DH - 46;
-    fill(0, DH - 84, DW, 84, (SDL_Color){9, 11, 15, 255});
+    fill(0, DH - 84, DW, 84, U_BG);
     fill(0, DH - 84, DW, 1, U_LINE);
     int x = 70;
-    for (int i = 0; p[i] && p[i][0]; i += 2) {
+    for (int i = 0, n = 0; p[i] && p[i][0] && n < 4; i += 2, n++) {
         x += glyph(x, y, p[i]) + 12;
         x += text(x, y - 13, F_SMALL, p[i + 1], U_DIM, 0) + 44;
     }
     char v[200]; snprintf(v, sizeof v, "Peanuts Native · nxb %s", NXB_VERSION);
     text_right(DW - 70, y - 11, F_TINY, v, U_FAINT);
 }
+// a message for a few seconds, with what it is: 0 information, 1 done, 2 a warning, 3 an error
+static int msg_kind;
 static void toast(void) {
     if (sdl.GetTicks() >= msg_until || !msg[0]) return;
-    int w = text_w(F_SMALL, msg) + 80;
-    rrect((DW - w) / 2, DH - 180, w, 62, 31, (SDL_Color){36, 44, 60, 245});
-    text_center(DW / 2, DH - 166, F_SMALL, msg, U_TEXT);
+    SDL_Color bg[4] = {U_CARD2, mixc(U_CARD, U_OK, 22), U_WTINT, U_DTINT};
+    SDL_Color ic = msg_kind == 1 ? U_OK : msg_kind == 2 ? U_WARN : msg_kind == 3 ? U_BAD : U_ACC;
+    int k = msg_kind < 0 || msg_kind > 3 ? 0 : msg_kind;
+    int w = text_w(F_SMALL, msg) + 120, x = (DW - w) / 2, y = DH - 184;
+    rrect(x, y, w, 66, 33, bg[k]);
+    rframe(x, y, w, 66, 33, 2, (SDL_Color){ic.r, ic.g, ic.b, 160});
+    circle(x + 40, y + 33, 18, ic);
+    if (k == 1) check_mark_c(x + 26, y + 19, 28, U_BG);
+    else text_center(x + 40, y + 20, F_SMALL, k == 3 ? "×" : k == 2 ? "!" : "i", U_BG);
+    text(x + 74, y + 17, F_SMALL, msg, U_TEXT, 0);
 }
-static void say(const char *s) { snprintf(msg, sizeof msg, "%s", s); msg_until = sdl.GetTicks() + 3500; }
+static void say_k(int kind, const char *s) { snprintf(msg, sizeof msg, "%s", s); msg_kind = kind; msg_until = sdl.GetTicks() + 3500; }
+static void say(const char *s) { say_k(0, s); }
+static void say_ok(const char *s) { say_k(1, s); }
+static void say_warn(const char *s) { say_k(2, s); }
+static void say_err(const char *s) { say_k(3, s); }
 
 // ------------------------------------------------------------------ images (stb_image)
 typedef struct { char path[600]; SDL_Texture *t; int w, h, bad; } img_t;
@@ -155,7 +270,7 @@ static void draw_cover(const char *tid, const char *folder, const char *name, in
         if (sdl.SetTextureAlphaMod) sdl.SetTextureAlphaMod(t, 255);
         return;
     }
-    rrect(x, y, w, h, w / 16, (SDL_Color){40, 52, 78, (uint8_t)alpha});
+    rrect(x, y, w, h, w / 16, (SDL_Color){U_CARD2.r, U_CARD2.g, U_CARD2.b, (uint8_t)alpha});
     char ini[8] = ""; int n = 0;
     for (const char *s = name; *s && n < 2; s++) if ((s == name || s[-1] == ' ') && isalnum((unsigned char)*s)) ini[n++] = (char)toupper((unsigned char)*s);
     ini[n] = 0;
@@ -196,7 +311,8 @@ static void size_text(long long b, char *out, size_t n) {
 }
 
 // ------------------------------------------------------------------ screens
-enum { SCR_LIB, SCR_INSTALL, SCR_SETTINGS, SCR_TOPS, SCR_GAME, SCR_GAMESET, SCR_WIZARD, SCR_LOG, SCR_SAVES, SCR_DEST, SCR_PADMAP };
+enum { SCR_LIB, SCR_INSTALL, SCR_SETTINGS, SCR_TOPS, SCR_GAME, SCR_GAMESET, SCR_WIZARD, SCR_LOG, SCR_SAVES, SCR_DEST, SCR_PADMAP, SCR_MODS };
+static int mc_sel;   // Mods & cheats (the Linux interface's page): the row
 static int scr = SCR_LIB;
 static int lib_sel, inst_sel, set_sel, game_sel, gs_sel, wiz_step, wiz_sel, saves_sel, dest_ui_sel;
 static int cur_game = -1;   // the game of the game page (index in games[])
@@ -218,34 +334,53 @@ static void ask_quit(void) {
 static int lib_n(void) { return ngames + 1; }
 static void go(int s) { scr = s; cache_clear(); }
 
+// the sections' icons, drawn: the library (four tiles), install (an arrow into a tray), settings (a gear)
+static void tab_icon(int i, int cx, int cy, SDL_Color c) {
+    if (i == 0) { for (int k = 0; k < 4; k++) rrect(cx - 11 + (k % 2) * 12, cy - 11 + (k / 2) * 12, 10, 10, 3, c); return; }
+    if (i == 1) {
+        fill(cx - 2, cy - 12, 4, 14, c);
+        sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, c.a);
+        for (int t = 0; t < 8; t++) sdl.RenderDrawLine(ren, cx - 8 + t, cy - 4 + t, cx + 8 - t, cy - 4 + t);
+        fill(cx - 12, cy + 7, 24, 4, c); fill(cx - 12, cy + 2, 4, 9, c); fill(cx + 8, cy + 2, 4, 9, c);
+        return;
+    }
+    for (int k = 0; k < 8; k++) { double a = k * 3.14159265 / 4; circle(cx + (int)(cos(a) * 10), cy + (int)(sin(a) * 10), 3, c); }
+    circle(cx, cy, 10, c); circle(cx, cy, 4, U_HEAD);
+}
 // header: the name, the three sections (L / R), the build's progress
 static int ui_blank;   // the screen is blanked while installing (Select; nxb.c's loop: any input lights it again)
-static void header(int section) {
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 0});
-    text(70, 30, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
-    const char *tabs[3] = {L("Biblioteca", "Library"), L("Instalar", "Install"), L("Configurações", "Settings")};
-    int x = 520;
-    glyph(x - 60, 52, "LB");
-    for (int i = 0; i < 3; i++) {
-        int w = text_w(F_ROW, tabs[i]) + 48;
-        if (i == section) { rrect(x, 30, w, 46, 23, U_SEL); text(x + 24, 36, F_ROW, tabs[i], U_TEXT, 0); }
-        else text(x + 24, 36, F_ROW, tabs[i], U_DIM, 0);
-        x += w + 14;
-    }
-    glyph(x + 6, 52, "RB");
-    if (bld.active) {
-        char s[120]; snprintf(s, sizeof s, "%s %d%%", L("Instalando", "Installing"), prog.pct > 0 ? prog.pct : 0);
-        int w = text_w(F_SMALL, s) + 60;
-        rrect(DW - 70 - w, 32, w, 42, 21, (SDL_Color){30, 60, 110, 255});
-        circle(DW - 70 - w + 22, 53, 6, U_ACC);
-        text(DW - 70 - w + 38, 40, F_SMALL, s, U_TEXT, 0);
-        fill(DW - 70 - w + 18, 70, (int)((w - 36) * (prog.pct > 0 ? prog.pct : 0) / 100.0), 3, U_ACC);
-        // beside it: blank the screen while it installs (Select)
-        const char *bl = L("Apagar tela", "Screen off");
-        int bw = text_w(F_SMALL, bl) + text_w(F_TINY, "Select") + 26 + 46, bx = DW - 70 - w - 14 - bw;
-        rrect(bx, 32, bw, 42, 21, U_CARD2);
-        int gx = bx + 12; gx += glyph(gx, 53, "Select") + 10;
-        text(gx, 40, F_SMALL, bl, U_TEXT, 0);
+// the peanut (the app's mark): two lobes and a waist, with its dimples
+static void peanut(int cx, int cy, int r, SDL_Color c, SDL_Color dot) {
+    circle(cx, cy - r * 6 / 10, r * 7 / 10, c); circle(cx, cy + r * 6 / 10, r * 8 / 10, c); rrect(cx - r / 2, cy - r / 2, r, r, r / 3, c);
+    int d = r / 9 > 2 ? r / 9 : 2;
+    circle(cx - r / 4, cy - r * 7 / 10, d, dot); circle(cx + r / 4, cy - r * 5 / 10, d, dot); circle(cx - r / 5, cy + r * 6 / 10, d, dot);
+    circle(cx + r / 3, cy + r * 8 / 10, d, dot); circle(cx + r / 8, cy + r * 3 / 10, d, dot);
+}
+// the line along the top while a build runs: the game, its percent (the Builds page has the rest)
+static void build_chip(int right, int cy) {
+    if (!bld.active) return;
+    char s[120]; snprintf(s, sizeof s, "%s · %d %%", L("Construindo", "Building"), prog.pct > 0 ? prog.pct : 0);
+    int w = text_w(F_SMALL, s) + 74, x = right - w;
+    rrect(x, cy - 22, w, 44, 22, U_BANANA);
+    rrect(x, cy - 22, w * (prog.pct > 0 ? prog.pct : 0) / 100, 44, 22, U_WARN);
+    fill(x + 22, cy - 9, 18, 8, U_ONBAN); fill(x + 29, cy - 1, 5, 12, U_ONBAN);   // the hammer
+    text(x + 52, cy - 13, F_SMALL, s, U_ONBAN, 0);
+}
+// a page's header (Builds, Settings): the way back, its title, the build's chip
+static void header(int section); static void scr_lib(void); static void lib_handle(void); static void scr_game(void); static void game_handle(void);
+static void a_header(int section) {
+    fill(0, 0, DW, 118, U_BG);
+    circle(96, 58, 30, U_CARD2);
+    sdl.SetRenderDrawColor(ren, U_TEXT.r, U_TEXT.g, U_TEXT.b, 255);
+    for (int t = -2; t <= 2; t++) { sdl.RenderDrawLine(ren, 104, 44 + t, 90, 58 + t); sdl.RenderDrawLine(ren, 90, 58 + t, 104, 72 + t); }
+    text(150, 34, F_BIG, section == 1 ? L("Builds", "Builds") : L("Configurações", "Settings"), U_TEXT, 0);
+    build_chip(DW - 70, 58);
+    if (bld.active) {   // beside it: blank the screen while it builds (Select)
+        const char *bl = L("Tela apagada", "Screens off");
+        int bw = text_w(F_SMALL, bl) + text_w(F_TINY, "Select") + 26 + 46, bx = DW - 70 - (text_w(F_SMALL, "Construindo · 100 %") + 74) - 14 - bw;
+        rrect(bx, 36, bw, 44, 22, U_CARD2);
+        int gx = bx + 12; gx += glyph(gx, 58, "Select") + 10;
+        text(gx, 45, F_SMALL, bl, U_TEXT, 0);
     }
 }
 static void status_of(const game_t *g, char *s, size_t n, SDL_Color *c) {
@@ -263,6 +398,140 @@ static void status_of(const game_t *g, char *s, size_t n, SDL_Color *c) {
     snprintf(s, n, "%s", L("Pronto", "Ready")); *c = U_OK;
 }
 
+
+// ---------- play time: run.sh (launcher 7) adds a line per run to the game folder's playtime.tsv: start, seconds, exit code
+typedef struct { char dir[1100]; time_t mt; long total, last, last_len; int runs; } playt_t;
+static playt_t playts[96]; static int nplayts;
+static const playt_t *play_time(const char *dir) {
+    static playt_t none, fake;
+    if (getenv("NXB_SHOTPLAY")) {   // --shot only: made-up play time, from the folder name's length
+        size_t l = strlen(dir); fake.runs = 3; fake.total = (long)(l * 997 % 40000) + 1800; fake.last = (long)time(NULL) - (long)(l * 7919 % 400000); return &fake;
+    }
+    char p[1300]; snprintf(p, sizeof p, "%s/playtime.tsv", dir);
+    struct stat st; if (stat(p, &st)) return &none;
+    playt_t *e = NULL;
+    for (int i = 0; i < nplayts; i++) if (!strcmp(playts[i].dir, dir)) { e = &playts[i]; break; }
+    if (e && e->mt == st.st_mtime) return e;
+    if (!e) { if (nplayts == (int)(sizeof playts / sizeof *playts)) nplayts = 0; e = &playts[nplayts++]; }
+    memset(e, 0, sizeof *e); snprintf(e->dir, sizeof e->dir, "%s", dir); e->mt = st.st_mtime;
+    FILE *f = fopen(p, "r");
+    if (f) {
+        char ln[200]; long s0, len; int rc;
+        while (fgets(ln, sizeof ln, f)) if (sscanf(ln, "%ld\t%ld\t%d", &s0, &len, &rc) >= 2 && len >= 0 && len < 86400 * 3) {
+            e->total += len; e->runs++; if (s0 >= e->last) { e->last = s0; e->last_len = len; }
+        }
+        fclose(f);
+    }
+    return e;
+}
+static void fmt_dur(long s, char *o, size_t n) {
+    if (s < 60) snprintf(o, n, "%s", s ? L("< 1 min", "< 1 min") : "—");
+    else if (s < 3600) snprintf(o, n, "%ld min", s / 60);
+    else snprintf(o, n, "%ld h %02ld min", s / 3600, (s / 60) % 60);
+}
+static void fmt_when(long t, char *o, size_t n) {
+    if (!t) { snprintf(o, n, "%s", L("Nunca", "Never")); return; }
+    long d = (long)time(NULL) - t;
+    if (d < 3600) snprintf(o, n, "%s", L("Agora há pouco", "Just now"));
+    else if (d < 86400) snprintf(o, n, L("Há %ld h", "%ld h ago"), d / 3600);
+    else if (d < 2 * 86400) snprintf(o, n, "%s", L("Ontem", "Yesterday"));
+    else if (d < 30 * 86400) snprintf(o, n, L("Há %ld dias", "%ld days ago"), d / 86400);
+    else { struct tm tm; time_t tt = (time_t)t; localtime_r(&tt, &tm); strftime(o, n, "%d/%m/%Y", &tm); }
+}
+
+// the library's order (Settings): name, last played, most played, last installed; the first time, the game played last is selected
+static long installed_at(const game_t *g) { struct stat st; char p[1300]; snprintf(p, sizeof p, "%s/nxhost", g->dir); if (stat(p, &st) && stat(g->nup, &st)) return 0; return (long)st.st_mtime; }
+static int lib_cmp(const void *a, const void *b) {
+    const game_t *x = a, *y = b; long kx = 0, ky = 0;
+    if (lib_order == 1) { kx = x->dir[0] ? play_time(x->dir)->last : 0; ky = y->dir[0] ? play_time(y->dir)->last : 0; }
+    else if (lib_order == 2) { kx = x->dir[0] ? play_time(x->dir)->total : 0; ky = y->dir[0] ? play_time(y->dir)->total : 0; }
+    else if (lib_order == 3) { kx = installed_at(x); ky = installed_at(y); }
+    if (kx != ky) return kx > ky ? -1 : 1;
+    return strcasecmp(x->name, y->name);
+}
+static int lib_recent(void) {   // the game played last ("Continue playing"), -1 none
+    int best = -1; long bt = 0;
+    for (int i = 0; i < ngames; i++) if (games[i].dir[0]) { long t = play_time(games[i].dir)->last; if (t > bt) { bt = t; best = i; } }
+    return best;
+}
+static void lib_sort(void) {
+    static int first = 1;
+    if (lib_order) qsort(games, ngames, sizeof *games, lib_cmp);
+    if (first) { first = 0; int r = lib_recent(); if (r >= 0) lib_sel = r; }
+}
+static const char *order_name(int o) {
+    static const char *pt[4] = {"Nome", "Jogados por último", "Mais jogados", "Instalados por último"}, *en[4] = {"Name", "Last played", "Most played", "Last installed"};
+    return ui_lang ? en[o & 3] : pt[o & 3];
+}
+// a game folder's size, kept (walking a folder of several GB each frame would be slow)
+static long long game_bytes(const char *dir) {
+    static char d[8][700]; static long long b[8]; static int nx;
+    for (int i = 0; i < 8; i++) if (d[i][0] && !strcmp(d[i], dir)) return b[i];
+    int k = nx++ % 8; snprintf(d[k], sizeof d[k], "%s", dir); b[k] = dir_bytes(dir, 0); return b[k];
+}
+// the frame rate cap this game starts with (game.env), in words
+static void game_fps(const game_t *g, char *o, size_t n) {
+    char p[1300]; snprintf(p, sizeof p, "%s/game.env", g->dir);
+    snprintf(o, n, "%s", L("Do perfil", "Profile's"));
+    FILE *f = fopen(p, "r"); if (!f) return;
+    char ln[400];
+    while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "DM_FPS_TARGET=", 14)) {
+        char *v = ln + 14; v[strcspn(v, "\r\n")] = 0;
+        if (*v == '\'') { v++; char *e = strrchr(v, '\''); if (e) *e = 0; }
+        if (!*v) break;
+        if (!strcmp(v, "0")) snprintf(o, n, "%s", L("Do jogo", "Game's own")); else snprintf(o, n, "%s fps", v);
+        break;
+    }
+    fclose(f);
+}
+// why a game shows the state it does, in plain words
+static void status_reason(const game_t *g, char *o, size_t n) {
+    char own[1200]; snprintf(own, sizeof own, "%s/nxhost", g->dir);
+    int sb = g->dir[0] ? stale_bits(g->dir) : 0;
+    if (!g->playable) snprintf(o, n, "%s", L("A instalação não terminou: instale de novo.", "The install did not finish: install it again."));
+    else if (g->dir[0] && !is_file(own)) snprintf(o, n, "%s", L("O programa do jogo (host) não foi feito: atualize em Mais.", "The game's program (host) was not built: update it in More."));
+    else if (sb & (ST_CODE | ST_SHADERS)) snprintf(o, n, "%s", L("Há um perfil novo: atualize para ter as correções.", "There is a new profile: update to get its fixes."));
+    else if (sb & ST_HOST_MUST) snprintf(o, n, "%s", L("O host precisa ser refeito para rodar esta versão.", "The host must be rebuilt to run this version."));
+    else if (sb & ST_HOST) snprintf(o, n, "%s", L("Pronto. Há melhorias opcionais do host.", "Ready. Optional host improvements available."));
+    else if (g->bringup) snprintf(o, n, "%s", L("Perfil experimental: pode travar ou ter falhas.", "Experimental profile: it may crash or glitch."));
+    else snprintf(o, n, "%s", L("Pronto para jogar.", "Ready to play."));
+}
+// text over several lines, broken at spaces; returns the lines used
+static int wrap_text(int x, int y, int fi, const char *s, SDL_Color c, int maxw, int maxl, int lh) {
+    int nl = 0; const char *p = s;
+    while (*p && nl < maxl) {
+        int len = (int)strlen(p), cut = len;
+        char tmp[600];
+        for (;;) {
+            snprintf(tmp, sizeof tmp, "%.*s", cut, p);
+            if (cut == len && text_w(fi, tmp) <= maxw) break;
+            if (text_w(fi, tmp) <= maxw && (p[cut] == ' ' || !p[cut])) break;
+            int k = cut - 1; while (k > 0 && p[k] != ' ') k--;
+            if (k <= 0) { cut = len; snprintf(tmp, sizeof tmp, "%.*s", cut, p); break; }   // one word longer than the line: cut by text()
+            cut = k;
+        }
+        if (nl == maxl - 1 && p[cut]) { snprintf(tmp, sizeof tmp, "%s", p); }   // the last line: the rest, cut by text()
+        text(x, y + nl * lh, fi, tmp, c, maxw); nl++;
+        p += cut; while (*p == ' ') p++;
+    }
+    return nl;
+}
+// a small stat tile: a label over a value
+static void stat_tile(int x, int y, int w, int h, const char *label, const char *value, SDL_Color vc) {
+    rrect(x, y, w, h, 18, alpha(U_CARD, 235));
+    text(x + 24, y + 18, F_TINY, label, U_FAINT, w - 48);
+    text(x + 24, y + h - 54, F_ROW, value, vc, w - 48);
+}
+// a status pill: dot and word on a tinted background; returns its width
+static int status_pill(int x, int y, const char *st, SDL_Color sc) {
+    int w = text_w(F_SMALL, st) + 56;
+    rrect(x, y, w, 40, 20, mixc(U_CARD, sc, 20));
+    circle(x + 22, y + 20, 6, sc);
+    text(x + 36, y + 7, F_SMALL, st, sc, 0);
+    return w;
+}
+static void chip(int x, int y, const char *t, SDL_Color bg, SDL_Color fg) { int w = text_w(F_TINY, t) + 28; rrect(x, y, w, 32, 16, bg); text(x + 14, y + 6, F_TINY, t, fg, 0); }
+
 // ---------- library: carousel
 static void lib_backdrop(const game_t *g) {
     const char *p = cover_of(g->tid, g->dir);
@@ -272,111 +541,284 @@ static void lib_backdrop(const game_t *g) {
         SDL_Rect d = {0, -(DW - DH) / 2, DW, DW}; sdl.RenderCopy(ren, t, NULL, &d);
         if (sdl.SetTextureAlphaMod) sdl.SetTextureAlphaMod(t, 255);
     }
-    vgrad(0, 0, DW, DH, (SDL_Color){11, 13, 18, 150}, (SDL_Color){11, 13, 18, 250});
+    vgrad(0, 0, DW, DH, alpha(U_BG, 150), alpha(U_BG, 250));
 }
-static void add_tile(int x, int y, int w, int h, int selected) {
-    rrect(x, y, w, h, w / 14, selected ? (SDL_Color){38, 52, 78, 255} : U_CARD);
-    rframe(x, y, w, h, w / 14, 2, selected ? U_ACC : U_LINE);
-    int cx = x + w / 2, cy = y + h / 2 - 30;
-    circle(cx, cy, w / 8, selected ? U_ACC : U_CARD2);
-    fill(cx - w / 16, cy - 3, w / 8, 6, U_TEXT); fill(cx - 3, cy - w / 16, 6, w / 8, U_TEXT);
-    text_center(cx, cy + w / 8 + 16, w > 300 ? F_ROW : F_SMALL, L("Instalar jogos", "Install games"), U_TEXT);
+// ---------- Home, as Peanuts Android's (dev.peanuts.ui.Library): every game in the folders, built or not, one list.
+// The tabs (L1 / R1) are words with the accent's bar: All, Building (while something builds), Ready, Build needed, Not supported yet; a tab
+// only for a state with games, no tabs when one state has them all. The order: Building, then Ready (the library order), Build needed A to Z,
+// Not supported A to Z. Each cover carries its state as a mark top right (CoverMarks): the check for Ready, an arrow for an update, the tool
+// for Build needed, an hourglass and its place in the queue, the yellow pill with the hammer and the percent while it builds, the NO SUPPORT
+// tape across a greyed cover. The header has the tools: Sort, View, Build all, Builds, Settings (up from the games, or their keys).
+// Five views (Select, or the View tool): Grid, Row, Compact, Carousel, Covers.
+enum { HK_BUILDING, HK_READY, HK_NEED, HK_NOSUP };
+typedef struct { int kind, gi, di; } hent_t;
+static hent_t hall[2 * MAXG], hv[2 * MAXG]; static int nhall, nhv, hcount[4];
+static int home_filter, home_sel, home_focus, home_tool;   // home_focus 1: the header's tools
+enum { HV_GRID, HV_ROW, HV_COMPACT, HV_CAROUSEL, HV_COVERS, HV_N };
+static const char *view_name(int v) {
+    static const char *pt[HV_N] = {"Grade", "Fileira", "Compacta", "Carrossel", "Capas"}, *en[HV_N] = {"Grid", "Row", "Compact", "Carousel", "Covers"};
+    return ui_lang ? en[v % HV_N] : pt[v % HV_N];
 }
-static void lib_carousel(void) {
-    int n = lib_n(), s = lib_sel;
-    if (s < ngames) lib_backdrop(&games[s]);
-    header(0);
-    int cy = 470, big = 440, small = 260, gap = 40;
-    for (int d = -3; d <= 3; d++) {
-        int i = s + d; if (i < 0 || i >= n) continue;
-        int sz = d ? small : big;
-        int cx = DW / 2 + (d == 0 ? 0 : (d > 0 ? 1 : -1) * (big / 2 + gap + small / 2 + (abs(d) - 1) * (small + gap)));
-        int x = cx - sz / 2, y = cy - sz / 2;
-        if (i == ngames) { add_tile(x, y, sz, sz, d == 0); continue; }
-        if (d == 0) { rrect(x - 10, y - 10, sz + 20, sz + 20, 26, U_ACC); }
-        draw_cover(games[i].tid, games[i].dir, games[i].name, x, y, sz, sz, d ? 150 : 255);
+static int det_queued(const det_t *d) { return d->sel || (bld.active && !strcmp(d->app, qapp)); }
+static int det_cmp(const void *a, const void *b) { const hent_t *x = a, *y = b; return strcasecmp(det[x->di].name, det[y->di].name); }
+static const int FILT_KIND[5] = {-1, HK_BUILDING, HK_READY, HK_NEED, HK_NOSUP};
+static void home_list(void) {
+    static int once;
+    nhall = 0; memset(hcount, 0, sizeof hcount);
+    for (int i = 0; i < ndet; i++) if (!det[i].done && det_queued(&det[i])) hall[nhall++] = (hent_t){HK_BUILDING, -1, i};
+    for (int i = 0; i < ngames; i++) hall[nhall++] = (hent_t){HK_READY, i, -1};
+    int s0 = nhall;
+    for (int i = 0; i < ndet; i++) if (!det[i].done && !det_queued(&det[i]) && det[i].prof) hall[nhall++] = (hent_t){HK_NEED, -1, i};
+    qsort(hall + s0, nhall - s0, sizeof *hall, det_cmp); s0 = nhall;
+    for (int i = 0; i < ndet; i++) if (!det[i].done && !det_queued(&det[i]) && !det[i].prof) hall[nhall++] = (hent_t){HK_NOSUP, -1, i};
+    qsort(hall + s0, nhall - s0, sizeof *hall, det_cmp);
+    for (int i = 0; i < nhall; i++) hcount[hall[i].kind]++;
+    if (home_filter && !hcount[FILT_KIND[home_filter]]) home_filter = 0;   // a tab that emptied
+    nhv = 0;
+    for (int i = 0; i < nhall; i++) if (!home_filter || hall[i].kind == FILT_KIND[home_filter]) hv[nhv++] = hall[i];
+    if (!once && nhv) { once = 1; for (int i = 0; i < nhv; i++) if (hv[i].kind == HK_READY && hv[i].gi == lib_sel) { home_sel = i; break; } }
+    if (home_sel >= nhv) home_sel = nhv - 1;
+    if (home_sel < 0) home_sel = 0;
+}
+static int home_tabs(int *ids) {   // the tabs shown: none when one state has every game
+    int states = 0; for (int k = 0; k < 4; k++) if (hcount[k]) states++;
+    if (states <= 1) return 0;
+    int n = 0; ids[n++] = 0;
+    for (int f = 1; f < 5; f++) if (hcount[FILT_KIND[f]]) ids[n++] = f;
+    return n;
+}
+static const char *tab_name(int f) {
+    static const char *pt[5] = {"Todos", "Construindo", "Prontos", "Precisa de build", "Ainda sem suporte"}, *en[5] = {"All", "Building", "Ready", "Build needed", "Not supported yet"};
+    return ui_lang ? en[f] : pt[f];
+}
+static const char *ent_tid(const hent_t *e) { return e->gi >= 0 ? games[e->gi].tid : det[e->di].tid; }
+static const char *ent_dir(const hent_t *e) { return e->gi >= 0 ? games[e->gi].dir : ""; }
+static void ent_title(const hent_t *e, char *o, size_t n) { pretty_name(e->gi >= 0 ? games[e->gi].name : det[e->di].name, o, n); }
+static int ent_place(const hent_t *e) {   // its place in the build queue (1 = building now)
+    if (e->di < 0) return 0;
+    if (bld.active && !strcmp(det[e->di].app, qapp)) return 1;
+    int p = 1 + (bld.active ? 1 : 0); for (int i = 0; i < ndet; i++) if (det[i].sel && det[i].sel < det[e->di].sel && !(bld.active && !strcmp(det[i].app, qapp))) p++;
+    return p;
+}
+// the state in words, as the card under a cover says it
+static void ent_state(const hent_t *e, char *o, size_t n, SDL_Color *c) {
+    switch (e->kind) {
+        case HK_BUILDING: { int pl = ent_place(e);
+            if (pl == 1) { snprintf(o, n, "%s · %d %%", L("Construindo", "Building"), prog.pct > 0 ? prog.pct : 0); *c = U_BANANA; }
+            else { snprintf(o, n, L("Na fila · %dº", "Queued · #%d"), pl); *c = U_DIM; } return; }
+        case HK_NEED: snprintf(o, n, "%s", L("Precisa de build", "Build needed")); *c = U_DIM; return;
+        case HK_NOSUP: snprintf(o, n, "%s", L("Ainda sem suporte", "Not supported yet")); *c = U_FAINT; return;
     }
-    if (s < ngames) {
-        game_t *g = &games[s];
-        char t[256], v[120], st[80]; SDL_Color sc;
-        pretty_name(g->name, t, sizeof t); version_text(version_of(g->name), v, sizeof v); status_of(g, st, sizeof st, &sc);
-        text_center(DW / 2, cy + big / 2 + 40, F_TITLE, t, U_TEXT);
-        char line[300]; snprintf(line, sizeof line, "%s  ·  %s", v, g->tid);
-        int lw = text_w(F_SMALL, line), sw = text_w(F_SMALL, st) + 40;
-        int lx = DW / 2 - (lw + 24 + sw) / 2;
-        text(lx, cy + big / 2 + 112, F_SMALL, line, U_DIM, 0);
-        rrect(lx + lw + 24, cy + big / 2 + 106, sw, 38, 19, (SDL_Color){sc.r / 4, sc.g / 4, sc.b / 4, 255});
-        text(lx + lw + 44, cy + big / 2 + 112, F_SMALL, st, sc, 0);
-    } else {
-        text_center(DW / 2, cy + big / 2 + 40, F_TITLE, ngames ? L("Instalar mais jogos", "Install more games") : L("Nenhum jogo instalado ainda", "No games installed yet"), U_TEXT);
-        text_center(DW / 2, cy + big / 2 + 112, F_SMALL, L("Escolha os jogos da sua pasta e o Peanuts prepara cada um", "Pick games from your folder and Peanuts prepares each one"), U_DIM);
-    }
-    // the position: one dot a game
-    int dots = n > 24 ? 24 : n, dx = DW / 2 - dots * 11;
-    for (int i = 0; i < dots; i++) circle(dx + i * 22 + 11, cy + big / 2 + 182, i == (s * dots / (n ? n : 1)) ? 6 : 4, i == (s * dots / (n ? n : 1)) ? U_ACC : U_FAINT);
+    status_of(&games[e->gi], o, n, c);
 }
-// ---------- library: grid
-static void lib_grid(void) {
-    header(0);
-    int cols = 6, sz = 250, gx = 34, gy = 96, x0 = (DW - (cols * sz + (cols - 1) * gx)) / 2, y0 = 150;
-    int n = lib_n(), rows_vis = 3, row = lib_sel / cols, top = row - rows_vis + 1; if (top < 0) top = 0;
-    for (int i = top * cols; i < n && i < (top + rows_vis) * cols; i++) {
-        int c = i % cols, r = i / cols - top, x = x0 + c * (sz + gx), y = y0 + r * (sz + gy);
-        int on = i == lib_sel;
-        if (i == ngames) { add_tile(x, y, sz, sz, on); continue; }
-        if (on) rrect(x - 8, y - 8, sz + 16, sz + 16, 22, U_ACC);
-        draw_cover(games[i].tid, games[i].dir, games[i].name, x, y, sz, sz, 255);
-        char t[256]; pretty_name(games[i].name, t, sizeof t);
-        text(x, y + sz + 14, F_SMALL, t, on ? U_TEXT : U_DIM, sz);
-        char st[80]; SDL_Color sc; status_of(&games[i], st, sizeof st, &sc);
-        circle(x + 6, y + sz + 62, 5, sc); text(x + 20, y + sz + 50, F_TINY, st, U_FAINT, sz - 20);
+// round off a cover's corners against what is behind it
+static void cover_round(int x, int y, int w, int h, int r, SDL_Color bg) {
+    sdl.SetRenderDrawColor(ren, bg.r, bg.g, bg.b, 255);
+    for (int i = 0; i < r; i++) {
+        double dy = r - i - 0.5; int dx = (int)(r - sqrt((double)r * r - dy * dy) + 0.5);
+        if (dx <= 0) continue;
+        SDL_Rect q[4] = {{x, y + i, dx, 1}, {x + w - dx, y + i, dx, 1}, {x, y + h - 1 - i, dx, 1}, {x + w - dx, y + h - 1 - i, dx, 1}};
+        for (int k = 0; k < 4; k++) sdl.RenderFillRect(ren, &q[k]);
     }
 }
-// ---------- library: list with details
-static void lib_list(void) {
-    header(0);
-    int x = 70, y = 140, w = 1080, rh = 118, n = lib_n(), vis = 7, top = lib_sel - vis + 1; if (top < 0) top = 0;
-    for (int i = top; i < n && i < top + vis; i++) {
-        int ry = y + (i - top) * rh, on = i == lib_sel;
-        rrect(x, ry, w, rh - 14, 18, on ? U_SEL : U_CARD);
-        if (i == ngames) {
-            circle(x + 56, ry + 52, 30, U_CARD2); fill(x + 42, ry + 49, 28, 6, U_TEXT); fill(x + 53, ry + 38, 6, 28, U_TEXT);
-            text(x + 120, ry + 32, F_ROW, L("Instalar jogos", "Install games"), U_TEXT, 0); continue;
+// the small icons of the marks and tools
+static void ico_check(int cx, int cy, int s, SDL_Color c) { check_mark_c(cx - s / 2, cy - s / 2, s, c); }
+static void ico_tool(int cx, int cy, int s, SDL_Color c) {   // a wrench
+    sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, 255);
+    for (int t = -2; t <= 2; t++) sdl.RenderDrawLine(ren, cx - s / 2 + t, cy + s / 2, cx + s / 6 + t, cy - s / 6);
+    circle(cx + s / 4, cy - s / 4, s / 4, c);
+}
+static void ico_arrow(int cx, int cy, int s, SDL_Color c) {
+    fill(cx - 2, cy - s / 2 + 4, 5, s - 4, c);
+    sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, 255);
+    for (int t = 0; t < s / 3; t++) sdl.RenderDrawLine(ren, cx - t, cy - s / 2 + t + 2, cx + t, cy - s / 2 + t + 2);
+}
+static void ico_hammer(int cx, int cy, int s, SDL_Color c) { fill(cx - s / 2, cy - s / 2, s, s / 3, c); fill(cx - s / 8, cy - s / 6, s / 4, s * 2 / 3, c); }
+static void ico_hourglass(int cx, int cy, int s, SDL_Color c) {
+    sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, 255);
+    for (int t = 0; t < s / 2; t++) { int w = s / 2 - t; sdl.RenderDrawLine(ren, cx - w, cy - s / 2 + t, cx + w, cy - s / 2 + t); sdl.RenderDrawLine(ren, cx - w, cy + s / 2 - t, cx + w, cy + s / 2 - t); }
+}
+// a cover with its mark (and its tape), on the colour behind it
+static void ent_cover(const hent_t *e, int x, int y, int sz, SDL_Color behind, int focused) {
+    char t[256]; ent_title(e, t, sizeof t);
+    int rad = sz / 11;
+    if (focused) rrect(x - 7, y - 7, sz + 14, sz + 14, rad + 7, U_BANANA);
+    draw_cover(ent_tid(e), ent_dir(e), t, x, y, sz, sz, e->kind == HK_NOSUP ? 120 : 255);
+    cover_round(x, y, sz, sz, rad, focused ? U_BANANA : behind);
+    if (focused) cover_round(x - 7, y - 7, sz + 14, sz + 14, rad + 7, behind);
+    int mr = sz * 12 / 150; if (mr < 10) mr = 10;   // the mark: 24 dp on a cover of 150 dp
+    int mx = x + sz - mr - sz / 20, my = y + mr + sz / 20;
+    if (e->kind == HK_NOSUP) {   // the tape
+        int th = sz / 7 > 22 ? sz / 7 : 22, ty = y + sz / 2 - th / 2;
+        fill(x, ty, sz, th, U_DIM);
+        text_center(x + sz / 2, ty + th / 2 - (sz > 200 ? 14 : 11), sz > 200 ? F_SMALL : F_TINY, L("SEM SUPORTE", "NO SUPPORT"), U_BG);
+        return;
+    }
+    if (e->kind == HK_BUILDING) {
+        int pl = ent_place(e);
+        if (pl == 1) {   // the yellow pill, growing to the left: the hammer and the percent, filling from the left
+            char pc[16]; snprintf(pc, sizeof pc, "%d%%", prog.pct > 0 ? prog.pct : 0);
+            int pw = mr * 2 + 14 + text_w(F_TINY, pc), px = mx + mr - pw;
+            rrect(px, my - mr, pw, mr * 2, mr, mixc(U_BANANA, U_CARD, 35));
+            rrect(px, my - mr, pw * (prog.pct > 0 ? prog.pct : 0) / 100 > mr * 2 ? pw * (prog.pct > 0 ? prog.pct : 0) / 100 : mr * 2, mr * 2, mr, U_BANANA);
+            ico_hammer(px + mr, my, mr, U_ONBAN);
+            text(px + mr * 2 + 4, my - 11, F_TINY, pc, U_ONBAN, 0);
+        } else {
+            char pc[16]; snprintf(pc, sizeof pc, "#%d", pl);
+            int pw = mr * 2 + 10 + text_w(F_TINY, pc), px = mx + mr - pw;
+            rrect(px, my - mr, pw, mr * 2, mr, mixc(U_BANANA, U_BG, 45));
+            ico_hourglass(px + mr, my, mr, U_ONBAN);
+            text(px + mr * 2, my - 11, F_TINY, pc, U_ONBAN, 0);
         }
-        draw_cover(games[i].tid, games[i].dir, games[i].name, x + 12, ry + 10, 84, 84, 255);
-        char t[256], v[120], st[80]; SDL_Color sc;
-        pretty_name(games[i].name, t, sizeof t); version_text(version_of(games[i].name), v, sizeof v); status_of(&games[i], st, sizeof st, &sc);
-        text(x + 120, ry + 14, F_ROW, t, U_TEXT, w - 360);
-        text(x + 120, ry + 58, F_SMALL, v, U_DIM, w - 360);
-        circle(x + w - 200, ry + 52, 6, sc); text(x + w - 184, ry + 38, F_SMALL, st, sc, 170);
+        return;
     }
-    // the details of the selected game
-    int px = x + w + 40, pw = DW - px - 70;
-    rrect(px, y, pw, DH - y - 120, 24, U_CARD);
-    if (lib_sel < ngames) {
-        game_t *g = &games[lib_sel];
-        int cs = pw - 120; if (cs > 420) cs = 420;
-        draw_cover(g->tid, g->dir, g->name, px + (pw - cs) / 2, y + 40, cs, cs, 255);
-        char t[256], v[120]; pretty_name(g->name, t, sizeof t); version_text(version_of(g->name), v, sizeof v);
-        int ty = y + 60 + cs;
-        text(px + 40, ty, F_BIG, t, U_TEXT, pw - 80);
-        text(px + 40, ty + 56, F_SMALL, v, U_DIM, pw - 80);
-        text(px + 40, ty + 92, F_SMALL, g->tid, U_FAINT, pw - 80);
-        text(px + 40, ty + 128, F_TINY, g->dir, U_FAINT, pw - 80);
-    } else {
-        text(px + 40, y + 60, F_BIG, L("Instalar jogos", "Install games"), U_TEXT, pw - 80);
-        text(px + 40, y + 120, F_SMALL, L("Os jogos da sua pasta, com capa,", "The games in your folder, with covers,"), U_DIM, pw - 80);
-        text(px + 40, y + 156, F_SMALL, L("updates e DLCs encontrados.", "updates and DLC found."), U_DIM, pw - 80);
+    if (e->kind == HK_NEED) { circle(mx, my, mr, U_CARD2); ico_tool(mx, my, mr, U_TEXT); return; }
+    const game_t *g = &games[e->gi];
+    int sb = g->dir[0] ? stale_bits(g->dir) : 0;
+    if (!g->playable) { circle(mx, my, mr, U_BAD); fill(mx - mr / 2, my - mr / 2, mr, mr, U_BG); return; }   // a build that stopped: a square
+    if (sb & (ST_CODE | ST_SHADERS | ST_HOST_MUST)) { circle(mx, my, mr, U_BANANA); ico_arrow(mx, my, mr, U_ONBAN); return; }
+    circle(mx, my, mr, U_OK); ico_check(mx, my, mr, U_ONLEAF);
+}
+// the header: the peanut and the name, the tools at the right, the tabs under them
+enum { HT_SORT, HT_VIEW, HT_BUILDALL, HT_BUILDS, HT_SETTINGS, HT_N };
+static void tool_icon(int k, int cx, int cy, SDL_Color c) {
+    switch (k) {
+        case HT_SORT: fill(cx - 14, cy - 11, 28, 4, c); fill(cx - 14, cy - 2, 20, 4, c); fill(cx - 14, cy + 7, 12, 4, c); break;
+        case HT_VIEW: for (int i = 0; i < 4; i++) rrect(cx - 12 + (i % 2) * 14, cy - 12 + (i / 2) * 14, 11, 11, 3, c); break;
+        case HT_BUILDALL: ico_hammer(cx, cy, 26, c); break;
+        case HT_BUILDS: fill(cx - 2, cy - 13, 5, 16, c); { sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, 255); for (int t = 0; t < 8; t++) sdl.RenderDrawLine(ren, cx - 8 + t, cy - 1 + t, cx + 8 - t, cy - 1 + t); }
+                        fill(cx - 13, cy + 9, 26, 4, c); break;
+        case HT_SETTINGS: tab_icon(2, cx, cy, c); break;
     }
 }
-static void scr_lib(void) {
+static const char *tool_name(int k) {
+    switch (k) {
+        case HT_SORT: return L("Ordenar", "Sort");
+        case HT_VIEW: return L("Vista", "View");
+        case HT_BUILDALL: return L("Construir todos", "Build all");
+        case HT_BUILDS: return L("Builds", "Builds");
+        default: return L("Configurações", "Settings");
+    }
+}
+static void home_header(void) {
+    fill(0, 0, DW, 190, U_BG);
+    rrect(56, 24, 76, 76, 38, U_CARD2); peanut(94, 62, 26, U_BANANA, U_WARN);
+    text(152, 26, F_BIG, "Peanuts Native", U_TEXT, 0);
+    text(154, 74, F_TINY, "Linux · ArmadaOS / Pocknix", U_DIM, 0);
+    int bx = DW - 70 - HT_N * 84 + 12;
+    for (int k = 0; k < HT_N; k++) {
+        int cx = bx + k * 84 + 30, on = home_focus == 1 && home_tool == k;
+        circle(cx, 62, 32, on ? U_BANANA : U_CARD2);
+        tool_icon(k, cx, 62, on ? U_ONBAN : U_TEXT);
+        if (k == HT_BUILDS && bld.active) { circle(cx + 24, 38, 9, U_BANANA); }
+        if (on) { const char *nm = tool_name(k); int w = text_w(F_TINY, nm) + 24; rrect(cx - w / 2, 104, w, 32, 16, U_CARD); text_center(cx, 110, F_TINY, nm, U_TEXT); }
+    }
+    build_chip(bx - 24, 62);
+    int ids[5], nt = home_tabs(ids);
+    if (nt) {
+        int x = 70, y = 138;
+        glyph(x, y + 18, "LB"); x += 58;
+        for (int i = 0; i < nt; i++) {
+            char nm[80]; snprintf(nm, sizeof nm, "%s  %d", tab_name(ids[i]), ids[i] ? hcount[FILT_KIND[ids[i]]] : nhall);
+            int on = ids[i] == home_filter, w = text_w(F_ROW, nm);
+            text(x, y, F_ROW, nm, on ? U_TEXT : U_DIM, 0);
+            if (on) rrect(x, y + 44, w, 5, 2, U_ACC);
+            x += w + 44;
+        }
+        glyph(x - 18, y + 18, "RB");
+    }
+}
+// the views
+static void home_empty(void) {
+    int cy = DH / 2 - 40;
+    circle(DW / 2, cy - 60, 70, U_CARD2); peanut(DW / 2, cy - 60, 40, U_BANANA, U_WARN);
+    text_center(DW / 2, cy + 40, F_BIG, L("Nenhum jogo ainda", "No games yet"), U_TEXT);
+    text_center(DW / 2, cy + 100, F_SMALL, L("Ponha os seus .nsp / .xci na pasta dos jogos (Configurações › Biblioteca).", "Put your .nsp / .xci in the games folder (Settings › Library)."), U_DIM);
+}
+static void ent_sub(const hent_t *e, char *o, size_t n) {   // the line under a large cover: the state, the play time
+    char st[120]; SDL_Color c; ent_state(e, st, sizeof st, &c);
+    const playt_t *pt = e->gi >= 0 && games[e->gi].dir[0] ? play_time(games[e->gi].dir) : NULL;
+    if (pt && pt->runs) { char du[60], wh[60]; fmt_dur(pt->total, du, sizeof du); fmt_when(pt->last, wh, sizeof wh); snprintf(o, n, "%s  ·  %s  ·  %s", st, du, wh); }
+    else snprintf(o, n, "%s", st);
+}
+static void view_grid(int covers) {
+    int cols = covers ? 9 : 6, sz = covers ? 178 : 246, gx = covers ? 22 : 40, gy = covers ? 24 : 108;
+    int x0 = (DW - (cols * sz + (cols - 1) * gx)) / 2, y0 = 214;
+    int rows_vis = covers ? 4 : 3, row = home_sel / cols, top = row - rows_vis + 1; if (top < 0) top = 0;
+    if (covers) { int ovr = (y0 + rows_vis * (sz + gy)) - (DH - 150); if (ovr > 0) rows_vis--; top = row - rows_vis + 1; if (top < 0) top = 0; }
+    for (int i = top * cols; i < nhv && i < (top + rows_vis) * cols; i++) {
+        int c = i % cols, r = i / cols - top, x = x0 + c * (sz + gx), y = y0 + r * (sz + gy), on = home_focus == 0 && i == home_sel;
+        ent_cover(&hv[i], x, y, sz, U_BG, on);
+        if (covers) continue;
+        char t[256], st[120]; SDL_Color sc; ent_title(&hv[i], t, sizeof t); ent_state(&hv[i], st, sizeof st, &sc);
+        text(x, y + sz + 16, F_SMALL, t, on ? U_TEXT : U_DIM, sz);
+        text(x, y + sz + 54, F_TINY, st, sc, sz);
+    }
+    if (covers && nhv) {   // the slim bar that names the chosen game (the covers carry no names)
+        char t[256], sub[300]; ent_title(&hv[home_sel], t, sizeof t); ent_sub(&hv[home_sel], sub, sizeof sub);
+        int w = text_w(F_ROW, t) + text_w(F_SMALL, sub) + 110, x = (DW - w) / 2;
+        rrect(x, DH - 160, w, 58, 29, U_CARD);
+        text(x + 34, DH - 151, F_ROW, t, U_TEXT, 0);
+        text(x + 34 + text_w(F_ROW, t) + 40, DH - 144, F_SMALL, sub, U_DIM, 0);
+    }
+}
+static void view_row(void) {   // the chosen one large at the left, the row of covers beside it
+    if (!nhv) return;
+    hent_t *e = &hv[home_sel];
+    int bs = 460, bx = 90, by = 230;
+    ent_cover(e, bx, by, bs, U_BG, home_focus == 0);
+    char t[256], sub[300]; ent_title(e, t, sizeof t); ent_sub(e, sub, sizeof sub);
+    text(bx, by + bs + 34, F_BIG, t, U_TEXT, DW - 200);
+    text(bx, by + bs + 90, F_SMALL, sub, U_DIM, DW - 200);
+    int sz = 230, gap = 34, sx = bx + bs + 70;
+    for (int k = 1; k <= 5 && home_sel + k < nhv; k++) ent_cover(&hv[home_sel + k], sx + (k - 1) * (sz + gap), by + bs - sz, sz, U_BG, 0);
+}
+static void view_compact(void) {
+    int x = 70, y = 214, w = DW - 140, rh = 104, vis = (DH - 120 - y) / rh, top = home_sel - vis + 1; if (top < 0) top = 0;
+    for (int i = top; i < nhv && i < top + vis; i++) {
+        int ry = y + (i - top) * rh, on = home_focus == 0 && i == home_sel;
+        rrect(x, ry, w, rh - 12, 20, on ? U_SEL : U_CARD);
+        draw_cover(ent_tid(&hv[i]), ent_dir(&hv[i]), "", x + 12, ry + 10, 72, 72, hv[i].kind == HK_NOSUP ? 120 : 255);
+        cover_round(x + 12, ry + 10, 72, 72, 10, on ? U_CARD2 : U_CARD);
+        char t[256], st[120]; SDL_Color sc; ent_title(&hv[i], t, sizeof t); ent_state(&hv[i], st, sizeof st, &sc);
+        text(x + 110, ry + 12, F_ROW, t, U_TEXT, w - 600);
+        circle(x + 118, ry + 64, 6, sc); text(x + 134, ry + 50, F_SMALL, st, sc, w - 600);
+        const playt_t *pt = hv[i].gi >= 0 && games[hv[i].gi].dir[0] ? play_time(games[hv[i].gi].dir) : NULL;
+        if (pt && pt->runs) {
+            char du[60], wh[60]; fmt_dur(pt->total, du, sizeof du); fmt_when(pt->last, wh, sizeof wh);
+            text_right(x + w - 30, ry + 16, F_SMALL, du, U_TEXT); text_right(x + w - 30, ry + 52, F_TINY, wh, U_DIM);
+        }
+    }
+}
+static void view_carousel(void) {
+    if (!nhv) return;
+    int s = home_sel, cy = 520, big = 440, small = 250, gap = 44;
+    for (int d = -3; d <= 3; d++) {
+        int i = s + d; if (i < 0 || i >= nhv || !d) continue;
+        int cx = DW / 2 + (d > 0 ? 1 : -1) * (big / 2 + gap + small / 2 + (abs(d) - 1) * (small + gap));
+        ent_cover(&hv[i], cx - small / 2, cy - small / 2, small, U_BG, 0);
+    }
+    ent_cover(&hv[s], DW / 2 - big / 2, cy - big / 2, big, U_BG, home_focus == 0);
+    char t[256], sub[300]; ent_title(&hv[s], t, sizeof t); ent_sub(&hv[s], sub, sizeof sub);
+    text_center(DW / 2, cy + big / 2 + 34, F_TITLE, t, U_TEXT);
+    text_center(DW / 2, cy + big / 2 + 104, F_SMALL, sub, U_DIM);
+}
+static void a_scr_lib(void) {
     fill(0, 0, DW, DH, U_BG);
-    if (lib_sel >= lib_n()) lib_sel = lib_n() - 1;
-    if (lib_sel < 0) lib_sel = 0;
-    if (lib_view == 0) lib_carousel(); else if (lib_view == 1) lib_grid(); else lib_list();
-    char vy[80]; snprintf(vy, sizeof vy, "%s", L("Mudar vista", "Change view"));
-    if (lib_sel < ngames) { const char *h[] = {"A", L("Jogar", "Play"), "X", L("Opções do jogo", "Game options"), "Y", vy, "Start", L("Todos na Steam", "All to Steam"), "B", L("Sair", "Quit"), ""}; hints(h); }
-    else { const char *h[] = {"A", L("Instalar jogos", "Install games"), "Y", vy, "B", L("Sair", "Quit"), ""}; hints(h); }
+    home_list();
+    if (lib_view < 0 || lib_view >= HV_N) lib_view = 0;
+    if (!nhall) home_empty();
+    else if (lib_view == HV_GRID) view_grid(0);
+    else if (lib_view == HV_ROW) view_row();
+    else if (lib_view == HV_COMPACT) view_compact();
+    else if (lib_view == HV_CAROUSEL) view_carousel();
+    else view_grid(1);
+    home_header();
+    const hent_t *e = nhv && home_focus == 0 ? &hv[home_sel] : NULL;
+    if (home_focus == 1) { const char *h[] = {"A", tool_name(home_tool), "B", L("Voltar aos jogos", "Back to the games"), ""}; hints(h); }
+    else if (e && e->kind == HK_READY) { const char *h[] = {"A", L("Jogar", "Play"), "Y", L("Gerenciar", "Manage"), "X", L("Configurações", "Settings"), "LB RB", L("Filtros", "Filters"), ""}; hints(h); }
+    else if (e) { const char *h[] = {"A", e->kind == HK_BUILDING ? L("Ver o build", "See the build") : L("Abrir", "Open"), "Y", L("Gerenciar", "Manage"), "X", L("Configurações", "Settings"), "LB RB", L("Filtros", "Filters"), ""}; hints(h); }
+    else { const char *h[] = {"X", L("Configurações", "Settings"), "B", L("Sair", "Quit"), ""}; hints(h); }
 }
 // Start on the library: every game with a folder of its own goes into Steam as a shortcut, the ones already there are left as they are
 static int steam_has(const game_t *g); static int steam_add(const game_t *g, char *err, size_t en);   // steam.c, further down
@@ -410,28 +852,66 @@ static void steam_all(void) {
     else snprintf(q, sizeof q, "%s %d %s", L("Adicionar", "Add"), n, L("jogo(s) à Steam?", "game(s) to Steam?"));
     ask(q, steam_all_yes);
 }
-static void lib_handle(void) {
-    if (press_start() && ngames) { steam_all(); return; }
-    int n = lib_n();
-    if (lib_view == 1) {
-        if (edge_left() && lib_sel > 0) lib_sel--;
-        if (edge_right() && lib_sel < n - 1) lib_sel++;
-        if (edge_up() && lib_sel >= 6) lib_sel -= 6;
-        if (edge_down()) { lib_sel += 6; if (lib_sel > n - 1) lib_sel = n - 1; }
-    } else if (lib_view == 0) {
-        if (edge_left() && lib_sel > 0) lib_sel--;
-        if (edge_right() && lib_sel < n - 1) lib_sel++;
-    } else {
-        if (edge_up() && lib_sel > 0) lib_sel--;
-        if (edge_down() && lib_sel < n - 1) lib_sel++;
+static void game_open(int gi, int area);   // the game's page (further down)
+static void det_open(int di);                // the page of a game that is not built yet
+static void build_all(void) {
+    int n = 0;
+    for (int i = 0; i < ndet; i++) if (!det[i].done && !det[i].sel && det_ok(&det[i])) { queue_mark(i, 1); n++; }
+    if (!n) { say(L("Nenhum jogo para construir", "No game to build")); return; }
+    if (!bld.active && !qactive) queue_start();
+    char m[120]; snprintf(m, sizeof m, L("%d jogo(s) na fila de build", "%d game(s) in the build queue"), n); say_ok(m);
+}
+static void home_tool_do(int k) {
+    switch (k) {
+        case HT_SORT: lib_order = (lib_order + 1) % 4; save_config(); scan_library(); { char m[120]; snprintf(m, sizeof m, "%s: %s", L("Ordem", "Order"), order_name(lib_order)); say(m); } break;
+        case HT_VIEW: lib_view = (lib_view + 1) % HV_N; save_config(); cache_clear(); say(view_name(lib_view)); break;
+        case HT_BUILDALL: build_all(); break;
+        case HT_BUILDS: go(SCR_INSTALL); break;
+        case HT_SETTINGS: go(SCR_SETTINGS); break;
     }
-    if (press_y()) { lib_view = (lib_view + 1) % 3; save_config(); cache_clear(); }
+}
+static void a_lib_handle(void) {
+    home_list();
+    int ids[5], nt = home_tabs(ids);
+    if (nt && (press_lb() || press_rb())) {
+        int k = 0; for (int i = 0; i < nt; i++) if (ids[i] == home_filter) k = i;
+        k = (k + (press_rb() ? 1 : nt - 1)) % nt; home_filter = ids[k]; home_sel = 0; cache_clear(); return;
+    }
+    if (press_sel()) { home_tool_do(HT_VIEW); return; }
+    if (press_start()) { go(SCR_INSTALL); return; }
+    if (press_x()) { go(SCR_SETTINGS); return; }
+    if (home_focus == 1) {
+        if (edge_left() && home_tool > 0) home_tool--;
+        if (edge_right() && home_tool < HT_N - 1) home_tool++;
+        if (edge_down() || press_b()) { home_focus = 0; return; }
+        if (press_a()) home_tool_do(home_tool);
+        return;
+    }
     if (press_b()) { ask_quit(); return; }
-    if (press_a()) {
-        if (lib_sel >= ngames) { go(SCR_INSTALL); return; }
-        cache_clear(); play_game(&games[lib_sel]); scan_library();
+    int cols = lib_view == HV_GRID ? 6 : lib_view == HV_COVERS ? 9 : 1;
+    if (lib_view == HV_COMPACT) {
+        if (edge_up()) { if (home_sel > 0) home_sel--; else home_focus = 1; }
+        if (edge_down() && home_sel < nhv - 1) home_sel++;
+    } else if (lib_view == HV_ROW || lib_view == HV_CAROUSEL) {
+        if (edge_left() && home_sel > 0) home_sel--;
+        if (edge_right() && home_sel < nhv - 1) home_sel++;
+        if (edge_up()) home_focus = 1;
+    } else {
+        if (edge_left() && home_sel > 0) home_sel--;
+        if (edge_right() && home_sel < nhv - 1) home_sel++;
+        if (edge_up()) { if (home_sel >= cols) home_sel -= cols; else home_focus = 1; }
+        if (edge_down() && home_sel + cols < nhv) home_sel += cols;
+        else if (edge_down() && home_sel / cols < (nhv - 1) / cols) home_sel = nhv - 1;
     }
-    if (press_x() && lib_sel < ngames) { cur_game = lib_sel; game_sel = 0; go(SCR_GAME); }
+    if (!nhv) { if (edge_up()) home_focus = 1; return; }
+    hent_t *e = &hv[home_sel];
+    if (press_a()) {
+        if (e->kind == HK_READY) { lib_sel = e->gi; cache_clear(); play_game(&games[e->gi]); scan_library(); }
+        else if (e->kind == HK_BUILDING) go(SCR_INSTALL);
+        else det_open(e->di);
+        return;
+    }
+    if (press_y()) { if (e->kind == HK_READY) game_open(e->gi, -1); else det_open(e->di); }
 }
 
 // ---------- install
@@ -486,6 +966,73 @@ static int inst_panel_ok(int r) {   // which panel rows exist now
     if (r == IP_FORCE) return d && d->prof && !det_ok(d);
     if (r == IP_STOP) return bld.active || qactive;
     return r == IP_GO;
+}
+// the install screen's facts: a small label over its value, on a chip; returns its width
+static int fact_chip(int x, int y, const char *label, const char *value, SDL_Color vc) {
+    int w = (text_w(F_TINY, label) > text_w(F_SMALL, value) ? text_w(F_TINY, label) : text_w(F_SMALL, value)) + 36;
+    rrect(x, y, w, 64, 14, U_CARD2);
+    text(x + 18, y + 6, F_TINY, label, U_FAINT, 0);
+    text(x + 18, y + 30, F_SMALL, value, vc, 0);
+    return w;
+}
+// what a game's files weigh: the base, its update and DLC
+static long long det_bytes(const det_t *d) {
+    long long n = 0; struct stat st;
+    if (!stat(d->path, &st)) n += st.st_size;
+    for (int k = 0; k < d->nadd; k++) if (!stat(d->add[k], &st)) n += st.st_size;
+    return n;
+}
+// ---------- the builds this console made (build_history.tsv beside the config): the Builds page's history and the time estimates
+//   end (epoch) \t title id \t name \t result (1 done, 0 failed, 2 stopped) \t seconds \t host only \t bytes \t why
+typedef struct { long end; char app[14], name[200], err[300]; int result, secs, host_only; long long bytes; } bh_t;
+static bh_t bh[80]; static int nbh; static time_t bh_mt = -1;
+static void bh_path(char *o, size_t n) { if (getenv("NXB_HIST")) { snprintf(o, n, "%s", getenv("NXB_HIST")); return; } snprintf(o, n, "%s", g_config); char *sl = strrchr(o, '/'); if (sl) snprintf(sl + 1, n - (size_t)(sl + 1 - o), "build_history.tsv"); }
+static void bh_load(void) {
+    char p[1300]; bh_path(p, sizeof p);
+    struct stat st; if (stat(p, &st)) { nbh = 0; return; }
+    if (st.st_mtime == bh_mt) return;
+    bh_mt = st.st_mtime; nbh = 0;
+    FILE *f = fopen(p, "r"); if (!f) return;
+    char ln[900];
+    while (fgets(ln, sizeof ln, f)) {
+        ln[strcspn(ln, "\r\n")] = 0;
+        char *c[8] = {0}; int k = 0; char *sv = NULL;
+        for (char *t = strtok_r(ln, "\t", &sv); t && k < 8; t = strtok_r(NULL, "\t", &sv)) c[k++] = t;
+        if (k < 7) continue;
+        bh_t e; memset(&e, 0, sizeof e);
+        e.end = atol(c[0]); snprintf(e.app, sizeof e.app, "%s", c[1]); snprintf(e.name, sizeof e.name, "%s", c[2]); e.result = atoi(c[3]); e.secs = atoi(c[4]);
+        e.host_only = atoi(c[5]); e.bytes = atoll(c[6]); if (k > 7) snprintf(e.err, sizeof e.err, "%s", c[7]);
+        if (nbh == 80) { memmove(bh, bh + 1, sizeof bh[0] * 79); nbh = 79; }
+        bh[nbh++] = e;
+    }
+    fclose(f);
+}
+// a build that ended (nxb.c build_pump): one line more
+static int fail_open; static char fail_app[14], fail_name[256], fail_err[300];   // the card a failed build leaves on the screen
+void hist_record(int ok, int canceled, uint64_t start_ms) {
+    if (!ok && !canceled) {
+        fail_open = 1; snprintf(fail_app, sizeof fail_app, "%s", qapp); snprintf(fail_err, sizeof fail_err, "%s", bld.err); fail_name[0] = 0;
+        for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) pretty_name(det[i].name, fail_name, sizeof fail_name);
+    }
+    char p[1300]; bh_path(p, sizeof p);
+    FILE *f = fopen(p, "a"); if (!f) return;
+    const det_t *d = NULL; for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) d = &det[i];
+    char name[256] = ""; if (d) pretty_name(d->name, name, sizeof name);
+    for (char *c = name; *c; c++) if (*c == '\t') *c = ' ';
+    char why[300]; snprintf(why, sizeof why, "%s", ok || canceled ? "" : bld.err); for (char *c = why; *c; c++) if (*c == '\t' || *c == '\n') *c = ' ';
+    long secs = (long)((sdl.GetTicks() - start_ms) / 1000);
+    fprintf(f, "%ld\t%s\t%s\t%d\t%ld\t%d\t%lld\t%s\n", (long)time(NULL), qapp, name[0] ? name : qapp, canceled ? 2 : ok ? 1 : 0, secs, bld.host_only, d ? det_bytes(d) : 0, why);
+    fclose(f);
+}
+// seconds a build of this game should take here, from the builds that went well (its own first, else by size); -1 without any
+static int build_estimate(const det_t *d, int host_only) {
+    bh_load();
+    for (int i = nbh - 1; i >= 0; i--) if (bh[i].result == 1 && bh[i].host_only == host_only && !strcmp(bh[i].app, d->app)) return bh[i].secs;
+    double sum_s = 0, sum_b = 0; int n = 0;
+    for (int i = 0; i < nbh; i++) if (bh[i].result == 1 && bh[i].host_only == host_only && (host_only || bh[i].bytes > 0)) { sum_s += bh[i].secs; sum_b += (double)bh[i].bytes; n++; }
+    if (!n) return -1;
+    if (host_only) return (int)(sum_s / n);
+    return sum_b > 0 ? (int)(sum_s / sum_b * (double)det_bytes(d)) : -1;
 }
 static void scr_install(void) {
     fill(0, 0, DW, DH, U_BG);
@@ -548,24 +1095,30 @@ static void scr_install(void) {
         char t[600], v[120];
         pretty_name(d->name, t, sizeof t);
         text(px + 30, py + 22, F_ROW, t, U_TEXT, pw - 60);
-        text(px + 30, py + 64, F_TINY, d->tid, U_FAINT, 0);
-        ver_text(d, d->base_ver, v, sizeof v);
-        snprintf(t, sizeof t, "%s  %s", L("Jogo base:", "Base game:"), v); text(px + 30, py + 100, F_SMALL, t, U_TEXT, pw - 60);
-        if (d->upd_ver >= 0) { ver_text(d, d->upd_ver, v, sizeof v); snprintf(t, sizeof t, "%s  %s  %s", L("Update:", "Update:"), v, det_sup(d, 1) ? L("· suportado", "· supported") : L("· não suportado", "· not supported")); }
-        else snprintf(t, sizeof t, "%s  %s", L("Update:", "Update:"), L("nenhum encontrado", "none found"));
-        text(px + 30, py + 136, F_SMALL, t, d->upd_ver >= 0 && !det_sup(d, 1) ? U_WARN : U_TEXT, pw - 60);
-        if (d->ndlc) { snprintf(t, sizeof t, "DLC:  %d", d->ndlc); text(px + 30, py + 172, F_SMALL, t, U_TEXT, pw - 60); }
-        // what the profile builds
-        if (!d->prof) snprintf(t, sizeof t, "%s", L("Perfil: nenhum no repositório (o jogo não tem port)", "Profile: none in the repository (the game has no port)"));
-        else if (!d->nbuild) snprintf(t, sizeof t, "%s", L("Perfil: sem versões declaradas", "Profile: no versions declared"));
-        else {
-            size_t o = (size_t)snprintf(t, sizeof t, "%s", L("O perfil suporta:", "The profile supports:"));
-            for (int k = 0; k < d->nbuild && o < sizeof t; k++) o += (size_t)snprintf(t + o, sizeof t - o, "%s %s (v%d)", k ? "," : "", d->bdisp[k], d->bver[k]);
-        }
-        text_wrap(px + 30, py + 212, F_SMALL, t, U_DIM, pw - 60, 34, 2);
+        text(px + 30, py + 62, F_TINY, d->tid, U_FAINT, 0);
+        // what goes in, at a glance: the base, the update, the DLC
+        int fx = px + 30, fy = py + 98;
+        ver_text(d, d->base_ver, v, sizeof v); fx += fact_chip(fx, fy, L("Base", "Base"), v, U_TEXT) + 10;
+        if (d->upd_ver >= 0) { ver_text(d, d->upd_ver, v, sizeof v); fx += fact_chip(fx, fy, "Update", v, det_sup(d, 1) ? (d->use_upd ? U_OK : U_DIM) : U_WARN) + 10; }
+        else fx += fact_chip(fx, fy, "Update", "—", U_DIM) + 10;
+        snprintf(v, sizeof v, "%d", d->ndlc); fact_chip(fx, fy, "DLC", v, d->ndlc ? U_TEXT : U_DIM);
+        // the size, the room left, the time it takes
+        long long need = det_bytes(d); struct statvfs fs; long long fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0;
+        char a1[40], a2[40], et[80]; size_text(need, a1, sizeof a1); size_text(fr, a2, sizeof a2);
+        snprintf(t, sizeof t, "%s %s  ·  %s %s", L("Tamanho", "Size"), a1, a2, L("livres", "free"));
+        text(px + 30, py + 176, F_SMALL, t, fr > need * 2 ? U_TEXT : U_BAD, pw - 60);
+        int est = build_estimate(d, d->done && (d->need_host || d->host_old)), from_hist = est > 0;
+        if (est > 0) { fmt_eta(est, et, sizeof et); snprintf(t, sizeof t, "%s %s", L("Tempo estimado:", "Estimated time:"), et); }
+        else snprintf(t, sizeof t, "%s %s", L("Tempo estimado:", "Estimated time:"), L("15 a 40 min", "15 to 40 min"));
+        text(px + 30, py + 212, F_SMALL, t, from_hist ? U_TEXT : U_DIM, pw - 60);
+        // can it be built, and what the profile builds
         SDL_Color sc; sup_text(d, t, sizeof t, &sc);
-        text_wrap(px + 30, py + 286, F_SMALL, t, sc, pw - 60, 34, 2);
-        if (d->bringup && det_ok(d)) text(px + 30, py + 322, F_TINY, L("Perfil em testes (bring-up): pode ainda não jogar até o fim.", "Bring-up profile: it may not play through yet."), U_WARN, pw - 60);
+        text_wrap(px + 30, py + 252, F_SMALL, t, sc, pw - 60, 34, 2);
+        if (!d->prof) snprintf(t, sizeof t, "%s", L("Sem perfil no repositório", "No profile in the repository"));
+        else if (!d->nbuild) snprintf(t, sizeof t, "%s", L("Perfil sem versões declaradas", "Profile without versions"));
+        else { size_t o = (size_t)snprintf(t, sizeof t, "%s", L("Perfil:", "Profile:")); for (int k = 0; k < d->nbuild && o < sizeof t; k++) o += (size_t)snprintf(t + o, sizeof t - o, "%s %s", k ? "," : "", d->bdisp[k]); }
+        text(px + 30, py + 314, F_TINY, t, U_FAINT, pw - 60);
+        if (d->bringup && det_ok(d)) text(px + 30, py + 340, F_TINY, L("Perfil em testes: pode não jogar até o fim.", "Bring-up profile: it may not play through."), U_WARN, pw - 60);
         // the options
         int oy = py + 360;
         for (int r = IP_UPD; r <= IP_FORCE; r++) {
@@ -613,9 +1166,9 @@ static void scr_install(void) {
     int running = bld.active || qactive;
     if (!running) {
         int on = inst_focus == 1 && inst_panel == IP_GO;
-        rrect(px, by, pw, bh, 36, on ? (nq ? U_OK : U_SEL) : U_CARD2);
+        rrect(px, by, pw, bh, 36, nq ? U_BANANA : U_CARD2); if (on) rframe(px - 4, by - 4, pw + 8, bh + 8, 40, 3, U_TEXT);
         snprintf(t, sizeof t, "%s (%d)", L("Iniciar fila", "Start the queue"), nq);
-        text_center(px + pw / 2, by + 18, F_ROW, t, on && nq ? (SDL_Color){10, 30, 20, 255} : U_TEXT);
+        text_center(px + pw / 2, by + 18, F_ROW, t, nq ? U_ONBAN : U_TEXT);
     } else {
         int bw = (pw - 16) / 2;
         int on0 = inst_focus == 1 && inst_panel == IP_GO, on1 = inst_focus == 1 && inst_panel == IP_STOP;
@@ -627,9 +1180,9 @@ static void scr_install(void) {
     if (inst_focus == 0) {
         const det_t *d = inst_cur >= 0 ? &det[inst_cur] : NULL;
         const char *h[] = {"A", d && d->sel ? L("Tirar da fila", "Remove from the queue") : L("Pôr na fila", "Add to the queue"), "X", L("Fila: todos os suportados", "Queue every supported game"),
-                           "Y", L("Procurar de novo", "Rescan"), "LT RT", L("Filtro", "Filter"), "›", L("Detalhes e fila", "Details and queue"), "B", L("Biblioteca", "Library"), ""};
+                           "Y", L("Procurar de novo", "Rescan"), "LT RT", L("Filtro", "Filter"), "›", L("Detalhes e fila", "Details and queue"), "B", L("Início", "Home"), ""};
         hints(h);
-    } else { const char *h[] = {"A", L("Escolher", "Choose"), "‹", L("Lista", "List"), "B", L("Biblioteca", "Library"), ""}; hints(h); }
+    } else { const char *h[] = {"A", L("Escolher", "Choose"), "‹", L("Lista", "List"), "B", L("Início", "Home"), ""}; hints(h); }
 }
 // the row of the game building now, -1 when none
 static int inst_current(void) {
@@ -641,7 +1194,7 @@ static int inst_current(void) {
 static void queue_all_toggle(void) {
     int cur = inst_current(), all = 1, any = 0;
     for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force)) { any = 1; if (!det[i].sel) all = 0; }
-    if (!any) { say(L("Nenhum jogo suportado para pôr na fila", "No supported game to queue")); return; }
+    if (!any) { say_warn(L("Nenhum jogo suportado para pôr na fila", "No supported game to queue")); return; }
     for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force)) queue_mark(i, !all);
     say(all ? L("Fila esvaziada", "Queue cleared") : L("Todos os jogos suportados na fila", "Every supported game queued"));
 }
@@ -662,10 +1215,10 @@ static void inst_toggle(int i) {
         return;
     }
     if (d->sel) { queue_mark(i, 0); char pn[256], s[400]; pretty_name(d->name, pn, sizeof pn); snprintf(s, sizeof s, "%s %s", pn, L("saiu da fila", "left the queue")); say(s); return; }
-    if (!d->prof) { say(L("Este jogo não tem perfil: não há como instalá-lo", "This game has no profile: it cannot be installed")); return; }
+    if (!d->prof) { say_err(L("Este jogo não tem perfil: não há como instalá-lo", "This game has no profile: it cannot be installed")); return; }
     if (!det_ok(d) && !d->force) {
         if (d->upd_ver >= 0 && det_sup(d, !d->use_upd)) {
-            say(d->use_upd ? L("O update não é suportado: desligue \"Instalar com o update\" (›)", "The update is not supported: turn \"Install with the update\" off (›)")
+            say_err(d->use_upd ? L("O update não é suportado: desligue \"Instalar com o update\" (›)", "The update is not supported: turn \"Install with the update\" off (›)")
                            : L("Só é suportado com o update: ligue \"Instalar com o update\" (›)", "Only supported with the update: turn \"Install with the update\" on (›)"));
             return;
         }
@@ -705,7 +1258,7 @@ static void inst_handle(void) {
     det_t *d = inst_cur >= 0 && inst_cur < ndet ? &det[inst_cur] : NULL;
     switch (inst_panel) {
         case IP_UPD: if (d && !(bld.active && !strcmp(d->app, qapp))) { d->use_upd = !d->use_upd; if (det_ok(d)) d->force = 0; } break;
-        case IP_FORCE: if (d) { d->force = !d->force; if (!d->force && d->sel && !det_ok(d) && !(bld.active && !strcmp(d->app, qapp))) { queue_mark(inst_cur, 0); say(L("Saiu da fila: não é suportado", "Left the queue: not supported")); } } break;
+        case IP_FORCE: if (d) { d->force = !d->force; if (!d->force && d->sel && !det_ok(d) && !(bld.active && !strcmp(d->app, qapp))) { queue_mark(inst_cur, 0); say_warn(L("Saiu da fila: não é suportado", "Left the queue: not supported")); } } break;
         case IP_GO: inst_go(); break;
         case IP_STOP: ask(L("Finalizar a fila? A instalação em andamento é cancelada e a fila esvaziada.", "Finish the queue? The install running now is cancelled and the queue emptied."), inst_stop_yes); break;
     }
@@ -982,7 +1535,7 @@ static int opt_index(const opt_t *o) {   // the current choice
 // ------------------------------------------------------------------ jobs: copy / move a game folder, back up / restore saves
 static struct { pid_t pid; int kind; char src[1100], dst[1200], label[200]; long long total; uint32_t t0; } job;   // kind 1 copy, 2 move, 3 backup, 4 restore
 static int job_start(int kind, const char *label, const char *src, const char *dst, char *const argv[]) {
-    if (job.pid > 0) { say(L("Espere a tarefa atual terminar", "Wait for the current task to finish")); return 0; }
+    if (job.pid > 0) { say_warn(L("Espere a tarefa atual terminar", "Wait for the current task to finish")); return 0; }
     memset(&job, 0, sizeof job); job.kind = kind;
     snprintf(job.label, sizeof job.label, "%s", label); snprintf(job.src, sizeof job.src, "%s", src); snprintf(job.dst, sizeof job.dst, "%s", dst);
     job.total = kind <= 2 ? dir_bytes(src, 0) : 0; job.t0 = sdl.GetTicks();
@@ -1006,7 +1559,7 @@ static void job_pump(void) {
 static void job_card(void) {
     if (job.pid <= 0) return;
     int w = 900, h = 150, x = (DW - w) / 2, y = DH - 300;
-    rrect(x, y, w, h, 24, (SDL_Color){30, 38, 54, 250});
+    rrect(x, y, w, h, 24, alpha(U_CARD2, 250));
     text(x + 40, y + 26, F_ROW, job.label, U_TEXT, w - 80);
     int pct = -1;
     if (job.total > 0) { long long done = dir_bytes(job.dst, 0); pct = (int)(done * 100 / job.total); if (pct > 99) pct = 99; }
@@ -1020,100 +1573,146 @@ static void job_card(void) {
 
 // ------------------------------------------------------------------ game page
 static game_t *gpage(void) { return cur_game >= 0 && cur_game < ngames ? &games[cur_game] : NULL; }
-static const char *GACT_PT[] = {"Jogar", "Configurações do jogo", "Adicionar à Steam", "Recompilar", "Copiar para…", "Mover para…", "Saves", "Remover jogo"};
-static const char *GACT_EN[] = {"Play", "Game settings", "Add to Steam", "Rebuild", "Copy to…", "Move to…", "Saves", "Remove game"};
-#define NGACT 8
+// the page: Play, then a row of five (Settings, Steam, Saves, Copy, More); More holds Move, the update / rebuild and Remove
+enum { GA_PLAY, GA_SET, GA_MODS, GA_STEAM, GA_SAVES, GA_COPY, GA_MORE, GA_N };
+static int more_open, more_sel;
+static int gs_mode;   // the game settings: 0 the essentials and the presets, 1 Advanced (every option, in tabs)
 static int dest_for;   // 1 copy, 2 move
 static void do_remove(void) {
     game_t *g = gpage(); if (!g || !g->dir[0]) return;
-    rm_rf(g->dir); say(L("Jogo removido", "Game removed"));
+    rm_rf(g->dir); say_ok(L("Jogo removido", "Game removed"));
     scan_library(); detect_games(); cur_game = -1; lib_sel = 0; go(SCR_LIB);
 }
 static void do_rebuild(void) {
     game_t *g = gpage(); if (!g) return;
     int found = -1;
     for (int i = 0; i < ndet; i++) if (!strncmp(det[i].app, g->tid, 13)) found = i;
-    if (found < 0) { say(L("O arquivo do jogo não está na pasta dos jogos", "The game's dump is not in the games folder")); return; }
-    if (bld.active && !strcmp(det[found].app, qapp)) { say(L("Este jogo já está sendo instalado", "This game is installing already")); go(SCR_INSTALL); return; }
+    if (found < 0) { say_err(L("O arquivo do jogo não está na pasta dos jogos", "The game's dump is not in the games folder")); return; }
+    if (bld.active && !strcmp(det[found].app, qapp)) { say_warn(L("Este jogo já está sendo instalado", "This game is installing already")); go(SCR_INSTALL); return; }
     int busy = bld.active || qactive;
     if (!busy) for (int i = 0; i < ndet; i++) det[i].sel = 0;   // idle: marks left over are not a queue; busy: this one joins its end
     if (queue_add(found)) { if (busy) say(L("Entrou na fila de instalação", "Joined the install queue")); go(SCR_INSTALL); }
 }
-static void scr_game(void) {
-    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
-    fill(0, 0, DW, DH, U_BG);
-    lib_backdrop(g);
-    int cs = 460, cx = 110, cy = 150;
-    rrect(cx - 10, cy - 10, cs + 20, cs + 20, 28, (SDL_Color){255, 255, 255, 30});
-    draw_cover(g->tid, g->dir, g->name, cx, cy, cs, cs, 255);
-    char t[256], v[120], st[80], sz[40]; SDL_Color sc;
-    pretty_name(g->name, t, sizeof t); version_text(version_of(g->name), v, sizeof v); status_of(g, st, sizeof st, &sc);
-    static char sz_for[700]; static long long sz_b;
-    if (strcmp(sz_for, g->dir)) { snprintf(sz_for, sizeof sz_for, "%s", g->dir); sz_b = dir_bytes(g->dir, 0); }
-    size_text(sz_b, sz, sizeof sz);
-    text(cx, cy + cs + 36, F_BIG, t, U_TEXT, cs + 200);
-    char line[300]; snprintf(line, sizeof line, "%s  ·  %s", v, sz);
-    text(cx, cy + cs + 90, F_SMALL, line, U_DIM, cs + 200);
-    circle(cx + 8, cy + cs + 148, 7, sc); text(cx + 26, cy + cs + 134, F_SMALL, st, sc, 400);
-    {   // what is behind (game_status.py), in words, beside the title id
-        int sb = stale_bits(g->dir); char why[300] = "";
-        const char *nm[] = {L("host", "host"), L("código", "code"), L("shaders", "shaders"), "game.tsv", "pairs.bin"};
-        for (int b = 0; b < 5; b++) if (sb & (1 << b)) { size_t l = strlen(why); snprintf(why + l, sizeof why - l, "%s%s", l ? ", " : "", nm[b]); }
-        char tl[400]; int soft = (sb & (ST_HOST | ST_HOST_MUST | ST_CODE | ST_SHADERS)) == ST_HOST;   // only host improvements: offered, not needed
-        if (soft) snprintf(tl, sizeof tl, "%s   ·   %s", g->tid, L("Melhorias do host disponíveis (opcional)", "Host improvements available (optional)"));
-        else if (why[0]) snprintf(tl, sizeof tl, "%s   ·   %s %s", g->tid, L("Desatualizado:", "Out of date:"), why);
-        else snprintf(tl, sizeof tl, "%s", g->tid);
-        text(cx, cy + cs + 180, F_TINY, tl, soft ? U_DIM : why[0] ? U_WARN : U_FAINT, cs + 260);
-    }
-    // the actions
-    int ax = 760, ay = 150, aw = DW - ax - 90, ah = 86;
-    for (int i = 0; i < NGACT; i++) {
-        int y = ay + i * (ah + 12), on = i == game_sel;
-        rrect(ax, y, aw, ah, 20, on ? U_SEL : (SDL_Color){24, 29, 39, 235});
-        SDL_Color c = i == 0 ? U_OK : i == NGACT - 1 ? U_BAD : U_TEXT;
-        const char *lab = ui_lang ? GACT_EN[i] : GACT_PT[i];
-        char tmp[200];
-        if (i == 2 && steam_has(g)) { snprintf(tmp, sizeof tmp, "%s", L("Atualizar atalho na Steam", "Update the Steam shortcut")); lab = tmp; }
-        if (i == 3) {   // rebuild becomes the update when something is behind: only what is needed is redone
-            int sb = stale_bits(g->dir);
-            if (sb & (ST_CODE | ST_SHADERS)) { snprintf(tmp, sizeof tmp, "%s", L("Atualizar o jogo (perfil novo)", "Update the game (new profile)")); lab = tmp; c = U_WARN; }
-            else if (sb & ST_HOST) { snprintf(tmp, sizeof tmp, "%s", L("Atualizar o host do jogo", "Update the game's host")); lab = tmp; if (sb & ST_HOST_MUST) c = U_WARN; }
-        }
-        text(ax + 40, y + 24, F_ROW, lab, on ? U_TEXT : c, aw - 80);
-    }
-    const char *h[] = {"A", L("Escolher", "Select"), "B", L("Voltar", "Back"), ""}; hints(h);
-}
-static void game_handle(void) {
-    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
-    if (edge_up() && game_sel > 0) game_sel--;
-    if (edge_down() && game_sel < NGACT - 1) game_sel++;
-    if (press_b()) { go(SCR_LIB); return; }
-    if (!press_a()) return;
-    switch (game_sel) {
-        case 0: cache_clear(); play_game(g); break;
-        case 1: gs_load(g); gs_sel = 0; go(SCR_GAMESET); break;
-        case 2: { char err[300] = ""; int r = steam_add(g, err, sizeof err); say(r ? (r == 2 ? L("Atalho adicionado: reinicie a Steam para ver", "Shortcut added: restart Steam to see it") : L("Atalho atualizado", "Shortcut updated")) : err); break; }
-        case 3: {
-            int sb = stale_bits(g->dir);
-            ask(sb & (ST_CODE | ST_SHADERS) ? L("Atualizar este jogo agora? Ele é recompilado com o perfil novo.", "Update this game now? It is rebuilt with the new profile.")
-                : sb & ST_HOST ? L("Compilar o host deste jogo de novo? Leva alguns minutos.", "Build this game's host again? It takes a few minutes.")
-                : L("Recompilar este jogo agora?", "Rebuild this game now?"), do_rebuild);
-            break;
-        }
-        case 4: case 5: dest_for = game_sel == 4 ? 1 : 2; dest_ui_sel = 0; go(SCR_DEST); break;
-        case 6: saves_sel = 0; go(SCR_SAVES); break;
-        case 7: { char q[400]; pretty_name(g->name, q, sizeof q); char t2[500]; snprintf(t2, sizeof t2, "%s \"%s\"? %s", L("Remover", "Remove"), q, L("A pasta e o save dele serão apagados.", "Its folder and save will be deleted.")); ask(t2, do_remove); break; }
-    }
-}
 // ---------- game settings
+// ---------- game settings, the essentials: a preset (Balanced / Performance / Battery), the options most people change, then Advanced
+static const char *const PRE_KEYS[] = {"DM_FPS_TARGET", "DM_VK_PSO_ASYNC", "DM_VK_INSTANCE", "DM_VK_TEX_SOFT", "DM_VK_VEGETATION"};
+#define NPREK ((int)(sizeof PRE_KEYS / sizeof *PRE_KEYS))
+static const char *const PRE_VAL[3][NPREK] = {
+    {"*", NULL, NULL, NULL, NULL},      // Balanced: what the game's profile chose ("*": the frame rate cap as the player left it, unless Battery's 30)
+    {"*", "2", "1", "1", "0"},          // Performance: pipelines in the background, instanced draws, lighter textures and vegetation
+    {"30", NULL, NULL, "1", "0"},       // Battery: 30 fps, lighter textures and vegetation
+};
+static int preset_now(void) {   // 0..2, or 3 custom
+    for (int p = 0; p < 3; p++) {
+        int same = 1;
+        for (int k = 0; k < NPREK && same; k++) { const char *v = kv_get(g_env, n_env, PRE_KEYS[k]); const char *w = PRE_VAL[p][k]; if (v && !*v) v = NULL; same = (w && !strcmp(w, "*")) ? !(v && !strcmp(v, "30")) : (!v && !w) || (v && w && !strcmp(v, w)); }
+        if (same) return p;
+    }
+    return 3;
+}
+static void preset_apply(int p) {
+    for (int k = 0; k < NPREK; k++) {
+        const char *w = PRE_VAL[p][k];
+        if (w && !strcmp(w, "*")) { const char *v = kv_get(g_env, n_env, PRE_KEYS[k]); if (v && !strcmp(v, "30")) n_env = kv_set(g_env, n_env, 60, PRE_KEYS[k], NULL); continue; }
+        n_env = kv_set(g_env, n_env, 60, PRE_KEYS[k], w);
+    }
+    kv_save(gp_env, g_env, n_env, 1, "# Peanuts Native: this game's options (the builder's game page writes them; run.sh exports them)\n");
+}
+static const char *const ESS_KEYS[] = {"DM_FPS_TARGET", "hud", "fullscreen", "volume", "DM_LANG", "DM_RUMBLE", "DM_VK_PICTURE_ASPECT"};
+static const opt_t *ess_rows[8]; static int ness;
+static void ess_build(void) {
+    ness = 0;
+    for (int k = 0; k < (int)(sizeof ESS_KEYS / sizeof *ESS_KEYS); k++) for (int i = 0; i < gs_nall; i++) if (!strcmp(gs_all[i]->key, ESS_KEYS[k])) { ess_rows[ness++] = gs_all[i]; break; }
+}
+static int pre_focus;   // the preset shown selected while the preset row has the focus
+static void scr_gameset_ess(const game_t *g) {
+    ess_build();
+    int n = 1 + ness + 1;   // the presets, the options, Advanced
+    if (gs_sel >= n) gs_sel = n - 1; if (gs_sel < 0) gs_sel = 0;
+    int x = 70, w = DW - 140, y = 140;
+    // the presets
+    int cur = preset_now();
+    text(x, y, F_SMALL, L("Perfil de uso", "Profile"), U_DIM, 0);
+    if (cur == 3) chip(x + text_w(F_SMALL, L("Perfil de uso", "Profile")) + 20, y - 2, L("PERSONALIZADO", "CUSTOM"), U_CARD2, U_WARN);
+    static const char *pn_pt[3] = {"Equilíbrio", "Desempenho", "Bateria"}, *pn_en[3] = {"Balanced", "Performance", "Battery"};
+    static const char *pd_pt[3] = {"O que o perfil do jogo escolheu", "Menos travadas, texturas mais leves", "30 fps, menos calor e mais bateria"};
+    static const char *pd_en[3] = {"What the game's profile chose", "Fewer hitches, lighter textures", "30 fps, less heat, more battery"};
+    int cw = (w - 2 * 24) / 3, ch = 150, cy = y + 44;
+    if (gs_sel != 0) pre_focus = cur < 3 ? cur : 0;
+    for (int p = 0; p < 3; p++) {
+        int cx = x + p * (cw + 24), foc = gs_sel == 0 && pre_focus == p, act = cur == p;
+        rrect(cx, cy, cw, ch, 22, foc ? U_SEL : U_CARD);
+        if (act) rframe(cx, cy, cw, ch, 22, 3, U_OK);
+        SDL_Color ic = p == 0 ? U_ACC : p == 1 ? U_WARN : U_OK;
+        if (p == 0) { fill(cx + 34, cy + 40, 36, 5, ic); fill(cx + 50, cy + 30, 5, 26, ic); fill(cx + 34, cy + 56, 36, 5, ic); }
+        else if (p == 1) { sdl.SetRenderDrawColor(ren, ic.r, ic.g, ic.b, 255); for (int t = 0; t < 6; t++) { sdl.RenderDrawLine(ren, cx + 56 + t, cy + 24, cx + 40 + t, cy + 48); sdl.RenderDrawLine(ren, cx + 40 + t, cy + 48, cx + 60 + t, cy + 48); sdl.RenderDrawLine(ren, cx + 60 + t, cy + 48, cx + 44 + t, cy + 72); } }
+        else { rframe(cx + 32, cy + 34, 40, 24, 5, 3, ic); fill(cx + 72, cy + 41, 5, 10, ic); fill(cx + 37, cy + 39, 18, 14, ic); }
+        text(cx + 100, cy + 30, F_ROW, ui_lang ? pn_en[p] : pn_pt[p], U_TEXT, cw - 120);
+        text(cx + 100, cy + 76, F_SMALL, ui_lang ? pd_en[p] : pd_pt[p], foc ? U_TEXT : U_DIM, cw - 120);
+        if (act) check_mark(cx + cw - 54, cy + ch - 54, 32);
+    }
+    // the essential options
+    int ry0 = cy + ch + 64, rh = 66;
+    text(x, ry0 - 34, F_SMALL, L("Essencial", "Essentials"), U_DIM, 0);
+    int vis = (DH - 200 - ry0) / rh; if (vis < 3) vis = 3;
+    int top = gs_sel - 1 - vis + 1; if (top < 0) top = 0;
+    for (int i = top; i < ness + 1 && i < top + vis; i++) {
+        int ry = ry0 + (i - top) * rh, on = gs_sel == i + 1;
+        rrect(x, ry, w, rh - 10, 16, on ? U_SEL : U_CARD);
+        if (i == ness) {   // Advanced
+            text(x + 30, ry + 12, F_ROW, L("Avançado", "Advanced"), U_TEXT, 0);
+            text_right(x + w - 40, ry + 14, F_SMALL, L("Todas as opções, por categoria  ›", "Every option, by category  ›"), U_DIM);
+            continue;
+        }
+        const opt_t *o = ess_rows[i];
+        text(x + 30, ry + 12, F_ROW, ui_lang ? o->en : o->pt, U_TEXT, w / 2);
+        int ci = opt_index(o); char lb[200] = "", v[600];
+        if (ci < 0) snprintf(lb, sizeof lb, "%s", opt_value(o)); else opt_choice(o, ci, lb, sizeof lb, v, sizeof v);
+        int lw = text_w(F_ROW, lb);
+        text(x + w - 80 - lw, ry + 12, F_ROW, lb, ci > 0 ? U_ACC : U_DIM, 0);
+        if (on) { text(x + w - 120 - lw, ry + 12, F_ROW, "‹", U_DIM, 0); text(x + w - 56, ry + 12, F_ROW, "›", U_DIM, 0); }
+    }
+    {   // what the focused row does
+        const char *hp = gs_sel == 0 ? L("Um perfil muda várias opções de uma vez. Mudar uma opção depois o torna Personalizado.", "A profile changes several options at once. Changing one afterwards makes it Custom.")
+                       : gs_sel == ness + 1 ? L("Desempenho, Tela, Controles, as opções próprias do jogo e o resto.", "Performance, Display, Controls, the game's own options and the rest.")
+                       : (ui_lang ? ess_rows[gs_sel - 1]->help_en : ess_rows[gs_sel - 1]->help_pt);
+        rrect(x, DH - 170, w, 70, 18, U_BG2);
+        text(x + 30, DH - 152, F_SMALL, hp, U_DIM, w - 60);
+    }
+    (void)g;
+    if (gs_sel == 0) { const char *h[] = {"‹ ›", L("Escolher perfil", "Pick a profile"), "A", L("Aplicar", "Apply"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else if (gs_sel == ness + 1) { const char *h[] = {"A", L("Abrir", "Open"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else { const char *h[] = {"‹ ›", L("Mudar", "Change"), "X", L("Padrão", "Default"), "B", L("Voltar", "Back"), ""}; hints(h); }
+}
+static void opt_cycle(const opt_t *o, int dir);
+static void opt_reset(const opt_t *o);
+static void gameset_ess_handle(void) {
+    ess_build();
+    int n = 1 + ness + 1;
+    if (edge_up() && gs_sel > 0) gs_sel--;
+    if (edge_down() && gs_sel < n - 1) gs_sel++;
+    if (press_b()) { go(SCR_GAME); return; }
+    if (gs_sel == 0) {
+        if (edge_left() && pre_focus > 0) pre_focus--;
+        if (edge_right() && pre_focus < 2) pre_focus++;
+        if (press_a()) { preset_apply(pre_focus); static const char *pt[3] = {"Equilíbrio", "Desempenho", "Bateria"}, *en[3] = {"Balanced", "Performance", "Battery"}; char m[120]; snprintf(m, sizeof m, "%s: %s", L("Perfil aplicado", "Profile applied"), ui_lang ? en[pre_focus] : pt[pre_focus]); say_ok(m); cache_clear(); }
+        return;
+    }
+    if (gs_sel == ness + 1) { if (press_a() || edge_right()) { gs_mode = 1; gs_sel = 0; gs_filter(); cache_clear(); } return; }
+    const opt_t *o = ess_rows[gs_sel - 1];
+    if (press_x()) { opt_reset(o); cache_clear(); return; }
+    int dir = edge_right() || press_a() ? 1 : edge_left() ? -1 : 0;
+    if (dir) opt_cycle(o, dir);
+}
 static void scr_gameset(void) {
     game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
     draw_cover(g->tid, g->dir, g->name, 70, 26, 70, 70, 255);
     char t[256]; pretty_name(g->name, t, sizeof t);
     text(166, 26, F_BIG, t, U_TEXT, DW - 400);
-    text(166, 72, F_SMALL, L("Configurações deste jogo", "This game's settings"), U_DIM, 0);
+    text(166, 72, F_SMALL, gs_mode ? L("Configurações deste jogo  ›  Avançado", "This game's settings  ›  Advanced") : L("Configurações deste jogo", "This game's settings"), U_DIM, 0);
+    if (!gs_mode) { scr_gameset_ess(g); return; }
     {   // the tabs (LT / RT); the Game tab counts the profile's own options
         int tx = 70, ty = 124;
         glyph(tx, ty + 14, "LT"); tx += 60;
@@ -1153,12 +1752,28 @@ static void scr_gameset(void) {
         rrect(x, DH - 190, w, 84, 18, U_BG2);
         text(x + 30, DH - 172, F_SMALL, ui_lang ? o->help_en : o->help_pt, U_DIM, w - 60);
     }
-    const char *h[] = {"‹ ›", L("Mudar", "Change"), "X", L("Restaurar padrão", "Reset to default"), "LT RT", L("Categoria", "Category"), "B", L("Voltar", "Back"), ""}; hints(h);
+    const char *h[] = {"‹ ›", L("Mudar", "Change"), "LT RT", L("Categoria", "Category"), "X", L("Padrão", "Default"), "B", L("Voltar", "Back"), ""}; hints(h);
+}
+static void opt_reset(const opt_t *o) {
+    if (o->ini) { const char *def = !strcmp(o->key, "window") ? WINDOWS[def_window] : !strcmp(o->key, "fullscreen") ? (def_fullscreen ? "1" : "0")
+                                   : !strcmp(o->key, "volume") ? "80" : !strcmp(o->key, "hud") ? (def_hud ? "1" : "0") : "0"; opt_set(o, def); }
+    else opt_set(o, NULL);
+}
+static void opt_cycle(const opt_t *o, int dir) {
+    int n = 0; char lb[200], v[600];
+    while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
+    if (!n) return;
+    int i = opt_index(o); if (i < 0) i = 0;
+    i = (i + dir + n) % n;
+    opt_choice(o, i, lb, sizeof lb, v, sizeof v);
+    opt_set(o, v[0] ? v : (o->ini ? "0" : NULL));
+    cache_clear();
 }
 static void gameset_handle(void) {
+    if (!gs_mode) { gameset_ess_handle(); return; }
     if (edge_up() && gs_sel > 0) gs_sel--;
     if (edge_down() && gs_sel < gs_n - 1) gs_sel++;
-    if (press_b()) { go(SCR_GAME); return; }
+    if (press_b()) { gs_mode = 0; gs_sel = 0; cache_clear(); return; }
     if (press_lt()) { gs_cat = (gs_cat + GC_N - 1) % GC_N; gs_filter(); gs_sel = 0; cache_clear(); return; }
     if (press_rt()) { gs_cat = (gs_cat + 1) % GC_N; gs_filter(); gs_sel = 0; cache_clear(); return; }
     if (gs_sel >= gs_n) return;
@@ -1197,7 +1812,19 @@ static void save_backup(void) {
     time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
     char out[1500]; snprintf(out, sizeof out, "%s/%04d-%02d-%02d_%02d-%02d-%02d.tar.gz", bk_dir, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     char *argv[] = {"tar", "-czf", out, "-C", g->dir, "save", NULL};
-    job_start(3, L("Backup do save", "Save backup"), g->save, out, argv);
+    job_start(3, L("Cópia do save", "Save copy"), g->save, out, argv);
+}
+// after each run (Settings › Games › Automatic save copies): <date>_auto.tar.gz beside the backups; the last 5 automatic ones stay
+static void save_auto(const game_t *g) {
+    if (!g->dir[0] || !is_dir(g->save)) return;
+    saves_scan(g); mkdir_p(bk_dir);
+    time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
+    char out[1500]; snprintf(out, sizeof out, "%s/%04d-%02d-%02d_%02d-%02d-%02d_auto.tar.gz", bk_dir, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    pid_t p = fork();
+    if (p == 0) { int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execlp("tar", "tar", "-czf", out, "-C", g->dir, "save", (char *)NULL); _exit(127); }
+    if (p > 0) { int st; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} if (!WIFEXITED(st) || WEXITSTATUS(st)) unlink(out); }
+    saves_scan(g);   // newest first: past the fifth automatic copy, the older ones go
+    for (int i = 0, k = 0; i < nbk; i++) if (strstr(bk_name[i], "_auto.")) { if (++k > 5) { char p2[1500]; snprintf(p2, sizeof p2, "%s/%s", bk_dir, bk_name[i]); unlink(p2); } }
 }
 static char restore_pick[80];
 static void save_restore(void) {
@@ -1210,33 +1837,59 @@ static void save_restore(void) {
 static void scr_saves(void) {
     game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
+    draw_cover(g->tid, g->dir, g->name, 70, 26, 70, 70, 255);
     char t[256]; pretty_name(g->name, t, sizeof t);
-    text(70, 26, F_BIG, L("Saves", "Saves"), U_TEXT, 0); text(70, 72, F_SMALL, t, U_DIM, DW - 200);
+    text(166, 26, F_BIG, L("Saves", "Saves"), U_TEXT, 0); text(166, 72, F_SMALL, t, U_DIM, DW - 300);
     static uint32_t last; if (sdl.GetTicks() - last > 1500) { last = sdl.GetTicks(); saves_scan(g); }
-    int x = 70, y = 150, w = DW - 140, rh = 84;
-    rrect(x, y, w, rh - 12, 18, saves_sel == 0 ? U_SEL : U_CARD);
-    text(x + 30, y + 18, F_ROW, L("Fazer backup agora", "Back up now"), U_OK, 0);
-    char where[1400]; snprintf(where, sizeof where, "%s", bk_dir); text_right(x + w - 30, y + 24, F_SMALL, where, U_FAINT);
-    if (!nbk) text(x + 30, y + rh + 30, F_SMALL, L("Nenhum backup ainda.", "No backups yet."), U_DIM, 0);
-    for (int i = 0; i < nbk && i < 8; i++) {
-        int ry = y + (i + 1) * rh, on = saves_sel == i + 1;
+    // left: copy now, the automatic copies switch, where they are
+    int lx = 70, lw = 620, y = 150;
+    rrect(lx, y, lw, 130, 22, saves_sel == 0 ? U_SEL : U_CARD);
+    circle(lx + 60, y + 65, 28, U_OK); fill(lx + 47, y + 62, 26, 6, U_BG); fill(lx + 57, y + 52, 6, 26, U_BG);
+    text(lx + 110, y + 26, F_ROW, L("Fazer cópia agora", "Make a copy now"), U_TEXT, lw - 140);
+    text(lx + 110, y + 72, F_SMALL, L("Guarda o save como está agora", "Keeps the save as it is now"), saves_sel == 0 ? U_TEXT : U_DIM, lw - 140);
+    rrect(lx, y + 150, lw, 130, 22, saves_sel == 1 ? U_SEL : U_CARD);
+    text(lx + 30, y + 176, F_ROW, L("Cópias automáticas", "Automatic copies"), U_TEXT, lw - 200);
+    text(lx + 30, y + 222, F_SMALL, L("Ao fechar o jogo · as 5 últimas ficam", "When the game closes · the last 5 stay"), saves_sel == 1 ? U_TEXT : U_DIM, lw - 60);
+    {   // a switch
+        int sx = lx + lw - 110, sy = y + 182;
+        rrect(sx, sy, 76, 40, 20, auto_saves ? U_OK : U_CARD2);
+        circle(auto_saves ? sx + 56 : sx + 20, sy + 20, 15, U_TEXT);
+    }
+    char where[1400]; snprintf(where, sizeof where, "%s %s", L("Guardadas em", "Kept in"), bk_dir);
+    wrap_text(lx + 4, y + 310, F_TINY, where, U_FAINT, lw - 8, 3, 28);
+    // right: the copies, newest first; A restores one
+    int x = lx + lw + 40, w = DW - x - 70, rh = 96;
+    text(x, y - 4, F_SMALL, L("Cópias guardadas", "Saved copies"), U_DIM, 0);
+    if (!nbk) { rrect(x, y + 40, w, 120, 22, U_CARD); text(x + 30, y + 80, F_SMALL, L("Nenhuma cópia ainda. A primeira aparece aqui.", "No copies yet. The first one shows up here."), U_DIM, w - 60); }
+    int vis = 7, first = saves_sel - 2 - vis + 1; if (first < 0) first = 0;
+    for (int i = first; i < nbk && i < first + vis; i++) {
+        int ry = y + 40 + (i - first) * rh, on = saves_sel == i + 2;
         rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
-        char d[80]; snprintf(d, sizeof d, "%.19s", bk_name[i]); for (char *p = d; *p; p++) if (*p == '_') *p = ' ';
-        text(x + 30, ry + 18, F_ROW, d, U_TEXT, 0);
-        text_right(x + w - 30, ry + 24, F_SMALL, L("A restaura", "A restores"), U_DIM);
+        int yy, mo, dd, hh, mi, ss; char d[120];
+        if (sscanf(bk_name[i], "%d-%d-%d_%d-%d-%d", &yy, &mo, &dd, &hh, &mi, &ss) == 6) snprintf(d, sizeof d, "%02d/%02d/%04d  ·  %02d:%02d", dd, mo, yy, hh, mi);
+        else snprintf(d, sizeof d, "%s", bk_name[i]);
+        text(x + 30, ry + 12, F_ROW, d, U_TEXT, w - 300);
+        char p2[1500], sz[40]; snprintf(p2, sizeof p2, "%s/%s", bk_dir, bk_name[i]); struct stat st; size_text(!stat(p2, &st) ? st.st_size : 0, sz, sizeof sz);
+        text(x + 30, ry + 52, F_TINY, sz, on ? U_TEXT : U_FAINT, 200);
+        if (strstr(bk_name[i], "_auto.")) chip(x + w - 200, ry + 26, L("AUTOMÁTICA", "AUTOMATIC"), U_CARD2, U_DIM);
+        else chip(x + w - 200, ry + 26, L("MANUAL", "MANUAL"), alpha(U_ACC, 60), U_ACC);
     }
     job_card();
-    const char *h[] = {"A", L("Escolher", "Select"), "B", L("Voltar", "Back"), ""}; hints(h);
+    if (saves_sel >= 2) { const char *h[] = {"A", L("Restaurar esta cópia", "Restore this copy"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Escolher", "Select"), "B", L("Voltar", "Back"), ""}; hints(h); }
 }
 static void saves_handle(void) {
-    int n = 1 + (nbk < 8 ? nbk : 8);
+    int n = 2 + nbk;
     if (edge_up() && saves_sel > 0) saves_sel--;
     if (edge_down() && saves_sel < n - 1) saves_sel++;
+    if (edge_right() && saves_sel < 2 && nbk) saves_sel = 2;
+    if (edge_left() && saves_sel >= 2) saves_sel = 0;
     if (press_b()) { go(SCR_GAME); return; }
+    if (saves_sel == 1 && press_a()) { auto_saves = !auto_saves; save_config(); return; }
     if (!press_a()) return;
     if (saves_sel == 0) save_backup();
-    else { snprintf(restore_pick, sizeof restore_pick, "%s", bk_name[saves_sel - 1]); ask(L("Restaurar este backup? O save atual fica guardado ao lado (save.before-restore).", "Restore this backup? The current save is kept beside it (save.before-restore)."), save_restore); }
+    else { snprintf(restore_pick, sizeof restore_pick, "%s", bk_name[saves_sel - 2]); ask(L("Restaurar esta cópia? O save atual fica guardado ao lado (save.before-restore).", "Restore this copy? The current save is kept beside it (save.before-restore)."), save_restore); }
 }
 // ---------- copy / move destination
 static char du_path[6][1024], du_label[6][200]; static int ndu;
@@ -1261,10 +1914,10 @@ static void copy_to(const char *parent) {
     game_t *g = gpage(); if (!g || !g->dir[0]) return;
     const char *bn = strrchr(g->dir, '/'); bn = bn ? bn + 1 : g->dir;
     char dst[1300]; snprintf(dst, sizeof dst, "%s/%s", parent, bn);
-    if (!strcmp(dst, g->dir)) { say(L("O jogo já está aí", "The game is already there")); return; }
-    if (is_dir(dst)) { say(L("Já existe um jogo com esse nome no destino", "A game with that name is already there")); return; }
+    if (!strcmp(dst, g->dir)) { say_warn(L("O jogo já está aí", "The game is already there")); return; }
+    if (is_dir(dst)) { say_err(L("Já existe um jogo com esse nome no destino", "A game with that name is already there")); return; }
     mkdir_p(parent);
-    if (dest_for == 2 && !rename(g->dir, dst)) { say(L("Jogo movido", "Game moved")); scan_library(); go(SCR_LIB); return; }   // the same file system: instant
+    if (dest_for == 2 && !rename(g->dir, dst)) { say_ok(L("Jogo movido", "Game moved")); scan_library(); go(SCR_LIB); return; }   // the same file system: instant
     char *argv[] = {"cp", "-a", g->dir, (char *)parent, NULL};
     char lab[300]; char pn[256]; pretty_name(g->name, pn, sizeof pn);
     snprintf(lab, sizeof lab, "%s %s", dest_for == 2 ? L("Movendo", "Moving") : L("Copiando", "Copying"), pn);
@@ -1298,7 +1951,8 @@ static void dest_ui_handle(void) {
 // ------------------------------------------------------------------ settings
 // Sub-tabs (L2 / R2; L1 / R1 stay the app's sections): General, Folders, Display, Audio, Controls, System
 enum { S_LANG, S_VIEW, S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_WIN, S_FULL, S_VOL, S_HUD, S_TOOLS, S_LOG, S_WIZ, S_QUIT,
-       S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, S_PADMAP, S_UPDATE, S_N };
+       S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, S_PADMAP, S_UPDATE,
+       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_STYLE, S_N };
 
 // ---------- Button mapping (Settings › Controls): which physical button presses which Switch button, the host's DM_PAD_MAP (input_linux.c map_load).
 // The physical buttons by position, with an Xbox pad's labels (as Android names them); the default puts the Switch's buttons on the same positions
@@ -1403,7 +2057,7 @@ static void pm_who(const int *m, int k, char *out, size_t n) {
 static int pm_row_default(const int *m, int k) { for (int p = 0; p < PM_N; p++) if ((m[p] == k) != (PM_POS[p] == k)) return 0; return 1; }
 
 static void pm_open(int kind) {
-    if (kind != PMP_AUTO && !pad) { say(L("Nenhum controle encontrado: conecte um e tente de novo.", "No controller found: connect one and try again.")); return; }
+    if (kind != PMP_AUTO && !pad) { say_err(L("Nenhum controle encontrado: conecte um e tente de novo.", "No controller found: connect one and try again.")); return; }
     pm_pop = kind; pm_held = -1; pm_wait_up = 1; pm_t0 = sdl.GetTicks(); pm_note[0] = 0; pm_step = 0;
     memcpy(pm_old, pm_cur, sizeof pm_old);
     if (kind == PMP_SEQ) for (int p = 0; p < PM_N; p++) pm_cur[p] = PM_NONE;
@@ -1426,7 +2080,7 @@ static void pm_pop_handle(void) {
     if (pm_pop == PMP_AUTO) {
         int lab; pm_family(&lab);
         if (press_b()) { pm_pop = PMP_NONE; return; }
-        if (press_a() && pad) { memcpy(pm_cur, PM_PRESET[lab], sizeof pm_cur); pm_store(pm_cur); pm_pop = PMP_NONE; say(L("Mapeamento automático aplicado.", "Automatic mapping applied.")); }
+        if (press_a() && pad) { memcpy(pm_cur, PM_PRESET[lab], sizeof pm_cur); pm_store(pm_cur); pm_pop = PMP_NONE; say_ok(L("Mapeamento automático aplicado.", "Automatic mapping applied.")); }
         return;
     }
     int r = pm_capture();
@@ -1445,7 +2099,7 @@ static void pm_pop_handle(void) {
         pm_cur[r] = PM_ROWS[pm_step];
     }
     pm_note[0] = 0;
-    if (++pm_step >= PM_N) { pm_store(pm_cur); pm_pop = PMP_NONE; say(L("Mapeamento em sequência salvo.", "Sequence mapping saved.")); }
+    if (++pm_step >= PM_N) { pm_store(pm_cur); pm_pop = PMP_NONE; say_ok(L("Mapeamento em sequência salvo.", "Sequence mapping saved.")); }
 }
 static void pm_pop_draw(void) {
     ui_blend(1);
@@ -1494,19 +2148,64 @@ static void pm_pop_draw(void) {
     text_center(x + w / 2, y + h - 70, F_TINY, t, U_FAINT);
 }
 
+// the controller, drawn: every Switch button in its place, the one of the chosen row lit, and what feeds it below
+static void pm_controller(int cx, int cy, int sel_k) {
+    SDL_Color body = U_CARD2, edge = U_LINE, lit = ui_style ? U_BANANA : U_ACC, on_lit = ui_style ? U_ONBAN : U_BG;
+    // the shoulders: ZL / ZR behind, L / R in front
+    int kz[2] = {6, 7}, kl[2] = {4, 5};
+    for (int sd = 0; sd < 2; sd++) {
+        int x = sd ? cx + 150 : cx - 330;
+        rrect(x, cy - 200, 180, 46, 23, sel_k == kz[sd] ? lit : body); text_center(x + 90, cy - 196, F_SMALL, PM_SW[kz[sd]], sel_k == kz[sd] ? on_lit : U_TEXT);
+        rrect(x + 10, cy - 146, 160, 40, 20, sel_k == kl[sd] ? lit : body); text_center(x + 90, cy - 143, F_SMALL, PM_SW[kl[sd]], sel_k == kl[sd] ? on_lit : U_TEXT);
+    }
+    // the body and its grips
+    circle(cx - 250, cy + 70, 130, edge); circle(cx + 250, cy + 70, 130, edge);
+    rrect(cx - 330, cy - 110, 660, 230, 90, edge);
+    circle(cx - 250, cy + 70, 124, body); circle(cx + 250, cy + 70, 124, body);
+    rrect(cx - 324, cy - 104, 648, 218, 86, body);
+    // the sticks (their clicks: LS, RS)
+    circle(cx - 220, cy - 34, 46, sel_k == 8 ? lit : U_BG2); circle(cx - 220, cy - 34, 30, sel_k == 8 ? mixc(lit, U_TEXT, 30) : U_CARD);
+    text_center(cx - 220, cy - 48, F_TINY, "LS", sel_k == 8 ? on_lit : U_DIM);
+    circle(cx + 90, cy + 60, 46, sel_k == 9 ? lit : U_BG2); circle(cx + 90, cy + 60, 30, sel_k == 9 ? mixc(lit, U_TEXT, 30) : U_CARD);
+    text_center(cx + 90, cy + 46, F_TINY, "RS", sel_k == 9 ? on_lit : U_DIM);
+    // the d-pad
+    int dx = cx - 90, dy = cy + 60; const int dk[4] = {12, 13, 14, 15}; const int ox[4] = {0, 0, -34, 34}, oy[4] = {-34, 34, 0, 0};
+    rrect(dx - 17, dy - 52, 34, 104, 6, U_BG2); rrect(dx - 52, dy - 17, 104, 34, 6, U_BG2);
+    for (int i = 0; i < 4; i++) if (sel_k == dk[i]) rrect(dx + ox[i] - 17, dy + oy[i] - 17, 34, 34, 6, lit);
+    // the face buttons, as on a Switch: X top, A right, B bottom, Y left
+    int fx = cx + 220, fy = cy - 34; const int fk[4] = {2, 0, 1, 3}; const int fox[4] = {0, 44, 0, -44}, foy[4] = {-44, 0, 44, 0};
+    for (int i = 0; i < 4; i++) { int k = fk[i]; circle(fx + fox[i], fy + foy[i], 25, sel_k == k ? lit : U_BG2); text_center(fx + fox[i], fy + foy[i] - 14, F_SMALL, PM_SW[k], sel_k == k ? on_lit : U_TEXT); }
+    // − and +
+    circle(cx - 80, cy - 70, 18, sel_k == 11 ? lit : U_BG2); text_center(cx - 80, cy - 84, F_SMALL, "−", sel_k == 11 ? on_lit : U_TEXT);
+    circle(cx + 80, cy - 70, 18, sel_k == 10 ? lit : U_BG2); text_center(cx + 80, cy - 84, F_SMALL, "+", sel_k == 10 ? on_lit : U_TEXT);
+}
 static void scr_padmap(void) {
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
     text(70, 26, F_BIG, L("Mapeamento de botões", "Button mapping"), U_TEXT, 0);
     text(70, 76, F_SMALL, L("Botão do Switch ← botão do controle. Vale para todos os jogos (a página do jogo pode escolher outro).", "Switch button ← controller button. For every game (a game's page can pick another)."), U_DIM, DW - 140);
-    int x = 70, y = 140, w = DW - 140, rh = 62, vis = 12, top = pm_sel - vis + 1; if (top < 0) top = 0;
+    {   // the controller at the left, the chosen Switch button lit, and what presses it
+        int k = pm_sel >= PM_ACT_N ? PM_ROWS[pm_sel - PM_ACT_N] : -1;
+        rrect(70, 140, 780, DH - 140 - 110, 28, U_BG2);
+        pm_controller(460, 470, k);
+        if (k >= 0) {
+            char who[300]; pm_who(pm_cur, k, who, sizeof who);
+            char l1[200]; snprintf(l1, sizeof l1, "%s %s", L("Botão do Switch:", "Switch button:"), pm_sw_label(k));
+            text_center(460, 730, F_ROW, l1, U_TEXT);
+            char l2[400]; snprintf(l2, sizeof l2, "%s %s", L("Apertado por:", "Pressed by:"), who);
+            text_center(460, 784, F_SMALL, l2, pm_row_default(pm_cur, k) ? U_DIM : U_ACC);
+        } else text_center(460, 730, F_SMALL, L("Escolha um botão na lista para vê-lo aqui", "Pick a button on the list to see it here"), U_DIM);
+        const char *nm = pad ? sdl.GameControllerName(pad) : NULL;
+        text_center(460, 850, F_TINY, nm ? nm : L("nenhum controle conectado", "no controller connected"), nm ? U_FAINT : U_BAD);
+    }
+    int x = 890, y = 140, w = DW - 70 - 890 - 30, rh = 62, vis = 12, top = pm_sel - vis + 1; if (top < 0) top = 0;
     char v[300];
     for (int i = top; i < PM_LIST && i < top + vis; i++) {
         int ry = y + (i - top) * rh, on = i == pm_sel;
         rrect(x, ry, w, rh - 8, 14, on ? U_SEL : i < PM_ACT_N ? U_CARD2 : U_CARD);
         SDL_Color vc = U_DIM;
         if (i == PM_ACT_AUTO) {
-            text(x + 30, ry + 10, F_ROW, L("Detectar controle e mapear automaticamente", "Detect the controller and map automatically"), U_TEXT, w * 2 / 3);
+            text(x + 30, ry + 10, F_ROW, L("Detectar e mapear sozinho", "Detect and map by itself"), U_TEXT, w * 2 / 3);
             const char *nm = pad ? sdl.GameControllerName(pad) : NULL;
             snprintf(v, sizeof v, "%s", nm ? nm : L("nenhum controle", "no controller")); if (!pad) vc = U_BAD;
         } else if (i == PM_ACT_SEQ) {
@@ -1681,7 +2380,7 @@ static int upd_tools_inside(void) {   // the complete AppImage of this same rele
     return pk && is_file(pk) && ver_num(upd.tag) == ver_num(NXB_VERSION);
 }
 static void upd_tools(void) {
-    if (bld.active || qactive) { say(L("Espere a instalação terminar", "Wait for the installation to finish")); return; }
+    if (bld.active || qactive) { say_warn(L("Espere a instalação terminar", "Wait for the installation to finish")); return; }
     if (upd_tools_inside()) {
         cache_clear(); run_installer_ui(); if (tools_ok()) tools_heal(); cache_clear();
         if (tools_ok()) { char p[1300]; snprintf(p, sizeof p, "%s/tools.tag", g_app); FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%s\n", upd.tag); fclose(f); } upd.st = UP_LATEST; }
@@ -1716,7 +2415,7 @@ static void upd_action(void) {
         case UP_CHECK: case UP_DL: break;
         case UP_AVAIL:
             if (!getenv("APPIMAGE")) { char s[200]; snprintf(s, sizeof s, "%s %s %s", L("Instalação de desenvolvimento: atualize pelo git (", "Development install: update with git ("), upd.tag, ")"); say(s); break; }
-            if (!upd.app_url[0]) { say(L("A versão nova não tem o AppImage", "The new version has no AppImage")); break; }
+            if (!upd.app_url[0]) { say_err(L("A versão nova não tem o AppImage", "The new version has no AppImage")); break; }
             { static char q[200]; snprintf(q, sizeof q, "%s %s (%lld MB)?", L("Baixar o Peanuts", "Download Peanuts"), upd.tag, (upd.app_size + (1 << 20) - 1) >> 20); ask(q, upd_download); }
             break;
         case UP_TOOLS: { static char q[200];
@@ -1727,30 +2426,49 @@ static void upd_action(void) {
         default: upd_check(0); break;
     }
 }
-enum { SC_GENERAL, SC_FOLDERS, SC_DISPLAY, SC_AUDIO, SC_CONTROLS, SC_SYSTEM, SC_N };
-static const int SC_ITEMS[SC_N][8] = {
-    {S_LANG, S_VIEW, S_WIZ, S_QUIT, -1},
-    {S_GAMES, S_ADDONS, S_KEYS, S_DEST, -1},
+// the sections, as Peanuts Android's (SettingsSections): Library, Console, Graphics, Sound, Controls, App
+enum { SC_LIBRARY, SC_CONSOLE, SC_GRAPHICS, SC_SOUND, SC_CONTROLS, SC_APP, SC_N };
+static const int SC_ITEMS[SC_N][11] = {
+    {S_GAMES, S_ADDONS, S_DEST, S_SPACE, S_ORDER, S_STEAMALL, S_AUTOSAVE, -1},
+    {S_KEYS, S_TOOLS, S_LOG, -1},
     {S_WIN, S_FULL, S_HUD, -1},
     {S_VOL, -1},
     {S_PADMAP, S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, -1},
-    {S_UPDATE, S_TOOLS, S_LOG, -1},
+    {S_STYLE, S_THEME, S_SCALE, S_VIEW, S_LANG, S_UPDATE, S_WIZ, S_QUIT, -1},
 };
+static void area_icon(int a, int cx, int cy, SDL_Color c);   // the game page's (further down)
 static int set_cat;
-static int sc_n(int c) { int n = 0; while (n < 8 && SC_ITEMS[c][n] >= 0) n++; return n; }
+static int sc_n(int c) { int n = 0; while (n < 11 && SC_ITEMS[c][n] >= 0) n++; return n; }
 static const char *sc_name(int c) {
     switch (c) {
-        case SC_GENERAL: return L("Geral", "General");
-        case SC_FOLDERS: return L("Pastas", "Folders");
-        case SC_DISPLAY: return L("Tela", "Display");
-        case SC_AUDIO: return L("Áudio", "Audio");
+        case SC_LIBRARY: return L("Biblioteca", "Library");
+        case SC_CONSOLE: return L("Console", "Console");
+        case SC_GRAPHICS: return L("Gráficos", "Graphics");
+        case SC_SOUND: return L("Som", "Sound");
         case SC_CONTROLS: return L("Controles", "Controls");
-        default: return L("Sistema", "System");
+        default: return L("Aplicativo", "App");
     }
 }
 // what a row does, under the list
 static const char *set_help(int i) {
     switch (i) {
+        case S_LANG: return L("O idioma do Peanuts e do menu dentro do jogo.", "The language of Peanuts and of the in-game menu.");
+        case S_THEME: return L("As cores, em qualquer interface. Mudam na hora.", "The colours, in either interface. They change at once.");
+        case S_STYLE: return L("Peanuts Linux: a deste builder. Peanuts Android: a do app Android (início com todos os jogos, páginas por áreas).", "Peanuts Linux: this builder's. Peanuts Android: the Android app's (one Home with every game, pages by areas).");
+        case S_SCALE: return L("‹ › muda o tamanho das letras, de 80% a 150%. Vale na hora.", "‹ › changes the letter size, 80% to 150%. Applies at once.");
+        case S_VIEW: return L("Como a biblioteca mostra os jogos (Y na biblioteca também muda).", "How the library shows the games (Y in the library changes it too).");
+        case S_ORDER: return L("A ordem dos jogos na biblioteca.", "The order of the games in the library.");
+        case S_WIZ: return L("Refaz a configuração inicial: pastas, chaves, controle.", "Runs the first-time setup again: folders, keys, controller.");
+        case S_QUIT: return L("Fecha o Peanuts.", "Closes Peanuts.");
+        case S_STEAMALL: return L("Põe todos os jogos na Steam como atalho. Os que já estão lá ficam como estão.", "Adds every game to Steam as a shortcut. The ones already there stay as they are.");
+        case S_AUTOSAVE: return L("Guarda uma cópia do save ao fechar cada jogo (as 5 últimas ficam).", "Keeps a copy of the save each time a game closes (the last 5 stay).");
+        case S_GAMES: return L("Onde estão os seus .nsp / .xci. As subpastas também são lidas.", "Where your .nsp / .xci are. Subfolders are read too.");
+        case S_ADDONS: return L("Updates e DLCs, se estiverem em outra pasta.", "Updates and DLC, when they are in another folder.");
+        case S_KEYS: return L("As chaves do seu console. Ficam só neste aparelho.", "Your console's keys. They stay on this device.");
+        case S_DEST: return L("Onde cada jogo instalado fica (uma pasta por jogo).", "Where each installed game goes (a folder per game).");
+        case S_SPACE: return L("Quanto os jogos instalados ocupam e quanto resta no destino.", "How much the installed games take and how much is left at the destination.");
+        case S_TOOLS: return L("O que instala os jogos. A instala de novo se faltar algo.", "What installs the games. A installs them again if something is missing.");
+        case S_LOG: return L("O que aconteceu na última instalação, linha a linha.", "What happened in the last install, line by line.");
         case S_WIN: case S_FULL: case S_HUD: case S_VOL: return L("Padrão para jogos novos. Cada jogo tem o seu na página do jogo e no menu dentro do jogo.", "The default for new games. Each game has its own on its page and in the in-game menu.");
         case S_RUMBLE: return L("A vibração do jogo no controle. Vale para todos os jogos; a página do jogo pode mudar só nele.", "The game's rumble on the controller. For every game; a game's page can change it for that game.");
         case S_RGAIN: return L("A força da vibração (no próximo início do jogo).", "How strong the rumble is (from the game's next start).");
@@ -1763,29 +2481,59 @@ static const char *set_help(int i) {
         default: return "";
     }
 }
+// the installed games' size and the free space at the destination, counted now and then (walking every folder is slow)
+static void space_text(char *o, size_t n) {
+    static uint32_t at; static long long used, fr; static int ng = -1;
+    if (ng != ngames || !at || sdl.GetTicks() - at > 60000) {
+        at = sdl.GetTicks(); ng = ngames; used = 0;
+        for (int i = 0; i < ngames; i++) if (games[i].dir[0]) used += dir_bytes(games[i].dir, 0);
+        struct statvfs fs; fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0;
+    }
+    char a[40], b[40]; size_text(used, a, sizeof a); size_text(fr, b, sizeof b);
+    snprintf(o, n, L("%s em %d jogo(s)  ·  %s livres", "%s in %d game(s)  ·  %s free"), a, ngames, b);
+}
 static void scr_settings(void) {
     fill(0, 0, DW, DH, U_BG);
     header(2);
-    // the sub-tabs
-    int tx = 70, ty = 124;
-    glyph(tx, ty + 14, "LT"); tx += 60;
-    for (int c = 0; c < SC_N; c++) {
-        const char *nm = sc_name(c); int tw = text_w(F_SMALL, nm) + 36;
-        if (c == set_cat) { rrect(tx, ty, tw, 40, 20, U_SEL); text(tx + 18, ty + 6, F_SMALL, nm, U_TEXT, 0); }
-        else text(tx + 18, ty + 6, F_SMALL, nm, U_DIM, 0);
-        tx += tw + 8;
+    // the categories, on the left (LT / RT)
+    int lx = 70, ly = 150, lw = 340;
+    for (int c = 0; c < SC_N; c++) {   // the selected one on banana yellow, each with its icon
+        int y = ly + c * 76, on = c == set_cat;
+        if (on && ui_style) rrect(lx, y, lw, 64, 32, U_BANANA);
+        else if (on) { rrect(lx, y, lw, 64, 18, U_SELFILL); fill(lx, y + 16, 5, 32, U_ACC); }
+        SDL_Color ic = on ? (ui_style ? U_ONBAN : U_TEXT) : U_DIM;
+        int cx = lx + 40, cy = y + 32;
+        switch (c) {
+            case SC_LIBRARY: tab_icon(0, cx, cy, ic); break;
+            case SC_CONSOLE: rrect(cx - 16, cy - 11, 32, 22, 6, ic); fill(cx - 10, cy - 5, 20, 10, on ? U_BANANA : U_BG); break;
+            case SC_GRAPHICS: area_icon(0, cx, cy, ic); break;
+            case SC_SOUND: rrect(cx - 14, cy - 6, 10, 12, 2, ic); { sdl.SetRenderDrawColor(ren, ic.r, ic.g, ic.b, 255); for (int t = 0; t < 10; t++) sdl.RenderDrawLine(ren, cx - 4 + t, cy - 6 - t, cx - 4 + t, cy + 6 + t); } break;
+            case SC_CONTROLS: area_icon(2, cx, cy, ic); break;
+            default: tab_icon(2, cx, cy, ic); break;
+        }
+        text(lx + 78, y + 15, F_ROW, sc_name(c), on ? (ui_style ? U_ONBAN : U_TEXT) : (ui_style ? U_TEXT : U_DIM), lw - 90);
     }
-    glyph(tx + 6, ty + 14, "RT");
+    { int gx = lx + 30, gy = ly + SC_N * 76 + 30; gx += glyph(gx, gy, "LT") + 8; gx += glyph(gx, gy, "RT") + 14; text(gx, gy - 13, F_SMALL, L("trocam", "switch"), U_FAINT, 0); }
+    // the rows: name, what it does under it, the value on the right
     int n = sc_n(set_cat); if (set_sel >= n) set_sel = n - 1; if (set_sel < 0) set_sel = 0;
-    int x = 70, y = 196, w = DW - 140, rh = 72, vis = 9, top = set_sel - vis + 1; if (top < 0) top = 0;
+    int x = lx + lw + 40, y = 150, w = DW - x - 70, rh = 108, vis = (DH - 120 - y) / rh, top = set_sel - vis + 1; if (top < 0) top = 0;
     for (int k = top; k < n && k < top + vis; k++) {
         int i = SC_ITEMS[set_cat][k];
         int ry = y + (k - top) * rh, on = k == set_sel;
-        rrect(x, ry, w, rh - 10, 16, on ? U_SEL : U_CARD);
+        rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
         const char *lab = "", *val = ""; char v[1300] = ""; SDL_Color vc = U_DIM;
         switch (i) {
             case S_LANG: lab = L("Idioma", "Language"); val = ui_lang ? "English" : "Português"; break;
-            case S_VIEW: lab = L("Vista da biblioteca", "Library view"); val = lib_view == 0 ? L("Carrossel", "Carousel") : lib_view == 1 ? L("Grade", "Grid") : L("Lista", "List"); break;
+            case S_STYLE: lab = L("Interface", "Interface"); val = ui_style ? "Peanuts Android" : "Peanuts Linux"; vc = U_ACC; break;
+            case S_THEME: lab = L("Cores", "Colours"); val = ui_lang ? THEMES[ui_theme].en : THEMES[ui_theme].pt; vc = U_ACC; break;
+            case S_SCALE: lab = L("Tamanho do texto", "Text size"); snprintf(v, sizeof v, "%d%%", ui_scale); val = v; break;
+            case S_VIEW: lab = ui_style ? L("Vista do início", "Home view") : L("Vista da biblioteca", "Library view");
+                val = ui_style ? view_name(lib_view) : lib_view_r == 0 ? L("Carrossel", "Carousel") : lib_view_r == 1 ? L("Grade", "Grid") : L("Lista", "List"); break;
+            case S_ORDER: lab = L("Ordem da biblioteca", "Library order"); val = order_name(lib_order); break;
+            case S_STEAMALL: { int have = 0, m = steam_todo(&have); lab = L("Todos os jogos na Steam", "Every game in Steam");
+                snprintf(v, sizeof v, m ? L("%d para adicionar", "%d to add") : L("Todos já estão lá", "All there already"), m); val = v; vc = m ? U_ACC : U_OK; break; }
+            case S_AUTOSAVE: lab = L("Cópias automáticas do save", "Automatic save copies"); val = auto_saves ? L("Sim", "On") : L("Não", "Off"); if (auto_saves) vc = U_OK; break;
+            case S_SPACE: lab = L("Espaço usado", "Space used"); space_text(v, sizeof v); val = v; break;
             case S_GAMES: lab = L("Pasta dos jogos", "Games folder"); val = games_dir; break;
             case S_ADDONS: lab = L("Pasta de updates e DLCs", "Updates and DLC folder"); val = addons_dir[0] ? addons_dir : L("(a mesma dos jogos)", "(the games folder)"); break;
             case S_KEYS: lab = "prod.keys"; val = keys_path; if (!is_file(keys_path)) vc = U_BAD; break;
@@ -1807,12 +2555,29 @@ static void scr_settings(void) {
             case S_XBOX: lab = L("Rótulos de botões do Xbox", "Xbox button labels"); val = ctl_xbox ? L("Sim", "On") : L("Não", "Off"); break;
             case S_PADMAP: lab = L("Mapeamento de botões", "Button mapping"); val = pm_kind_label(pm_kind(ctl_padmap)); if (ctl_padmap[0]) vc = U_ACC; break;
         }
-        text(x + 30, ry + 14, F_ROW, lab, i == S_QUIT ? U_BAD : U_TEXT, w / 2 - 40);
-        text_right(x + w - 30, ry + 20, F_SMALL, val, vc);
+        int vw = text_w(F_SMALL, val); if (vw > w / 2) vw = w / 2;
+        text(x + 30, ry + 14, F_ROW, lab, i == S_QUIT ? U_BAD : U_TEXT, w - vw - 120);
+        text(x + 30, ry + 58, F_TINY, set_help(i), on ? U_TEXT : U_FAINT, w - vw - 120);
+        if (i == S_SCALE) {   // a slider, 80% to 150%, and the value at its end
+            int sw = 420, sx = x + w - 30 - 110 - sw, sy = ry + 40, kx = sx + (ui_scale - 80) * sw / 70;
+            rrect(sx, sy - 4, sw, 8, 4, on ? alpha(U_TEXT, 70) : U_CARD2);
+            rrect(sx, sy - 4, kx - sx, 8, 4, U_ACC);
+            for (int st = 80; st <= 150; st += 10) circle(sx + (st - 80) * sw / 70, sy, 3, st <= ui_scale ? U_ACC : U_FAINT);
+            circle(kx, sy, on ? 15 : 12, U_TEXT);
+            text(sx, sy + 14, F_TINY, "A", U_FAINT, 0); text_right(sx + sw, sy + 8, F_SMALL, "A", U_FAINT);
+            text_right(x + w - 30, ry + 26, F_ROW, v, on ? U_TEXT : U_ACC);
+            continue;
+        }
+        if (i == S_THEME) {   // the theme's colours, beside its name
+            const theme_t *th = &THEMES[ui_theme]; int sx = x + w - 30 - vw - (on ? 76 : 0) - 100;
+            SDL_Color sw[3] = {hexc(th->bg), hexc(th->card), hexc(th->banana)};
+            for (int k2 = 0; k2 < 3; k2++) { circle(sx + k2 * 34, ry + 42, 15, alpha(U_TEXT, 120)); circle(sx + k2 * 34, ry + 42, 13, sw[k2]); }
+        }
+        if (on && (i == S_THEME || i == S_STYLE || i == S_ORDER || i == S_VIEW || i == S_LANG)) { text(x + w - 86 - vw, ry + 28, F_SMALL, "‹", U_TEXT, 0); text_right(x + w - 30, ry + 28, F_SMALL, "›", U_TEXT); text_right(x + w - 56, ry + 30, F_SMALL, val, U_TEXT); }
+        else text_right(x + w - 30, ry + 30, F_SMALL, val, vc);
     }
-    const char *hp = set_help(SC_ITEMS[set_cat][set_sel]);
-    if (hp[0]) { rrect(x, DH - 190, w, 84, 18, U_BG2); text(x + 30, DH - 172, F_SMALL, hp, U_DIM, w - 60); }
-    const char *h[] = {"A", L("Escolher", "Select"), "‹ ›", L("Mudar", "Change"), "LT RT", L("Categoria", "Category"), "B", L("Biblioteca", "Library"), ""}; hints(h);
+    if (n > vis) { int th = vis * rh - 12, bh = th * vis / n, by = y + (th - bh) * top / (n - vis); rrect(x + w + 12, y, 6, th, 3, U_CARD); rrect(x + w + 12, by, 6, bh, 3, U_DIM); }
+    const char *h[] = {"A", L("Escolher", "Select"), "‹ ›", L("Mudar", "Change"), "LT RT", L("Categoria", "Category"), "B", L("Início", "Home"), ""}; hints(h);
 }
 static void settings_handle(void) {
     if (press_lt()) { set_cat = (set_cat + SC_N - 1) % SC_N; set_sel = 0; cache_clear(); return; }
@@ -1834,7 +2599,16 @@ static void settings_handle(void) {
             else if (d) { int k = pm_kind(ctl_padmap); k = k >= PRE_N ? (d > 0 ? 0 : PRE_N - 1) : (k + d + PRE_N) % PRE_N; memcpy(pm_cur, PM_PRESET[k], sizeof pm_cur); pm_store(pm_cur); }
             break;
         case S_LANG: if (d || a) { ui_lang = !ui_lang; save_config(); cache_clear(); } break;
-        case S_VIEW: if (d || a) { lib_view = (lib_view + (d < 0 ? 2 : 1)) % 3; save_config(); cache_clear(); } break;
+        case S_STYLE: if (d || a) {   // the other interface; its own colours come along when the colours were the first one's default
+            int def_old = ui_style ? 7 : 0; ui_style = !ui_style;
+            if (ui_theme == def_old) ui_theme = ui_style ? 7 : 0;
+            theme_apply(); save_config(); cache_clear(); set_cat = SC_APP; set_sel = 0; } break;
+        case S_THEME: if (d || a) { ui_theme = (ui_theme + (d < 0 ? NTHEMES - 1 : 1)) % NTHEMES; theme_apply(); save_config(); cache_clear(); } break;
+        case S_SCALE: if (d) { int ns = ui_scale + 10 * d; if (ns < 80) ns = 80; if (ns > 150) ns = 150; if (ns != ui_scale) { ui_scale = ns; cache_clear(); fonts_open(); save_config(); } } break;
+        case S_ORDER: if (d || a) { lib_order = (lib_order + (d < 0 ? 3 : 1)) % 4; save_config(); scan_library(); cache_clear(); } break;
+        case S_STEAMALL: if (a) steam_all(); break;
+        case S_AUTOSAVE: if (d || a) { auto_saves = !auto_saves; save_config(); } break;
+        case S_VIEW: if (d || a) { if (ui_style) lib_view = (lib_view + (d < 0 ? HV_N - 1 : 1)) % HV_N; else lib_view_r = (lib_view_r + (d < 0 ? 2 : 1)) % 3; save_config(); cache_clear(); } break;
         case S_WIN: if (d || a) { def_window = (def_window + (d < 0 ? NWINDOWS - 1 : 1)) % NWINDOWS; save_config(); } break;
         case S_FULL: if (d || a) { def_fullscreen = !def_fullscreen; save_config(); } break;
         case S_VOL: if (d) { def_volume += 10 * d; if (def_volume < 0) def_volume = 0; if (def_volume > 100) def_volume = 100; save_config(); } break;
@@ -1862,20 +2636,43 @@ static void log_handle(void) {
     if (press_x()) { bld.len = 0; bld.tail[0] = 0; bld.err[0] = 0; cache_clear(); }
 }
 
+#define WX (ui_style ? 760 : 300)
+#define WW (ui_style ? DW - 760 - 150 : DW - 600)
 // ------------------------------------------------------------------ first-run wizard
 // 0 language, 1 games folder, 2 updates / DLC folder, 3 keys, 4 where games go, 5 summary
 static void wiz_card(const char *title, const char *sub) {
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, DH, (SDL_Color){22, 30, 48, 255}, (SDL_Color){11, 13, 18, 255});
-    text(70, 46, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
+    vgrad(0, 0, DW, DH, U_HEAD, U_BG);
+    text(70, 46, F_BIG, "Peanuts Native", U_TEXT, 0);
     text(70, 96, F_SMALL, L("Configuração inicial", "First-time setup"), U_DIM, 0);
-    for (int i = 0; i < 7; i++) circle(DW - 70 - (6 - i) * 34, 70, i == wiz_step ? 9 : 6, i <= wiz_step ? U_ACC : U_FAINT);
-    rrect(240, 180, DW - 480, DH - 330, 30, U_CARD);
-    text(300, 220, F_TITLE, title, U_TEXT, DW - 600);
-    text(300, 300, F_SMALL, sub, U_DIM, DW - 600);
+    if (ui_style) {   // the peanut on its round tile (SetupPeanut): whole on the welcome, a crack more with each step, open at the end
+        int cx = 400, cy = 560, r = 230;
+        circle(cx, cy, r, U_CARD2);
+        if (wiz_step < 6) {
+            peanut(cx, cy, 130, U_BANANA, U_WARN);
+            sdl.SetRenderDrawColor(ren, U_ONBAN.r, U_ONBAN.g, U_ONBAN.b, 255);
+            for (int k = 0; k < wiz_step; k++) {   // the cracks, zigzag across the waist
+                int y = cy - 40 + k * 16;
+                for (int t = 0; t < 3; t++) { sdl.RenderDrawLine(ren, cx - 60 + k * 6, y + t, cx - 20, y + 14 + t); sdl.RenderDrawLine(ren, cx - 20, y + 14 + t, cx + 18, y - 4 + t); sdl.RenderDrawLine(ren, cx + 18, y - 4 + t, cx + 56 - k * 4, y + 10 + t); }
+            }
+        } else {   // open: the two halves apart, the kernels between them
+            circle(cx - 70, cy - 70, 90, U_BANANA); circle(cx + 80, cy + 80, 96, U_BANANA);
+            circle(cx - 70, cy - 70, 66, U_WARN); circle(cx + 80, cy + 80, 70, U_WARN);
+            circle(cx - 60, cy - 60, 30, mixc(U_BANANA, U_TEXT, 40)); circle(cx + 70, cy + 70, 32, mixc(U_BANANA, U_TEXT, 40));
+        }
+    }
+    {   // the step bar: "Step 3 of 7" over seven segments
+        char sp[80]; snprintf(sp, sizeof sp, L("Passo %d de 7", "Step %d of 7"), wiz_step + 1);
+        int bw = 560, bx = DW - 70 - bw, sw = (bw - 6 * 8) / 7;
+        text_right(DW - 70, 40, F_SMALL, sp, U_DIM);
+        for (int i = 0; i < 7; i++) rrect(bx + i * (sw + 8), 86, sw, 8, 4, i < wiz_step ? U_OK : i == wiz_step ? U_ACC : U_CARD2);
+    }
+    rrect(WX - 60, 180, WW + 120, DH - 330, 30, U_CARD);
+    text(WX, 220, F_TITLE, title, U_TEXT, WW);
+    text(WX, 300, F_SMALL, sub, U_DIM, WW);
 }
 static void wiz_option(int i, const char *label, const char *detail, int good) {
-    int x = 300, y = 380 + i * 110, w = DW - 600, on = i == wiz_sel;
+    int x = WX, y = 380 + i * 110, w = WW, on = i == wiz_sel;
     rrect(x, y, w, 96, 22, on ? U_SEL : U_CARD2);
     text(x + 34, y + 14, F_ROW, label, U_TEXT, w - 140);
     if (detail && detail[0]) text(x + 34, y + 56, F_SMALL, detail, good ? U_OK : U_DIM, w - 140);
@@ -1886,8 +2683,17 @@ static void scr_wizard(void) {
         case 0: wiz_card(L("Bem-vindo", "Welcome"), L("Escolha o idioma da interface.", "Pick the interface language."));
             wiz_option(0, "Português", "", 0); wiz_option(1, "English", "", 0); break;
         case 1: wiz_card(L("Pasta dos jogos", "Games folder"), L("Onde estão os seus arquivos .nsp / .xci (subpastas incluídas).", "Where your .nsp / .xci files are (subfolders too)."));
-            snprintf(d, sizeof d, "%s  ·  %d %s", games_dir, ndet, L("jogo(s) encontrado(s)", "game(s) found"));
-            wiz_option(0, L("Usar esta pasta", "Use this folder"), d, ndet > 0); wiz_option(1, L("Escolher outra pasta…", "Pick another folder…"), "", 0); break;
+            snprintf(d, sizeof d, "%s", games_dir);
+            wiz_option(0, L("Usar esta pasta", "Use this folder"), d, 0); wiz_option(1, L("Escolher outra pasta…", "Pick another folder…"), "", 0);
+            {   // what is in it, at a glance
+                char c[120]; if (ndet) snprintf(c, sizeof c, ndet == 1 ? L("1 jogo encontrado", "1 game found") : L("%d jogos encontrados", "%d games found"), ndet);
+                else snprintf(c, sizeof c, "%s", L("Nenhum jogo aqui", "No games here"));
+                int cw = text_w(F_SMALL, c) + 70, xx = (WX + WW) - 34 - cw;
+                rrect(xx, 380 + 26, cw, 44, 22, ndet ? mixc(U_CARD, U_OK, 20) : U_WTINT);
+                circle(xx + 24, 380 + 48, 7, ndet ? U_OK : U_WARN);
+                text(xx + 42, 380 + 33, F_SMALL, c, ndet ? U_OK : U_WARN, 0);
+            }
+            break;
         case 2: { wiz_card(L("Updates e DLCs", "Updates and DLC"), L("Os updates e DLCs podem estar na mesma pasta ou em outra.", "Updates and DLC can be in the same folder or another one."));
             char up[1200]; snprintf(up, sizeof up, "%s/UPDATES", games_dir);
             wiz_option(0, L("Na mesma pasta dos jogos", "In the games folder"), games_dir, 0);
@@ -1904,7 +2710,7 @@ static void scr_wizard(void) {
             char fd[400], dl[200];
             const char *nm = pad ? sdl.GameControllerName(pad) : NULL;
             if (pad) snprintf(fd, sizeof fd, "%s", nm ? nm : "?"); else snprintf(fd, sizeof fd, "%s", L("Nenhum controle encontrado: conecte um, ou continue e configure depois.", "No controller found: connect one, or go on and set it later."));
-            text(300, 300, F_SMALL, fd, pad ? U_ACC : U_WARN, DW - 600);
+            text(WX, 300, F_SMALL, fd, pad ? U_ACC : U_WARN, WW);
             int k = pm_kind(ctl_padmap);
             snprintf(dl, sizeof dl, "%s: %s", L("Padrão", "Default"), pm_kind_label(k));
             wiz_option(0, dl, k < PRE_N ? pm_preset_desc(k) : L("Mapeado botão a botão", "Mapped button by button"), 1);
@@ -1926,12 +2732,16 @@ static void scr_wizard(void) {
             snprintf(vals[3], 120, "%s", sz); ok[3] = fr > (8ll << 30);
             for (int i = 0; i < 4; i++) {
                 int y = 380 + i * 76;
-                circle(330, y + 24, 12, ok[i] ? U_OK : U_WARN);
-                text(364, y + 6, F_ROW, rows[i], U_TEXT, 700);
-                text_right(DW - 300, y + 10, F_SMALL, vals[i], ok[i] ? U_OK : U_WARN);
+                circle(WX + 30, y + 24, 12, ok[i] ? U_OK : U_WARN);
+                text(WX + 64, y + 6, F_ROW, rows[i], U_TEXT, 700);
+                text_right((WX + WW), y + 10, F_SMALL, vals[i], ok[i] ? U_OK : U_WARN);
             }
-            int y = 380 + 4 * 76 + 20; rrect(300, y, DW - 600, 90, 22, U_SEL);
-            text_center(DW / 2, y + 26, F_ROW, L("Começar", "Start"), U_TEXT);
+            int y = 380 + 4 * 76 + 20, bw = (WW - 24) / 2;
+            rrect(WX, y, bw, 90, 45, U_BANANA); if (wiz_sel == 0) rframe(WX - 5, y - 5, bw + 10, 100, 50, 3, U_TEXT);
+            text_center(WX + bw / 2, y + 26, F_ROW, ngames ? L("Ir para o início", "Go Home") : L("Começar", "Start"), U_ONBAN);
+            rrect(WX + bw + 24, y, bw, 90, 45, wiz_sel == 1 ? U_SEL : U_CARD2);
+            char vj[120]; snprintf(vj, sizeof vj, "%s (%d)", L("Ver jogos para instalar", "See games to install"), ndet);
+            text_center(WX + bw + 24 + bw / 2, y + 26, F_ROW, vj, wiz_sel == 1 ? U_TEXT : U_DIM);
             break;
         }
     }
@@ -1943,9 +2753,9 @@ static void wizard_handle(void) {
         if (!pm_pop && pm_step >= PM_N) { wiz_step++; wiz_sel = 0; cache_clear(); }   // mapped: on to the end
         return;
     }
-    int n = wiz_step == 0 || wiz_step == 1 || wiz_step == 2 || wiz_step == 3 ? 2 : wiz_step == 4 ? (ndu ? (ndu < 4 ? ndu : 4) : 1) : wiz_step == 5 ? 4 : 1;
-    if (edge_up() && wiz_sel > 0) wiz_sel--;
-    if (edge_down() && wiz_sel < n - 1) wiz_sel++;
+    int n = wiz_step == 0 || wiz_step == 1 || wiz_step == 2 || wiz_step == 3 ? 2 : wiz_step == 4 ? (ndu ? (ndu < 4 ? ndu : 4) : 1) : wiz_step == 5 ? 4 : 2;
+    if ((edge_up() || (wiz_step == 6 && edge_left())) && wiz_sel > 0) wiz_sel--;
+    if ((edge_down() || (wiz_step == 6 && edge_right())) && wiz_sel < n - 1) wiz_sel++;
     if (press_b()) { if (wiz_step > 0) { wiz_step--; wiz_sel = 0; cache_clear(); } return; }
     if (!press_a()) return;
     cache_clear();
@@ -1960,7 +2770,7 @@ static void wizard_handle(void) {
             if (wiz_sel == 3) { pm_parse(ctl_padmap, pm_cur); pm_open(PMP_SEQ); return; }   // no controller: pm_open says so and stays
             if (wiz_sel == 1 || wiz_sel == 2) { memcpy(pm_cur, PM_PRESET[wiz_sel == 1 ? PRE_XBOX : PRE_NIN], sizeof pm_cur); pm_store(pm_cur); }   // the new default
             break;   // 0: the default as it is (Nintendo on a first run)
-        case 6: wizard_done = 1; save_config(); go(ngames ? SCR_LIB : SCR_INSTALL); return;
+        case 6: wizard_done = 1; save_config(); go(wiz_sel == 0 && ngames ? SCR_LIB : SCR_INSTALL); return;
     }
     wiz_step++; wiz_sel = 0;
 }
@@ -2030,7 +2840,7 @@ static void pk_up(void) {
 static void scr_pick(void) {
     if (!pk_npl) pk_places();
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, U_BG);
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
     text(70, 34, F_BIG, pk_title(), U_TEXT, DW - 140);
     // the places
     int sx = 70, sy = 150, sw = 420;
@@ -2057,8 +2867,8 @@ static void scr_pick(void) {
         int y = top_y + (i - pick_top) * rh, on = pk_focus == 1 && i == pick_sel;
         entry_t *e = &ent[i];
         if (e->kind == 2) {   // "use this folder": a button
-            rrect(lx, y, lw, rh - 10, 16, on ? U_OK : (SDL_Color){28, 60, 44, 255});
-            text(lx + 26, y + 14, F_ROW, L("Usar esta pasta", "Use this folder"), U_TEXT, lw - 52);
+            rrect(lx, y, lw, rh - 10, 16, U_BANANA); if (on) rframe(lx - 4, y - 4, lw + 8, rh - 2, 20, 3, U_TEXT);
+            text(lx + 26, y + 14, F_ROW, L("Usar esta pasta", "Use this folder"), U_ONBAN, lw - 52);
             continue;
         }
         rrect(lx, y, lw, rh - 10, 16, on ? U_SEL : U_CARD);
@@ -2098,6 +2908,1172 @@ static void pick_ui_handle(void) {
         pk_up(); cache_clear();
     }
 }
+
+// ---------- a game's page, as Peanuts Android's (dev.peanuts.ui.GamePage): the game at the left (its cover, name, version, play time and the one
+// yellow button: Play, or Build), its areas at the right as tiles that say what is set; A opens an area in their place, the game stays at the left;
+// L1 / R1 step to the area before or after; B goes back to the tiles, and from the tiles to Home; Y plays (or builds). A game that is not built yet
+// opens on its Build area.
+enum { AR_GRAPHICS, AR_MODS, AR_OPTIONS, AR_CONTROLS, AR_SAVES, AR_BUILD, AR_FILES, AR_HELP, AR_ADVANCED, AR_N };
+static int gp_det = -1;          // the page of a game not built yet: its row in det[]
+static int gp_area = -1, gp_tile, gp_row, gp_play;   // the area open (-1: the tiles), the tile, the area's row, the focus on the yellow button
+static const char *area_name(int a) {
+    static const char *pt[AR_N] = {"Gráficos", "Mods e cheats", "Opções do jogo", "Controles", "Saves", "Build", "Arquivos", "Ajuda", "Avançado"};
+    static const char *en[AR_N] = {"Graphics", "Mods & Cheats", "Game options", "Controls", "Saves", "Build", "Files", "Help", "Advanced"};
+    return ui_lang ? en[a] : pt[a];
+}
+static const char *area_about(int a) {
+    switch (a) {
+        case AR_GRAPHICS: return L("Como o jogo é desenhado e quão rápido roda. O que não for mudado aqui segue as Configurações.", "How the game is drawn and how fast it runs. What is not set here follows Settings.");
+        case AR_MODS: return L("Cheats e mods que você trouxe. Um cheat vale na hora em que o jogo abre; um mod troca arquivos do jogo.", "Cheats and mods you brought. A cheat works as the game opens; a mod replaces the game's files.");
+        case AR_OPTIONS: return L("As opções do próprio jogo e o idioma dele. A maioria vale a partir do próximo início.", "The game's own switches and its language. Most apply from the next start.");
+        case AR_CONTROLS: return L("Vibração, botões e movimento neste jogo. O que não for mudado aqui segue as Configurações.", "Rumble, buttons and motion for this game. What is not set here follows Settings.");
+        case AR_SAVES: return L("Os saves do jogo: guarde uma cópia ou traga uma de volta.", "The game's saves: back one up or bring one back.");
+        case AR_BUILD: return L("Faz o jogo a partir dos seus arquivos: a base, o update e as DLCs.", "Makes the game from your files: the base, its update and DLC.");
+        case AR_FILES: return L("A pasta do jogo, o atalho na Steam, copiar, mover e remover.", "The game's folder, its Steam shortcut, copy, move and remove.");
+        case AR_HELP: return L("O tempo de jogo, o último log para relatar um problema e os detalhes do jogo.", "Your play time, the newest log for a bug report, and the game's details.");
+        default: return L("Para testes e problemas. Cada opção começa no Automático.", "For testing and troubleshooting. Each switch starts at Auto.");
+    }
+}
+// the areas' icons, on their round tile
+static void area_icon(int a, int cx, int cy, SDL_Color c) {
+    SDL_Color b = U_CARD2;
+    switch (a) {
+        case AR_GRAPHICS: rframe(cx - 18, cy - 14, 36, 28, 5, 3, c); circle(cx - 6, cy - 4, 4, c); sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, 255); for (int t = 0; t < 10; t++) sdl.RenderDrawLine(ren, cx - 12 + t, cy + 10 - t, cx + 14, cy + 10 - t / 2); break;
+        case AR_MODS: sdl.SetRenderDrawColor(ren, c.r, c.g, c.b, 255); for (int t = 0; t < 14; t++) { sdl.RenderDrawLine(ren, cx - 14 + t, cy + 14 - t, cx - 4 + t, cy + 14 - t); } circle(cx + 8, cy - 8, 10, c); circle(cx + 8, cy - 8, 4, U_CARD2); break;
+        case AR_OPTIONS: rrect(cx - 18, cy - 10, 36, 22, 10, c); circle(cx - 8, cy + 1, 4, b); circle(cx + 8, cy - 2, 3, b); circle(cx + 12, cy + 4, 3, b); break;
+        case AR_CONTROLS: rrect(cx - 20, cy - 10, 40, 22, 11, c); fill(cx - 13, cy - 1, 10, 3, b); fill(cx - 9, cy - 5, 3, 10, b); circle(cx + 10, cy, 3, b); break;
+        case AR_SAVES: rrect(cx - 16, cy - 16, 32, 32, 5, c); fill(cx - 8, cy - 16, 16, 10, b); fill(cx - 9, cy + 3, 18, 13, b); break;
+        case AR_BUILD: ico_hammer(cx, cy, 30, c); break;
+        case AR_FILES: rrect(cx - 18, cy - 10, 36, 26, 5, c); rrect(cx - 18, cy - 15, 16, 8, 3, c); break;
+        case AR_HELP: circle(cx, cy, 17, c); text_center(cx, cy - 15, F_SMALL, "?", b); break;
+        default: tab_icon(2, cx, cy, c); break;
+    }
+}
+// an area's rows: an option (‹ ›), an action (A), a switch (A), a line of facts, or a heading
+enum { RW_OPT, RW_ACT, RW_INFO, RW_HEAD, RW_SWITCH };
+enum { AC_NONE, AC_PRESET, AC_COPYNOW, AC_AUTOSAVE, AC_RESTORE, AC_STEAM, AC_COPY, AC_MOVE, AC_REMOVE, AC_REBUILD, AC_USEUPD, AC_FORCE, AC_BUILD, AC_PLAY,
+       AC_CH_MASTER, AC_CH_TOGGLE, AC_CH_IMPORT, AC_CH_DELFILE, AC_MOD_TOGGLE, AC_MOD_IMPORT, AC_MOD_PURGE };
+typedef struct { int type, act, arg; const opt_t *o; char lab[160], val[300]; SDL_Color vc; const char *help; } arow_t;
+static arow_t arow[80]; static int narow;
+static arow_t *row_add(int type, int act, const char *lab, const char *val, SDL_Color vc, const char *help) {
+    if (narow >= 80) return &arow[79];
+    arow_t *r = &arow[narow++]; memset(r, 0, sizeof *r);
+    r->type = type; r->act = act; snprintf(r->lab, sizeof r->lab, "%s", lab ? lab : ""); snprintf(r->val, sizeof r->val, "%s", val ? val : ""); r->vc = vc; r->help = help ? help : "";
+    return r;
+}
+
+// ---------- Mods & cheats, wired the way Peanuts Android does (ModRuntime, Cheats): the host already reads both
+//   cheats: <game>/cheats/<build>.txt, Atmosphère's format, named by the first 16 hex digits of main's build ID (pack.tsv's "build main=");
+//           the player's files are kept in cheats/imported/ and merged into that one file (a section each when there are several);
+//           <build>.enabled lists the cheats turned on, one name a line (the host's states_read); game.env DM_CHEATS=cheats is the
+//           game's Cheats switch (run.sh starts in the game folder, so the folder is named from there)
+//   mods:   <game>/mods/<name>/, each with its RomFS files (romfs/, or atmosphere/contents/<title ID>/romfs/); mods/enabled.txt the ones
+//           on, in order, the first winning a file both have; game.env DM_ROMFS_OVERLAY=<romfs>:<romfs>... (hle_fs.c reads them live, nothing
+//           is copied). A mod with code (exefs) is listed, but its code is not run: that needs the game built with it
+static char mc_build[17], mc_for[700];
+static const char *mc_build_of(const game_t *g) {
+    if (!strcmp(mc_for, g->dir)) return mc_build;
+    snprintf(mc_for, sizeof mc_for, "%s", g->dir); mc_build[0] = 0;
+    char p[1300]; snprintf(p, sizeof p, "%s/pack.tsv", g->pack);
+    FILE *f = fopen(p, "r"); if (!f) return mc_build;
+    char ln[400];
+    while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "build\tmain=", 11)) {
+        int k = 0; for (const char *c = ln + 11; *c && k < 16 && isxdigit((unsigned char)*c); c++) mc_build[k++] = (char)toupper((unsigned char)*c);
+        mc_build[k == 16 ? 16 : 0] = 0; break;
+    }
+    fclose(f);
+    return mc_build;
+}
+typedef struct { char name[120], key[132], section[80]; int master, label, on; } chent_t;
+static chent_t chent[160]; static int nchent; static char ch_files[16][200]; static int nch_files;
+static void cheats_load(const game_t *g) {
+    nchent = 0; nch_files = 0;
+    const char *b = mc_build_of(g); if (!b[0]) return;
+    char p[1400]; snprintf(p, sizeof p, "%s/cheats/imported", g->dir);
+    DIR *d = opendir(p);
+    if (d) { struct dirent *e; while ((e = readdir(d)) && nch_files < 16) if (e->d_name[0] != '.') snprintf(ch_files[nch_files++], 200, "%s", e->d_name); closedir(d); }
+    snprintf(p, sizeof p, "%s/cheats/%s.txt", g->dir, b);
+    FILE *f = fopen(p, "r");
+    if (f) {
+        char ln[600], sec[80] = ""; chent_t *cur = NULL; int code = 0;
+        while (fgets(ln, sizeof ln, f)) {
+            char *s0 = ln; while (*s0 == ' ' || *s0 == '\t') s0++;
+            if ((*s0 == '[' || *s0 == '{') && strchr(s0, *s0 == '[' ? ']' : '}')) {
+                if (cur && !code) cur->label = 1;
+                char close = *s0 == '[' ? ']' : '}', *e = strchr(s0, close); *e = 0;
+                const char *nm = s0 + 1;
+                if (!strncmp(nm, "--SectionStart:", 15)) { snprintf(sec, sizeof sec, "%.*s", (int)strcspn(nm + 15, "-"), nm + 15); cur = NULL; code = 1; continue; }
+                if (!strncmp(nm, "--SectionEnd:", 13)) { sec[0] = 0; cur = NULL; code = 1; continue; }
+                if (nchent >= 160) { cur = NULL; continue; }
+                cur = &chent[nchent++]; memset(cur, 0, sizeof *cur);
+                snprintf(cur->name, sizeof cur->name, "%s", nm); snprintf(cur->section, sizeof cur->section, "%s", sec); cur->master = close == '}'; code = 0;
+                continue;
+            }
+            int hx = 0; for (char *c = s0; *c && !hx; c++) if (isxdigit((unsigned char)*c)) { int k = 0; while (isxdigit((unsigned char)c[k])) k++; if (k >= 8) hx = 1; c += k - 1; }
+            if (hx) code = 1;
+        }
+        if (cur && !code) cur->label = 1;
+        fclose(f);
+    }
+    for (int i = 0; i < nchent; i++) {   // a name's later entries are "Name #2", "Name #3" (the host's cheat_key)
+        int dup = 0; for (int j = 0; j < i; j++) if (!strcmp(chent[j].name, chent[i].name)) dup++;
+        if (dup) snprintf(chent[i].key, sizeof chent[i].key, "%s #%d", chent[i].name, dup + 1); else snprintf(chent[i].key, sizeof chent[i].key, "%s", chent[i].name);
+    }
+    snprintf(p, sizeof p, "%s/cheats/%s.enabled", g->dir, b);
+    f = fopen(p, "r");
+    if (f) { char ln[300]; while (fgets(ln, sizeof ln, f)) { ln[strcspn(ln, "\r\n")] = 0; for (int i = 0; i < nchent; i++) if (!strcmp(chent[i].key, ln)) chent[i].on = 1; } fclose(f); }
+}
+static void cheats_save(const game_t *g) {
+    const char *b = mc_build_of(g); if (!b[0]) return;
+    char p[1400]; snprintf(p, sizeof p, "%s/cheats/%s.enabled", g->dir, b);
+    FILE *f = fopen(p, "w"); if (!f) return;
+    for (int i = 0; i < nchent; i++) if (chent[i].on && !chent[i].master && !chent[i].label) fprintf(f, "%s\n", chent[i].key);
+    fclose(f);
+}
+static int cheats_master(void) { const char *v = kv_get(g_env, n_env, "DM_CHEATS"); return v && *v; }
+static void env_put(const char *k, const char *v) {
+    n_env = kv_set(g_env, n_env, 60, k, v && *v ? v : NULL);
+    kv_save(gp_env, g_env, n_env, 1, "# Peanuts Native: this game's options (the builder's game page writes them; run.sh exports them)\n");
+}
+// the one file the host reads, from the imported ones (a section each when there are more than one)
+static void cheats_merge(const game_t *g) {
+    const char *b = mc_build_of(g); if (!b[0]) return;
+    char p[1400]; snprintf(p, sizeof p, "%s/cheats/%s.txt", g->dir, b);
+    FILE *o = fopen(p, "w"); if (!o) return;
+    cheats_load(g);   // the file list
+    for (int i = 0; i < nch_files; i++) {
+        char q[1500]; snprintf(q, sizeof q, "%s/cheats/imported/%s", g->dir, ch_files[i]);
+        FILE *f = fopen(q, "r"); if (!f) continue;
+        if (nch_files > 1) fprintf(o, "[--SectionStart:%s--]\n", ch_files[i]);
+        char ln[600]; while (fgets(ln, sizeof ln, f)) { if (!strncasecmp(ln, "build ", 6)) continue; fputs(ln, o); }
+        if (nch_files > 1) fprintf(o, "\n[--SectionEnd:%s--]\n", ch_files[i]);
+        fputc('\n', o); fclose(f);
+    }
+    fclose(o);
+    if (!nch_files) unlink(p);
+}
+static int hex16_name(const char *n) { for (int k = 0; k < 16; k++) if (!isxdigit((unsigned char)n[k])) return 0; return 1; }
+void ui_cheat_pick_done(const char *path) {
+    game_t *g = gpage(); if (!g) return;
+    const char *b = mc_build_of(g);
+    if (!b[0]) { say_err(L("Não achei o build ID deste jogo (pack.tsv)", "This game's build ID was not found (pack.tsv)")); return; }
+    const char *nm = base_name(path);
+    if (hex16_name(nm) && strncasecmp(nm, b, 16)) { char m[300]; snprintf(m, sizeof m, L("Este arquivo é de outra versão do jogo (este é o build %s)", "This file is for another version of the game (this is build %s)"), b); say_err(m); return; }
+    char dir[1300]; snprintf(dir, sizeof dir, "%s/cheats/imported", g->dir); mkdir_p(dir);
+    char dst[1600]; snprintf(dst, sizeof dst, "%s/%s", dir, nm);
+    if (!copy_file(path, dst)) { say_err(L("Não deu para copiar o arquivo", "The file could not be copied")); return; }
+    cheats_merge(g);
+    if (!cheats_master()) env_put("DM_CHEATS", "cheats");
+    cheats_load(g);
+    int n = 0; for (int i = 0; i < nchent; i++) if (!chent[i].master && !chent[i].label) n++;
+    char m[200]; snprintf(m, sizeof m, L("%d cheat(s) importado(s): ligue os que quiser", "%d cheat(s) imported: turn on the ones you want"), n); say_ok(m);
+}
+// mods
+typedef struct { char name[200], romfs[400]; int on, code; } mod_t;
+static mod_t mods[48]; static int nmods;
+static void mods_load(const game_t *g) {
+    nmods = 0;
+    char md[1300]; snprintf(md, sizeof md, "%s/mods", g->dir);
+    DIR *d = opendir(md); if (!d) return;
+    struct dirent *e; char tid[17]; snprintf(tid, sizeof tid, "%.16s", g->tid);
+    while ((e = readdir(d)) && nmods < 48) {
+        if (e->d_name[0] == '.' || strchr(e->d_name, ':')) continue;
+        char p[1600]; snprintf(p, sizeof p, "%s/%s", md, e->d_name);
+        if (!is_dir(p)) continue;
+        mod_t *m = &mods[nmods]; memset(m, 0, sizeof *m); snprintf(m->name, sizeof m->name, "%s", e->d_name);
+        const char *cand[4] = {"romfs", "atmosphere/contents/%s/romfs", "contents/%s/romfs", "%s/romfs"};
+        for (int k = 0; k < 4 && !m->romfs[0]; k++) {
+            char rel[200]; snprintf(rel, sizeof rel, cand[k], tid);
+            char q[1900]; snprintf(q, sizeof q, "%s/%s", p, rel);
+            if (is_dir(q)) snprintf(m->romfs, sizeof m->romfs, "mods/%s/%s", e->d_name, rel);
+        }
+        const char *ex[3] = {"exefs", "atmosphere/contents/%s/exefs", "exefs_patches"};
+        for (int k = 0; k < 3; k++) { char rel[200]; snprintf(rel, sizeof rel, ex[k], tid); char q[1900]; snprintf(q, sizeof q, "%s/%s", p, rel); if (is_dir(q)) m->code = 1; }
+        nmods++;
+    }
+    closedir(d);
+    // the order: enabled.txt first (on), then the rest A to Z (off)
+    mod_t tmp[48]; int nt = 0;
+    snprintf(md, sizeof md, "%s/mods/enabled.txt", g->dir);
+    FILE *f = fopen(md, "r");
+    if (f) { char ln[300]; while (fgets(ln, sizeof ln, f)) { ln[strcspn(ln, "\r\n")] = 0; for (int i = 0; i < nmods; i++) if (!mods[i].on && !strcmp(mods[i].name, ln)) { mods[i].on = 1; tmp[nt++] = mods[i]; } } fclose(f); }
+    for (int i = 0; i < nmods; i++) if (!mods[i].on) tmp[nt++] = mods[i];
+    for (int i = 0; i < nt; i++) for (int j = i + 1; j < nt; j++) if (!tmp[i].on && !tmp[j].on && strcasecmp(tmp[i].name, tmp[j].name) > 0) { mod_t t = tmp[i]; tmp[i] = tmp[j]; tmp[j] = t; }
+    memcpy(mods, tmp, sizeof(mod_t) * (size_t)nt); nmods = nt;
+}
+static void mods_save(const game_t *g) {
+    char p[1300]; snprintf(p, sizeof p, "%s/mods/enabled.txt", g->dir);
+    FILE *f = fopen(p, "w");
+    char ov[4000] = ""; size_t n = 0;
+    for (int i = 0; i < nmods; i++) if (mods[i].on) {
+        if (f) fprintf(f, "%s\n", mods[i].name);
+        if (mods[i].romfs[0]) n += (size_t)snprintf(ov + n, n < sizeof ov ? sizeof ov - n : 0, "%s%s", n ? ":" : "", mods[i].romfs);
+    }
+    if (f) fclose(f);
+    env_put("DM_ROMFS_OVERLAY", ov);
+}
+void ui_mod_pick_done(const char *path) {
+    game_t *g = gpage(); if (!g) return;
+    char md[1300]; snprintf(md, sizeof md, "%s/mods", g->dir); mkdir_p(md);
+    char dst[1700]; snprintf(dst, sizeof dst, "%s/%s", md, base_name(path));
+    if (strchr(base_name(path), ':')) { say_err(L("O nome da pasta do mod não pode ter ':'", "The mod's folder name cannot have ':'")); return; }
+    if (is_dir(dst)) { say_warn(L("Já existe um mod com esse nome", "A mod with that name is there already")); return; }
+    char *argv[] = {"cp", "-a", (char *)path, dst, NULL};
+    job_start(1, L("Importando o mod", "Importing the mod"), path, dst, argv);
+}
+// the rows of Mods & cheats (both interfaces show them)
+static void mc_rows(const game_t *g) {
+    cheats_load(g); mods_load(g);
+    const char *b = mc_build_of(g); char v[400];
+    row_add(RW_HEAD, 0, L("Cheats", "Cheats"), "", U_DIM, "");
+    if (!b[0]) { row_add(RW_INFO, 0, L("Sem build ID", "No build ID"), L("refaça o jogo para usar cheats", "build the game again to use cheats"), U_DIM, ""); }
+    else {
+        int on = cheats_master();
+        row_add(RW_SWITCH, AC_CH_MASTER, L("Cheats neste jogo", "Cheats in this game"), on ? L("Sim", "On") : L("Não", "Off"), on ? U_OK : U_DIM,
+                L("Desligado, o jogo abre sem nenhum cheat. Vale no próximo início.", "Off, the game starts without any cheat. From the next start."));
+        int nreal = 0; char sec[80] = "";
+        for (int i = 0; i < nchent && narow < 70; i++) {
+            chent_t *c = &chent[i];
+            if (c->master) continue;
+            if (strcmp(sec, c->section)) { snprintf(sec, sizeof sec, "%s", c->section); if (sec[0]) row_add(RW_HEAD, 0, sec, "", U_DIM, ""); }
+            if (c->label) { if (strncmp(c->name, "--", 2)) row_add(RW_INFO, 0, c->name, "", U_DIM, ""); continue; }
+            arow_t *r = row_add(RW_SWITCH, AC_CH_TOGGLE, c->name, c->on ? L("Sim", "On") : L("Não", "Off"), c->on && on ? U_OK : U_DIM,
+                                on ? L("Liga ou desliga este cheat (vale no próximo início).", "Turns this cheat on or off (from the next start).") : L("Ligue \"Cheats neste jogo\" para que ele rode.", "Turn \"Cheats in this game\" on for it to run."));
+            r->arg = i; nreal++;
+        }
+        if (!nreal) row_add(RW_INFO, 0, L("Nenhum cheat ainda", "No cheats yet"), "", U_DIM, "");
+        snprintf(v, sizeof v, "%s.txt", b);
+        row_add(RW_ACT, AC_CH_IMPORT, L("Importar arquivo de cheats…", "Import a cheat file…"), v, U_DIM,
+                L("Um .txt do Atmosphère, com o nome do build deste jogo. Fica em cheats/ na pasta do jogo.", "An Atmosphère .txt named after this game's build. It goes into cheats/ in the game's folder."));
+        for (int i = 0; i < nch_files; i++) { arow_t *r = row_add(RW_ACT, AC_CH_DELFILE, ch_files[i], L("Remover", "Remove"), U_BAD, L("Tira este arquivo e os cheats dele.", "Takes this file and its cheats out.")); r->arg = i; }
+    }
+    row_add(RW_HEAD, 0, L("Mods", "Mods"), "", U_DIM, "");
+    if (!nmods) row_add(RW_INFO, 0, L("Nenhum mod ainda", "No mods yet"), "", U_DIM, "");
+    int place = 0;
+    for (int i = 0; i < nmods && narow < 76; i++) {
+        mod_t *m = &mods[i];
+        const char *st = !m->romfs[0] ? (m->code ? L("só código: não roda", "code only: does not run") : L("sem romfs", "no romfs")) : m->on ? L("Sim", "On") : L("Não", "Off");
+        char lab[260]; if (m->on) snprintf(lab, sizeof lab, "%d. %s", ++place, m->name); else snprintf(lab, sizeof lab, "%s", m->name);
+        arow_t *r = row_add(RW_SWITCH, AC_MOD_TOGGLE, lab, st, m->on && m->romfs[0] ? U_OK : U_DIM,
+                            m->code ? L("Este mod tem código (exefs): os arquivos dele valem, o código não (precisaria refazer o jogo com ele).", "This mod has code (exefs): its files work, its code does not (the game would need building with it).")
+                                    : L("A liga ou desliga; X sobe na ordem (o primeiro vence quando dois trocam o mesmo arquivo).", "A turns it on or off; X moves it up (the first wins when two replace the same file)."));
+        r->arg = i;
+    }
+    row_add(RW_ACT, AC_MOD_IMPORT, L("Importar mod (pasta)…", "Import a mod (folder)…"), "", U_DIM,
+            L("A pasta do mod com romfs/ dentro (ou atmosphere/contents/<title ID>/romfs). Ela é copiada para mods/ na pasta do jogo.", "The mod's folder with romfs/ inside (or atmosphere/contents/<title ID>/romfs). It is copied into mods/ in the game's folder."));
+    int off = 0; for (int i = 0; i < nmods; i++) if (!mods[i].on) off++;
+    if (off) row_add(RW_ACT, AC_MOD_PURGE, L("Apagar os mods desligados", "Delete the mods that are off"), "", U_BAD, L("Apaga do disco as pastas dos mods que estão desligados.", "Deletes the folders of the mods that are off."));
+}
+static void mods_purge(void) {
+    game_t *g = gpage(); if (!g) return;
+    mods_load(g); int n = 0;
+    for (int i = 0; i < nmods; i++) if (!mods[i].on) { char p[1600]; snprintf(p, sizeof p, "%s/mods/%s", g->dir, mods[i].name); rm_rf(p); n++; }
+    char m[120]; snprintf(m, sizeof m, L("%d mod(s) apagado(s)", "%d mod(s) deleted"), n); say_ok(m);
+}
+static int ch_del_i;
+static void cheat_file_del(void) {
+    game_t *g = gpage(); if (!g || ch_del_i >= nch_files) return;
+    char p[1500]; snprintf(p, sizeof p, "%s/cheats/imported/%s", g->dir, ch_files[ch_del_i]); unlink(p);
+    cheats_merge(g); say_ok(L("Arquivo de cheats removido", "Cheat file removed"));
+}
+// a row's action; 1 when it was one of these
+static int mc_do(arow_t *r) {
+    game_t *g = gpage(); if (!g) return 0;
+    switch (r->act) {
+        case AC_CH_MASTER: env_put("DM_CHEATS", cheats_master() ? NULL : "cheats"); return 1;
+        case AC_CH_TOGGLE: cheats_load(g); if (r->arg < nchent) { chent[r->arg].on = !chent[r->arg].on; cheats_save(g); } return 1;
+        case AC_CH_IMPORT: pick_start(PICK_CHEAT); return 1;
+        case AC_CH_DELFILE: ch_del_i = r->arg; ask(L("Remover este arquivo de cheats?", "Remove this cheat file?"), cheat_file_del); return 1;
+        case AC_MOD_TOGGLE: mods_load(g); if (r->arg < nmods && mods[r->arg].romfs[0]) {
+                                mod_t m = mods[r->arg]; m.on = !m.on;   // turned on: last of the ones on; off: out of the order
+                                for (int i = r->arg; i < nmods - 1; i++) mods[i] = mods[i + 1];
+                                int k = 0; while (k < nmods - 1 && mods[k].on) k++;
+                                for (int i = nmods - 1; i > k; i--) mods[i] = mods[i - 1];
+                                mods[k] = m; mods_save(g);
+                            } else if (r->arg < nmods) say_warn(L("Este mod não tem arquivos que o Peanuts use", "This mod has no files Peanuts uses"));
+                            return 1;
+        case AC_MOD_IMPORT: pick_start(PICK_MOD); return 1;
+        case AC_MOD_PURGE: ask(L("Apagar os mods desligados? As pastas deles saem do disco.", "Delete the mods that are off? Their folders leave the disk."), mods_purge); return 1;
+    }
+    return 0;
+}
+static void mc_up(arow_t *r) {   // X: a mod that is on, one place up
+    game_t *g = gpage(); if (!g || r->act != AC_MOD_TOGGLE) return;
+    mods_load(g); int i = r->arg;
+    if (i > 0 && i < nmods && mods[i].on && mods[i - 1].on) { mod_t t = mods[i]; mods[i] = mods[i - 1]; mods[i - 1] = t; mods_save(g); }
+}
+static void row_opt(const char *key) {
+    for (int i = 0; i < gs_nall; i++) if (!strcmp(gs_all[i]->key, key)) {
+        const opt_t *o = gs_all[i]; int ci = opt_index(o); char lb[200] = "", v[600];
+        if (ci < 0) snprintf(lb, sizeof lb, "%s", opt_value(o) ? opt_value(o) : ""); else opt_choice(o, ci, lb, sizeof lb, v, sizeof v);
+        arow_t *r = row_add(RW_OPT, AC_NONE, ui_lang ? o->en : o->pt, lb, ci > 0 ? U_ACC : U_DIM, ui_lang ? o->help_en : o->help_pt); r->o = o;
+        return;
+    }
+}
+static const char *preset_label(int p) { static const char *pt[4] = {"Equilíbrio", "Desempenho", "Bateria", "Personalizado"}, *en[4] = {"Balanced", "Performance", "Battery", "Custom"}; return ui_lang ? en[p & 3] : pt[p & 3]; }
+// the update / rebuild entry, as the game's state asks
+static const char *more_update_label(const game_t *g, SDL_Color *c) {
+    int sb = stale_bits(g->dir); *c = U_TEXT;
+    if (sb & (ST_CODE | ST_SHADERS)) { *c = U_WARN; return L("Atualizar o jogo (perfil novo)", "Update the game (new profile)"); }
+    if (sb & ST_HOST) { if (sb & ST_HOST_MUST) *c = U_WARN; return L("Atualizar o host do jogo", "Update the game's host"); }
+    char own[1200]; snprintf(own, sizeof own, "%s/nxhost", g->dir);
+    if (g->dir[0] && !is_file(own)) { *c = U_WARN; return L("Fazer o host do jogo", "Build the game's host"); }
+    return L("Construir de novo", "Build again");
+}
+static void area_rows(int a) {
+    narow = 0;
+    game_t *g = gp_det < 0 ? gpage() : NULL;
+    char v[600];
+    if (a == AR_BUILD && gp_det >= 0) {   // a game that is not built yet
+        det_t *d = &det[gp_det];
+        int ok = det_ok(d) || d->force;
+        row_add(RW_HEAD, 0, L("Os arquivos do jogo", "The game's files"), "", U_DIM, "");
+        snprintf(v, sizeof v, "%s", base_name(d->path)); row_add(RW_INFO, 0, L("Base", "Base"), v, U_TEXT, L("O jogo, do jeito que veio do seu console.", "The game, as it came from your console."));
+        if (d->upd_ver >= 0) { snprintf(v, sizeof v, "v%d", d->upd_ver); row_add(RW_SWITCH, AC_USEUPD, L("Instalar com o update", "Install with the update"), d->use_upd ? L("Sim", "On") : L("Não", "Off"), d->use_upd ? U_OK : U_DIM, L("O update mais novo encontrado ao lado do jogo.", "The newest update found beside the game.")); }
+        else row_add(RW_INFO, 0, L("Update", "Update"), L("Nenhum encontrado", "None found"), U_DIM, "");
+        snprintf(v, sizeof v, "%d", d->ndlc); row_add(RW_INFO, 0, "DLC", v, U_TEXT, L("As DLCs com o mesmo title ID entram junto.", "The DLC with the same title ID go in too."));
+        row_add(RW_HEAD, 0, L("Onde e como", "Where and how"), "", U_DIM, "");
+        { long long need = 0; struct stat st; if (!stat(d->path, &st)) need += st.st_size; for (int k = 0; k < d->nadd; k++) if (!stat(d->add[k], &st)) need += st.st_size;
+          struct statvfs fs; long long fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0;
+          char a1[40], a2[40]; size_text(need, a1, sizeof a1); size_text(fr, a2, sizeof a2); snprintf(v, sizeof v, L("cerca de %s  ·  %s livres", "about %s  ·  %s free"), a1, a2);
+          row_add(RW_INFO, 0, L("Espaço", "Space"), v, fr > need * 2 ? U_TEXT : U_BAD, L("O que o jogo ocupa pronto, contra o que resta no destino.", "What the built game takes, against what is left at the destination.")); }
+        row_add(RW_INFO, 0, L("Destino", "Destination"), builds_dir, U_DIM, "");
+        row_add(RW_INFO, 0, L("Tempo", "Time"), L("de 5 a 40 minutos, conforme o jogo", "5 to 40 minutes, by game"), U_DIM, L("Os shaders levam a maior parte. O console pode ficar de lado.", "The shaders take most of it. The console can be put down."));
+        if (!d->prof) { row_add(RW_HEAD, 0, L("Ainda sem suporte", "Not supported yet"), "", U_BAD, ""); row_add(RW_INFO, 0, L("Este jogo não tem perfil", "This game has no profile"), L("Ainda não dá para construir", "It cannot be built yet"), U_BAD, L("Um perfil diz ao Peanuts como transformar o jogo. Os jogos com perfil chegam a cada versão.", "A profile tells Peanuts how to turn the game. Games with profiles come with each version.")); return; }
+        if (!det_ok(d)) row_add(RW_SWITCH, AC_FORCE, L("Construir mesmo assim", "Build anyway"), d->force ? L("Sim", "On") : L("Não", "Off"), d->force ? U_WARN : U_DIM, L("Esta versão do jogo não foi testada: pode não abrir.", "This version of the game was not tested: it may not start."));
+        row_add(RW_ACT, AC_BUILD, ok ? (bld.active || qactive ? L("Adicionar à fila", "Add to queue") : L("Construir", "Build")) : L("Construir (versão não testada)", "Build (untested version)"), "", U_BANANA, "");
+        return;
+    }
+    if (!g) return;
+    switch (a) {
+        case AR_GRAPHICS: {
+            int p = preset_now(); arow_t *r = row_add(RW_OPT, AC_PRESET, L("Perfil de uso", "Profile"), preset_label(p), p < 3 ? U_ACC : U_WARN,
+                L("Equilíbrio: o que o perfil do jogo escolheu. Desempenho: menos travadas. Bateria: 30 fps.", "Balanced: what the game's profile chose. Performance: fewer hitches. Battery: 30 fps.")); (void)r;
+            row_add(RW_HEAD, 0, L("Velocidade", "Speed"), "", U_DIM, "");
+            row_opt("DM_FPS_TARGET"); row_opt("hud");
+            row_add(RW_HEAD, 0, L("Imagem", "Picture"), "", U_DIM, "");
+            row_opt("fullscreen"); row_opt("window"); row_opt("DM_VK_PICTURE_ASPECT"); row_opt("DM_VK_STRETCH"); row_opt("DM_VK_PICTURE_SIZE");
+            row_add(RW_HEAD, 0, L("Driver", "Driver"), "", U_DIM, ""); row_opt("VKDRIVER");
+            break;
+        }
+        case AR_OPTIONS: {
+            int n0 = narow;
+            for (int i = 0; i < gs_nall; i++) if (gs_is_dyn(gs_all[i]) && strcmp(gs_all[i]->key, "DM_FPS_TARGET") && strcmp(gs_all[i]->key, "DM_VK_PICTURE_ASPECT")) row_opt(gs_all[i]->key);
+            if (narow == n0) row_add(RW_INFO, 0, L("Este jogo não tem opções próprias", "This game has no options of its own"), "", U_DIM, "");
+            row_add(RW_HEAD, 0, L("Idioma e som", "Language and sound"), "", U_DIM, "");
+            row_opt("DM_LANG"); row_opt("volume"); row_opt("mute");
+            break;
+        }
+        case AR_CONTROLS: row_opt("DM_RUMBLE"); row_opt("DM_RUMBLE_GAIN"); row_opt("DM_PAD_MAP"); row_opt("DM_XBOX_LABELS"); row_opt("DM_MOTION"); row_opt("DM_MOTION_INVERT"); break;
+        case AR_SAVES: {
+            static uint32_t last; if (sdl.GetTicks() - last > 1500) { last = sdl.GetTicks(); saves_scan(g); }
+            row_add(RW_ACT, AC_COPYNOW, L("Fazer cópia agora", "Back up now"), "", U_TEXT, L("Guarda o save como está agora.", "Keeps the save as it is now."));
+            row_add(RW_SWITCH, AC_AUTOSAVE, L("Cópias automáticas", "Automatic copies"), auto_saves ? L("Sim", "On") : L("Não", "Off"), auto_saves ? U_OK : U_DIM, L("Ao fechar o jogo. As 5 últimas ficam.", "When the game closes. The last 5 stay."));
+            row_add(RW_HEAD, 0, L("Trazer uma cópia de volta", "Bring a copy back"), "", U_DIM, "");
+            if (!nbk) row_add(RW_INFO, 0, L("Nenhuma cópia ainda", "No copies yet"), "", U_DIM, "");
+            for (int i = 0; i < nbk && narow < 76; i++) {
+                int yy, mo, dd, hh, mi, ss; char d[120];
+                if (sscanf(bk_name[i], "%d-%d-%d_%d-%d-%d", &yy, &mo, &dd, &hh, &mi, &ss) == 6) snprintf(d, sizeof d, "%02d/%02d/%04d  ·  %02d:%02d", dd, mo, yy, hh, mi); else snprintf(d, sizeof d, "%s", bk_name[i]);
+                arow_t *r = row_add(RW_ACT, AC_RESTORE, d, strstr(bk_name[i], "_auto.") ? L("Automática", "Automatic") : L("Manual", "Manual"), U_DIM, L("A traz esta cópia de volta. O save de agora fica ao lado.", "A brings this copy back. The save of now stays beside it.")); r->arg = i;
+            }
+            break;
+        }
+        case AR_BUILD: {
+            char why[200]; status_reason(g, why, sizeof why); SDL_Color c; char st[80]; status_of(g, st, sizeof st, &c);
+            row_add(RW_INFO, 0, L("Estado", "State"), st, c, why);
+            version_text(version_of(g->name), v, sizeof v); row_add(RW_INFO, 0, L("Versão", "Version"), v, U_TEXT, "");
+            SDL_Color uc; const char *ul = more_update_label(g, &uc);
+            row_add(RW_ACT, AC_REBUILD, ul, "", uc, L("Só o que mudou é refeito; os saves ficam.", "Only what changed is redone; the saves stay."));
+            break;
+        }
+        case AR_FILES: {
+            char sz[40]; size_text(game_bytes(g->dir), sz, sizeof sz);
+            row_add(RW_INFO, 0, L("Pasta", "Folder"), g->dir, U_DIM, L("Ela roda sozinha: copie para outro console e use o run.sh.", "It runs on its own: copy it to another console and use run.sh."));
+            row_add(RW_INFO, 0, L("Tamanho", "Size"), sz, U_TEXT, "");
+            row_add(RW_ACT, AC_STEAM, steam_has(g) ? L("Atualizar o atalho na Steam", "Update the Steam shortcut") : L("Adicionar à Steam", "Add to Steam"), steam_has(g) ? L("Na Steam", "In Steam") : "", U_OK, L("Um atalho para o run.sh do jogo. Reinicie a Steam para ver.", "A shortcut to the game's run.sh. Restart Steam to see it."));
+            row_add(RW_ACT, AC_COPY, L("Copiar para…", "Copy to…"), "", U_TEXT, L("Uma cópia da pasta inteira, com o save.", "A copy of the whole folder, with the save."));
+            row_add(RW_ACT, AC_MOVE, L("Mover para…", "Move to…"), "", U_TEXT, L("Para o cartão SD ou outra pasta.", "To the SD card or another folder."));
+            row_add(RW_ACT, AC_REMOVE, L("Remover jogo", "Remove game"), "", U_BAD, L("Apaga a pasta e o save dela. Os seus arquivos .nsp ficam.", "Deletes the folder and its save. Your .nsp files stay."));
+            break;
+        }
+        case AR_HELP: {
+            const playt_t *pt = play_time(g->dir); char du[60], wh[60]; fmt_dur(pt->total, du, sizeof du); fmt_when(pt->last, wh, sizeof wh);
+            row_add(RW_INFO, 0, L("Jogado", "Played"), du, U_TEXT, ""); row_add(RW_INFO, 0, L("Última vez", "Last played"), wh, U_TEXT, "");
+            snprintf(v, sizeof v, "%d", pt->runs); row_add(RW_INFO, 0, L("Partidas", "Sessions"), v, U_TEXT, "");
+            snprintf(v, sizeof v, "%s/logs/last-run.log", g->dir); row_add(RW_INFO, 0, L("Log da última partida", "Newest log"), v, U_DIM, L("Anexe este arquivo ao relatar um problema.", "Attach this file to a bug report."));
+            row_add(RW_INFO, 0, "Title ID", g->tid, U_DIM, "");
+            break;
+        }
+        case AR_MODS: mc_rows(g); break;
+        case AR_ADVANCED: {
+            static const char *k[] = {"DM_VK_PSO_ASYNC", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_VEGETATION", "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", "DM_VK_IMG_LIMIT_MB",
+                                      "DM_VK_IMG_PSI", "DM_MEM_FILEBACK", "DM_NVN_GPU_TS", "DM_VK_MESH_PREPASS_SKIP", "DISABLE_GAMESCOPE_WSI", NULL};
+            for (int i = 0; k[i]; i++) row_opt(k[i]);
+            break;
+        }
+    }
+}
+// what an area's tile says is set
+static void area_line(int a, char *o, size_t n) {
+    game_t *g = gpage(); o[0] = 0; if (!g) return;
+    switch (a) {
+        case AR_GRAPHICS: { char fp[80]; game_fps(g, fp, sizeof fp); snprintf(o, n, "%s  ·  %s", preset_label(preset_now()), fp); break; }
+        case AR_OPTIONS: { int k = 0; for (int i = 0; i < gs_nall; i++) if (gs_is_dyn(gs_all[i]) && strcmp(gs_all[i]->key, "DM_FPS_TARGET") && strcmp(gs_all[i]->key, "DM_VK_PICTURE_ASPECT")) k++;
+                           snprintf(o, n, k ? L("%d opções do jogo  ·  idioma", "%d game options  ·  language") : L("Idioma e som", "Language and sound"), k); break; }
+        case AR_CONTROLS: { const char *r = kv_get(g_env, n_env, "DM_RUMBLE"); snprintf(o, n, "%s: %s", L("Vibração", "Rumble"), !r ? L("Padrão", "Default") : !strcmp(r, "0") ? L("Não", "Off") : L("Sim", "On")); break; }
+        case AR_MODS: { cheats_load(g); mods_load(g); int c = 0, m = 0; for (int i = 0; i < nchent; i++) if (chent[i].on && !chent[i].master && !chent[i].label) c++; for (int i = 0; i < nmods; i++) if (mods[i].on) m++;
+                        if (!nchent && !nmods) snprintf(o, n, "%s", L("Nenhum ainda", "None yet"));
+                        else snprintf(o, n, L("%d cheat(s)%s  ·  %d mod(s) ligado(s)", "%d cheat(s)%s  ·  %d mod(s) on"), c, cheats_master() ? "" : L(" (desligados)", " (off)"), m); break; }
+        case AR_SAVES: if (nbk) snprintf(o, n, L("%d cópia(s)  ·  automáticas %s", "%d copies  ·  automatic %s"), nbk, auto_saves ? L("ligadas", "on") : L("desligadas", "off"));
+                       else snprintf(o, n, L("Nenhuma cópia  ·  automáticas %s", "No copies  ·  automatic %s"), auto_saves ? L("ligadas", "on") : L("desligadas", "off")); break;
+        case AR_BUILD: { SDL_Color c; char st[80]; status_of(g, st, sizeof st, &c); snprintf(o, n, "%s", st); break; }
+        case AR_FILES: { char sz[40]; size_text(game_bytes(g->dir), sz, sizeof sz); snprintf(o, n, "%s%s", sz, steam_has(g) ? L("  ·  na Steam", "  ·  in Steam") : ""); break; }
+        case AR_HELP: { char du[60]; fmt_dur(play_time(g->dir)->total, du, sizeof du); snprintf(o, n, "%s %s", du, L("jogadas", "played")); break; }
+        default: snprintf(o, n, "%s", L("Tudo no automático", "Everything on Auto")); break;
+    }
+}
+static int area_warn(int a) { game_t *g = gpage(); return g && a == AR_BUILD && g->dir[0] && (stale_bits(g->dir) & (ST_CODE | ST_SHADERS | ST_HOST_MUST)); }
+static void game_open(int gi, int area) {
+    cur_game = gi; gp_det = -1; gp_area = area; gp_tile = area >= 0 ? area : 0; gp_row = 0; gp_play = 0;
+    gs_load(&games[gi]); saves_scan(&games[gi]); go(SCR_GAME);
+}
+static void det_open(int di) { gp_det = di; cur_game = -1; gp_area = AR_BUILD; gp_row = 0; gp_play = 0; go(SCR_GAME); }
+static void a_scr_game(void) {
+    game_t *g = gp_det < 0 ? gpage() : NULL;
+    det_t *d = gp_det >= 0 && gp_det < ndet ? &det[gp_det] : NULL;
+    if (!g && !d) { go(SCR_LIB); return; }
+    fill(0, 0, DW, DH, U_BG);
+    // the game, at the left
+    int lw = 560, lx = 40, ly = 40, lh = DH - 40 - 104;
+    rrect(lx, ly, lw, lh, 30, U_CARD);
+    const char *tid = g ? g->tid : d->tid; char t[256]; pretty_name(g ? g->name : d->name, t, sizeof t);
+    int cs = 360, cx = lx + (lw - cs) / 2, cy = ly + 40;
+    draw_cover(tid, g ? g->dir : "", t, cx, cy, cs, cs, d && !d->prof ? 120 : 255); cover_round(cx, cy, cs, cs, 30, U_CARD);
+    wrap_text(lx + 40, cy + cs + 30, F_BIG, t, U_TEXT, lw - 80, 2, 48);
+    char v[200]; version_text(version_of(g ? g->name : d->name), v, sizeof v);
+    int ty = cy + cs + 30 + (text_w(F_BIG, t) > lw - 80 ? 96 : 52);
+    text(lx + 40, ty, F_SMALL, v, U_DIM, lw - 80);
+    if (g) {
+        const playt_t *pt = play_time(g->dir); char du[60], wh[60], ln[200]; fmt_dur(pt->total, du, sizeof du); fmt_when(pt->last, wh, sizeof wh);
+        snprintf(ln, sizeof ln, pt->runs ? L("%s jogadas  ·  %s", "%s played  ·  %s") : "%s%s", pt->runs ? du : L("Nunca jogado", "Never played"), pt->runs ? wh : "");
+        { const char *cl = ""; (void)cl; }
+        // the clock
+        circle(lx + 52, ty + 58, 11, U_DIM); circle(lx + 52, ty + 58, 8, U_CARD); fill(lx + 51, ty + 51, 2, 8, U_DIM); fill(lx + 51, ty + 57, 6, 2, U_DIM);
+        text(lx + 74, ty + 44, F_SMALL, ln, U_DIM, lw - 120);
+    } else {
+        SDL_Color c; char st[80]; hent_t e = {d->prof ? HK_NEED : HK_NOSUP, -1, gp_det}; if (det_queued(d)) e.kind = HK_BUILDING; ent_state(&e, st, sizeof st, &c);
+        status_pill(lx + 40, ty + 40, st, c);
+    }
+    {   // the one yellow button: Play, or Build
+        int bw = lw - 80, bx = lx + 40, by = ly + lh - 40 - 92, on = gp_play;
+        int can = g ? g->playable : (d->prof && !det_queued(d));
+        const char *bl = g ? L("Jogar", "Play") : det_queued(d) ? L("Na fila de build", "In the build queue") : !d->prof ? L("Ainda sem suporte", "Not supported yet") : (bld.active || qactive) ? L("Adicionar à fila", "Add to queue") : L("Construir", "Build");
+        rrect(bx, by, bw, 92, 46, can ? U_BANANA : U_CARD2);
+        if (on) rframe(bx - 6, by - 6, bw + 12, 104, 52, 3, U_TEXT);
+        int tw = text_w(F_ROW, bl) + 50, ix = bx + (bw - tw) / 2;
+        if (g) { sdl.SetRenderDrawColor(ren, U_ONBAN.r, U_ONBAN.g, U_ONBAN.b, 255); for (int k = 0; k < 24; k++) sdl.RenderDrawLine(ren, ix + k, by + 46 - 20 + k * 20 / 24, ix + k, by + 46 + 20 - k * 20 / 24); }
+        else ico_hammer(ix + 12, by + 46, 26, can ? U_ONBAN : U_DIM);
+        text(ix + 50, by + 27, F_ROW, bl, can ? U_ONBAN : U_DIM, 0);
+        glyph(bx + bw - 54, by + 46, "Y");
+    }
+    // the areas, at the right
+    int rx = lx + lw + 40, rw = DW - rx - 60, ry = 40;
+    if (gp_area < 0) {
+        text(rx, ry + 6, F_BIG, L("Ajustes deste jogo", "This game's settings"), U_TEXT, 0);
+        int cols = 3, gap = 24, tw = (rw - (cols - 1) * gap) / cols, th = 196;
+        for (int a = 0; a < AR_N; a++) {
+            int x = rx + (a % cols) * (tw + gap), y = ry + 90 + (a / cols) * (th + gap), on = !gp_play && gp_tile == a;
+            rrect(x, y, tw, th, 26, on ? U_SEL : U_CARD);
+            circle(x + 58, y + 62, 34, on ? U_BANANA : U_CARD2);
+            area_icon(a, x + 58, y + 62, on ? U_ONBAN : U_TEXT);
+            if (area_warn(a)) circle(x + tw - 34, y + 34, 9, U_BANANA);
+            text(x + 28, y + 112, F_ROW, area_name(a), U_TEXT, tw - 56);
+            char ln[200]; area_line(a, ln, sizeof ln); text(x + 28, y + 152, F_TINY, ln, U_DIM, tw - 56);
+        }
+        if (!gp_play) { rrect(rx, DH - 104 - 90, rw, 70, 20, U_BG2); text(rx + 26, DH - 104 - 70, F_SMALL, area_about(gp_tile), U_DIM, rw - 52); }
+        if (gp_play) { const char *h[] = {"A", g ? L("Jogar", "Play") : L("Construir", "Build"), "›", L("Ajustes", "Settings"), "B", L("Início", "Home"), ""}; hints(h); }
+        else { const char *h[] = {"A", L("Abrir", "Open"), "Y", g ? L("Jogar", "Play") : L("Construir", "Build"), "B", L("Início", "Home"), ""}; hints(h); }
+        return;
+    }
+    // an area open: its name (L1 / R1 to the next), what it is about, its rows
+    {
+        int x = rx; glyph(x, ry + 30, "LB"); x += 60;
+        circle(x + 26, ry + 30, 26, U_BANANA); area_icon(gp_area, x + 26, ry + 30, U_ONBAN);
+        text(x + 68, ry + 4, F_BIG, area_name(gp_area), U_TEXT, 0);
+        glyph(x + 68 + text_w(F_BIG, area_name(gp_area)) + 24, ry + 30, "RB");
+        text(rx, ry + 72, F_SMALL, area_about(gp_area), U_DIM, rw);
+    }
+    area_rows(gp_area);
+    if (gp_row >= narow) gp_row = narow - 1;
+    if (gp_row < 0) gp_row = 0;
+    int y0 = ry + 130, rh = 84, vis = (DH - 104 - 110 - y0) / rh, top = gp_row - vis + 2; if (top < 0) top = 0;
+    for (int i = top, k = 0; i < narow && k < vis; i++, k++) {
+        arow_t *r = &arow[i]; int y = y0 + k * rh, on = !gp_play && i == gp_row;
+        if (r->type == RW_HEAD) { text(rx + 8, y + 34, F_SMALL, r->lab, r->vc.r == U_BAD.r && r->vc.g == U_BAD.g ? U_BAD : U_ACC, rw); continue; }
+        if (r->act == AC_BUILD) { rrect(rx, y + 4, rw, rh - 12, 36, U_BANANA); if (on) rframe(rx - 5, y - 1, rw + 10, rh - 2, 40, 3, U_TEXT);
+                                  ico_hammer(rx + rw / 2 - text_w(F_ROW, r->lab) / 2 - 28, y + 4 + (rh - 12) / 2, 24, U_ONBAN); text_center(rx + rw / 2 + 12, y + 20, F_ROW, r->lab, U_ONBAN); continue; }
+        rrect(rx, y, rw, rh - 10, 18, on ? U_SEL : U_CARD);
+        text(rx + 28, y + 18, F_ROW, r->lab, r->act == AC_REMOVE ? U_BAD : U_TEXT, rw / 2);
+        int vw = text_w(F_SMALL, r->val); if (vw > rw / 2 - 60) vw = rw / 2 - 60;
+        if (r->type == RW_SWITCH) {
+            int on2 = !strcmp(r->val, L("Sim", "On"));
+            int sx = rx + rw - 30 - 76; rrect(sx, y + 18, 76, 38, 19, on2 ? U_ACC : U_CARD2); circle(on2 ? sx + 57 : sx + 19, y + 37, 14, on2 ? U_BG : U_DIM);
+        } else if (r->type == RW_OPT) {
+            if (on) { text_right(rx + rw - 28, y + 22, F_SMALL, "›", U_TEXT); text(rx + rw - 64 - vw - 22, y + 22, F_SMALL, "‹", U_TEXT, 0); }
+            text_right(rx + rw - 56, y + 24, F_SMALL, r->val, on ? U_TEXT : r->vc);
+        } else if (r->type == RW_ACT) {
+            if (r->val[0]) text_right(rx + rw - 64, y + 24, F_SMALL, r->val, U_DIM);
+            text_right(rx + rw - 28, y + 22, F_SMALL, "›", U_DIM);
+        } else text_right(rx + rw - 28, y + 24, F_SMALL, r->val, r->vc);
+    }
+    if (narow && gp_row < narow && arow[gp_row].help[0] && !gp_play) { rrect(rx, DH - 104 - 90, rw, 70, 20, U_BG2); text(rx + 26, DH - 104 - 70, F_SMALL, arow[gp_row].help, U_DIM, rw - 52); }
+    arow_t *r = narow ? &arow[gp_row] : NULL;
+    if (r && r->type == RW_OPT) { const char *h[] = {"‹ ›", L("Mudar", "Change"), "Y", g ? L("Jogar", "Play") : L("Construir", "Build"), "LB RB", L("Outra área", "Other area"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Escolher", "Select"), "Y", g ? L("Jogar", "Play") : L("Construir", "Build"), "LB RB", L("Outra área", "Other area"), "B", L("Voltar", "Back"), ""}; hints(h); }
+}
+static void det_build(void) {
+    det_t *d = gp_det >= 0 ? &det[gp_det] : NULL; if (!d) return;
+    if (!d->prof) { say_err(L("Este jogo ainda não tem perfil", "This game has no profile yet")); return; }
+    if (det_queued(d)) { go(SCR_INSTALL); return; }
+    if (!det_ok(d) && !d->force) { say_warn(L("Versão não testada: ligue \"Construir mesmo assim\"", "Untested version: turn \"Build anyway\" on")); return; }
+    int busy = bld.active || qactive;
+    if (!busy) for (int i = 0; i < ndet; i++) det[i].sel = 0;
+    if (queue_add(gp_det)) { say_ok(busy ? L("Entrou na fila de build", "Joined the build queue") : L("Build começou", "Build started")); cache_clear(); }
+}
+static void game_play_or_build(void) {
+    game_t *g = gp_det < 0 ? gpage() : NULL;
+    if (g) { cache_clear(); play_game(g); }
+    else det_build();
+}
+static void row_do(arow_t *r, int dir) {
+    game_t *g = gpage();
+    if (!dir && r->type != RW_OPT && mc_do(r)) { cache_clear(); return; }
+    if (r->type == RW_OPT) {
+        if (!dir) dir = 1;
+        if (r->act == AC_PRESET) { int p = preset_now(); p = p > 2 ? 0 : (p + dir + 3) % 3; preset_apply(p); say_ok(preset_label(p)); cache_clear(); return; }
+        if (r->o) opt_cycle(r->o, dir);
+        return;
+    }
+    if (dir) return;
+    switch (r->act) {
+        case AC_COPYNOW: save_backup(); break;
+        case AC_AUTOSAVE: auto_saves = !auto_saves; save_config(); break;
+        case AC_RESTORE: snprintf(restore_pick, sizeof restore_pick, "%s", bk_name[r->arg]); ask(L("Trazer esta cópia de volta? O save de agora fica ao lado (save.before-restore).", "Bring this copy back? The save of now stays beside it (save.before-restore)."), save_restore); break;
+        case AC_STEAM: if (g) { char err[300] = ""; int rr = steam_add(g, err, sizeof err); (rr ? say_ok : say_err)(rr ? (rr == 2 ? L("Atalho adicionado: reinicie a Steam para ver", "Shortcut added: restart Steam to see it") : L("Atalho atualizado", "Shortcut updated")) : err); } break;
+        case AC_COPY: case AC_MOVE: dest_for = r->act == AC_COPY ? 1 : 2; dest_ui_sel = 0; go(SCR_DEST); break;
+        case AC_REMOVE: if (g) { char q[400]; pretty_name(g->name, q, sizeof q); char t2[500]; snprintf(t2, sizeof t2, "%s \"%s\"? %s", L("Remover", "Remove"), q, L("A pasta e o save dele serão apagados.", "Its folder and save will be deleted.")); ask(t2, do_remove); } break;
+        case AC_REBUILD: if (g) { int sb = stale_bits(g->dir);
+            ask(sb & (ST_CODE | ST_SHADERS) ? L("Atualizar este jogo agora? Ele é refeito com o perfil novo.", "Update this game now? It is rebuilt with the new profile.")
+                : sb & ST_HOST ? L("Fazer o host deste jogo de novo? Leva alguns minutos.", "Build this game's host again? It takes a few minutes.")
+                : L("Construir este jogo de novo?", "Build this game again?"), do_rebuild); } break;
+        case AC_USEUPD: if (gp_det >= 0) { det_t *d = &det[gp_det]; d->use_upd = !d->use_upd; if (det_ok(d)) d->force = 0; } break;
+        case AC_FORCE: if (gp_det >= 0) det[gp_det].force = !det[gp_det].force; break;
+        case AC_BUILD: det_build(); break;
+    }
+}
+static void a_game_handle(void) {
+    game_t *g = gp_det < 0 ? gpage() : NULL;
+    if (!g && !(gp_det >= 0 && gp_det < ndet)) { go(SCR_LIB); return; }
+    if (press_y()) { game_play_or_build(); return; }
+    if (gp_play) {
+        if (edge_right() || edge_up() || edge_down()) { gp_play = 0; return; }
+        if (press_a()) { game_play_or_build(); return; }
+        if (press_b()) { go(SCR_LIB); return; }
+        return;
+    }
+    if (gp_area < 0) {   // the tiles
+        int cols = 3;
+        if (edge_left()) { if (gp_tile % cols) gp_tile--; else { gp_play = 1; return; } }
+        if (edge_right() && gp_tile % cols < cols - 1 && gp_tile < AR_N - 1) gp_tile++;
+        if (edge_up() && gp_tile >= cols) gp_tile -= cols;
+        if (edge_down() && gp_tile + cols < AR_N) gp_tile += cols;
+        if (press_b()) { go(SCR_LIB); return; }
+        if (press_a()) { gp_area = gp_tile; gp_row = 0; cache_clear(); }
+        return;
+    }
+    if (g && (press_lb() || press_rb())) { gp_area = (gp_area + (press_rb() ? 1 : AR_N - 1)) % AR_N; gp_tile = gp_area; gp_row = 0; cache_clear(); return; }
+    if (press_b()) { if (!g) { go(SCR_LIB); return; } gp_tile = gp_area; gp_area = -1; cache_clear(); return; }
+    area_rows(gp_area);
+    // the focus skips headings and plain facts
+    int ok_row[80]; for (int i = 0; i < narow; i++) ok_row[i] = !(arow[i].type == RW_HEAD || (arow[i].type == RW_INFO && !arow[i].help[0]));
+    if (edge_up()) { int i = gp_row - 1; while (i >= 0 && !ok_row[i]) i--; if (i >= 0) gp_row = i; }
+    if (edge_down()) { int i = gp_row + 1; while (i < narow && !ok_row[i]) i++; if (i < narow) gp_row = i; }
+    if (gp_row < narow && !ok_row[gp_row]) { int i = gp_row; while (i < narow && !ok_row[i]) i++; if (i < narow) gp_row = i; }
+    if (edge_left() && (gp_row >= narow || arow[gp_row].type != RW_OPT)) { gp_play = 1; return; }
+    if (gp_row >= narow) return;
+    arow_t *r = &arow[gp_row];
+    if (r->type == RW_OPT) { int dir = edge_right() || press_a() ? 1 : edge_left() ? -1 : 0; if (dir) row_do(r, dir); }
+    else if (press_a()) row_do(r, 0);
+    if (press_x() && r->type == RW_OPT && r->o) { opt_reset(r->o); cache_clear(); }
+    else if (press_x() && r->act == AC_MOD_TOGGLE) { mc_up(r); cache_clear(); }
+}
+
+
+
+// ---------- Mods & cheats, the Linux interface's page: the rows of mc_rows as cards, the way Settings lays them out
+static void scr_mods(void) {
+    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
+    fill(0, 0, DW, DH, U_BG);
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
+    draw_cover(g->tid, g->dir, g->name, 70, 26, 70, 70, 255);
+    char t[256]; pretty_name(g->name, t, sizeof t);
+    text(166, 26, F_BIG, L("Mods e cheats", "Mods & Cheats"), U_TEXT, 0); text(166, 72, F_SMALL, t, U_DIM, DW - 300);
+    narow = 0; mc_rows(g);
+    int ok[80]; for (int i = 0; i < narow; i++) ok[i] = !(arow[i].type == RW_HEAD || (arow[i].type == RW_INFO && !arow[i].help[0]));
+    if (mc_sel >= narow) mc_sel = narow - 1;
+    while (mc_sel < narow - 1 && mc_sel >= 0 && !ok[mc_sel]) mc_sel++;
+    int x = 70, y0 = 150, w = DW - 140, rh = 78, vis = (DH - 200 - y0) / rh, top = mc_sel - vis + 2; if (top < 0) top = 0;
+    for (int i = top, k = 0; i < narow && k < vis; i++, k++) {
+        arow_t *r = &arow[i]; int y = y0 + k * rh, on = i == mc_sel;
+        if (r->type == RW_HEAD) { text(x + 6, y + 30, F_SMALL, r->lab, U_ACC, w); continue; }
+        rrect(x, y, w, rh - 10, 16, on ? U_SEL : U_CARD);
+        text(x + 30, y + 16, F_ROW, r->lab, r->vc.r == U_BAD.r && r->vc.g == U_BAD.g && r->type == RW_ACT && !strcmp(r->val, L("Remover", "Remove")) ? U_TEXT : U_TEXT, w / 2 + 200);
+        if (r->type == RW_SWITCH) {
+            int sw = !strcmp(r->val, L("Sim", "On"));
+            int sx = x + w - 30 - 76; rrect(sx, y + 15, 76, 38, 19, sw ? U_OK : U_CARD2); circle(sw ? sx + 57 : sx + 19, y + 34, 14, U_TEXT);
+            if (strcmp(r->val, L("Sim", "On")) && strcmp(r->val, L("Não", "Off"))) text_right(sx - 20, y + 22, F_SMALL, r->val, U_DIM);
+        } else text_right(x + w - 30, y + 22, F_SMALL, r->val, r->type == RW_ACT && r->act == AC_CH_DELFILE ? U_BAD : r->vc);
+    }
+    if (mc_sel >= 0 && mc_sel < narow && arow[mc_sel].help[0]) { rrect(x, DH - 184, w, 84, 18, U_BG2); text(x + 30, DH - 166, F_SMALL, arow[mc_sel].help, U_DIM, w - 60); }
+    job_card();
+    if (mc_sel >= 0 && mc_sel < narow && arow[mc_sel].act == AC_MOD_TOGGLE) { const char *h[] = {"A", L("Ligar / desligar", "On / off"), "X", L("Subir na ordem", "Move up"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Escolher", "Select"), "B", L("Voltar", "Back"), ""}; hints(h); }
+}
+static void mods_handle(void) {
+    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
+    if (press_b()) { go(SCR_GAME); return; }
+    narow = 0; mc_rows(g);
+    int ok[80]; for (int i = 0; i < narow; i++) ok[i] = !(arow[i].type == RW_HEAD || (arow[i].type == RW_INFO && !arow[i].help[0]));
+    if (edge_up()) { int i = mc_sel - 1; while (i >= 0 && !ok[i]) i--; if (i >= 0) mc_sel = i; }
+    if (edge_down()) { int i = mc_sel + 1; while (i < narow && !ok[i]) i++; if (i < narow) mc_sel = i; }
+    if (mc_sel < 0 || mc_sel >= narow) return;
+    if (press_a()) { mc_do(&arow[mc_sel]); cache_clear(); }
+    if (press_x()) { mc_up(&arow[mc_sel]); if (mc_sel > 0 && arow[mc_sel].act == AC_MOD_TOGGLE && arow[mc_sel - 1].act == AC_MOD_TOGGLE) mc_sel--; cache_clear(); }
+}
+// ---------- the "Peanuts Linux" interface (ui-refresh): its header, library views and game page; the dispatchers pick by Settings › App › Interface
+static void r_header(int section) {
+    vgrad(0, 0, DW, 120, U_HEAD, alpha(U_BG, 0));
+    text(70, 30, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
+    const char *tabs[3] = {L("Biblioteca", "Library"), L("Instalar", "Install"), L("Configurações", "Settings")};
+    int x = 520;
+    x += glyph(x - 60, 52, "LB") - 34;
+    for (int i = 0; i < 3; i++) {
+        int w = text_w(F_ROW, tabs[i]) + 84;
+        SDL_Color tc = i == section ? U_TEXT : U_DIM;
+        if (i == section) rrect(x, 30, w, 46, 23, U_SEL);
+        tab_icon(i, x + 38, 53, tc);
+        text(x + 60, 36, F_ROW, tabs[i], tc, 0);
+        x += w + 14;
+    }
+    glyph(x + 6, 52, "RB");
+    if (bld.active) {
+        char s[120]; snprintf(s, sizeof s, "%s %d%%", L("Instalando", "Installing"), prog.pct > 0 ? prog.pct : 0);
+        int w = text_w(F_SMALL, s) + 60;
+        rrect(DW - 70 - w, 32, w, 42, 21, (SDL_Color){30, 60, 110, 255});
+        circle(DW - 70 - w + 22, 53, 6, U_ACC);
+        text(DW - 70 - w + 38, 40, F_SMALL, s, U_TEXT, 0);
+        fill(DW - 70 - w + 18, 70, (int)((w - 36) * (prog.pct > 0 ? prog.pct : 0) / 100.0), 3, U_ACC);
+        // beside it: blank the screen while it installs (Select)
+        const char *bl = L("Apagar tela", "Screen off");
+        int bw = text_w(F_SMALL, bl) + text_w(F_TINY, "Select") + 26 + 46, bx = DW - 70 - w - 14 - bw;
+        rrect(bx, 32, bw, 42, 21, U_CARD2);
+        int gx = bx + 12; gx += glyph(gx, 53, "Select") + 10;
+        text(gx, 40, F_SMALL, bl, U_TEXT, 0);
+    }
+}
+static void add_tile(int x, int y, int w, int h, int selected) {
+    rrect(x, y, w, h, w / 14, selected ? U_CARD2 : U_CARD);
+    rframe(x, y, w, h, w / 14, 2, selected ? U_ACC : U_LINE);
+    int cx = x + w / 2, cy = y + h / 2 - 30;
+    circle(cx, cy, w / 8, selected ? U_ACC : U_CARD2);
+    fill(cx - w / 16, cy - 3, w / 8, 6, U_TEXT); fill(cx - 3, cy - w / 16, 6, w / 8, U_TEXT);
+    text_center(cx, cy + w / 8 + 16, w > 300 ? F_ROW : F_SMALL, L("Instalar jogos", "Install games"), U_TEXT);
+}
+static void lib_carousel(void) {
+    int n = lib_n(), s = lib_sel;
+    if (s < ngames) lib_backdrop(&games[s]);
+    header(0);
+    int cy = 470, big = 440, small = 260, gap = 40;
+    for (int d = -3; d <= 3; d++) {
+        int i = s + d; if (i < 0 || i >= n) continue;
+        int sz = d ? small : big;
+        int cx = DW / 2 + (d == 0 ? 0 : (d > 0 ? 1 : -1) * (big / 2 + gap + small / 2 + (abs(d) - 1) * (small + gap)));
+        int x = cx - sz / 2, y = cy - sz / 2;
+        if (i == ngames) { add_tile(x, y, sz, sz, d == 0); continue; }
+        if (d == 0) { rrect(x - 10, y - 10, sz + 20, sz + 20, 26, U_ACC); }
+        draw_cover(games[i].tid, games[i].dir, games[i].name, x, y, sz, sz, d ? 150 : 255);
+    }
+    if (s < ngames) {
+        game_t *g = &games[s];
+        char t[256], v[120], st[80]; SDL_Color sc;
+        pretty_name(g->name, t, sizeof t); version_text(version_of(g->name), v, sizeof v); status_of(g, st, sizeof st, &sc);
+        text_center(DW / 2, cy + big / 2 + 40, F_TITLE, t, U_TEXT);
+        const playt_t *pt = g->dir[0] ? play_time(g->dir) : NULL;
+        char line[300], du[60], wh[60];
+        if (pt && pt->runs) { fmt_dur(pt->total, du, sizeof du); fmt_when(pt->last, wh, sizeof wh); snprintf(line, sizeof line, "%s  ·  %s %s  ·  %s", v, du, L("jogadas", "played"), wh); }
+        else snprintf(line, sizeof line, "%s  ·  %s", v, L("Nunca jogado", "Never played"));
+        if (s == lib_recent()) { const char *c = L("CONTINUAR JOGANDO", "CONTINUE PLAYING"); int w = text_w(F_TINY, c) + 28; chip(DW / 2 - w / 2, cy - big / 2 - 58, c, U_ACC, (SDL_Color){12, 16, 24, 255}); }
+        int lw = text_w(F_SMALL, line), sw = text_w(F_SMALL, st) + 40;
+        int lx = DW / 2 - (lw + 24 + sw) / 2;
+        text(lx, cy + big / 2 + 112, F_SMALL, line, U_DIM, 0);
+        rrect(lx + lw + 24, cy + big / 2 + 106, sw, 38, 19, (SDL_Color){sc.r / 4, sc.g / 4, sc.b / 4, 255});
+        text(lx + lw + 44, cy + big / 2 + 112, F_SMALL, st, sc, 0);
+    } else {
+        text_center(DW / 2, cy + big / 2 + 40, F_TITLE, ngames ? L("Instalar mais jogos", "Install more games") : L("Nenhum jogo instalado ainda", "No games installed yet"), U_TEXT);
+        text_center(DW / 2, cy + big / 2 + 112, F_SMALL, L("Escolha os jogos da sua pasta e o Peanuts prepara cada um", "Pick games from your folder and Peanuts prepares each one"), U_DIM);
+    }
+    // the position: one dot a game
+    int dots = n > 24 ? 24 : n, dx = DW / 2 - dots * 11;
+    for (int i = 0; i < dots; i++) circle(dx + i * 22 + 11, cy + big / 2 + 182, i == (s * dots / (n ? n : 1)) ? 6 : 4, i == (s * dots / (n ? n : 1)) ? U_ACC : U_FAINT);
+}
+static void lib_grid(void) {
+    header(0);
+    int cols = 6, sz = 250, gx = 34, gy = 96, x0 = (DW - (cols * sz + (cols - 1) * gx)) / 2, y0 = 150;
+    int n = lib_n(), rows_vis = 3, row = lib_sel / cols, top = row - rows_vis + 1; if (top < 0) top = 0;
+    for (int i = top * cols; i < n && i < (top + rows_vis) * cols; i++) {
+        int c = i % cols, r = i / cols - top, x = x0 + c * (sz + gx), y = y0 + r * (sz + gy);
+        int on = i == lib_sel;
+        if (i == ngames) { add_tile(x, y, sz, sz, on); continue; }
+        if (on) rrect(x - 8, y - 8, sz + 16, sz + 16, 22, U_ACC);
+        draw_cover(games[i].tid, games[i].dir, games[i].name, x, y, sz, sz, 255);
+        char t[256]; pretty_name(games[i].name, t, sizeof t);
+        text(x, y + sz + 14, F_SMALL, t, on ? U_TEXT : U_DIM, sz);
+        char st[80]; SDL_Color sc; status_of(&games[i], st, sizeof st, &sc);
+        circle(x + 6, y + sz + 62, 5, sc); text(x + 20, y + sz + 50, F_TINY, st, U_FAINT, sz - 20);
+    }
+}
+static void lib_list(void) {
+    header(0);
+    int x = 70, y = 150, w = 1040, rh = 112, n = lib_n(), vis = 7, top = lib_sel - vis + 1; if (top < 0) top = 0;
+    int rec = lib_recent();
+    {   // the order, above the list
+        char o[160]; snprintf(o, sizeof o, "%s: %s", L("Ordem", "Order"), order_name(lib_order));
+        text(x + 4, y - 40 + 6, F_TINY, o, U_FAINT, 0);
+    }
+    for (int i = top; i < n && i < top + vis; i++) {
+        int ry = y + (i - top) * rh, on = i == lib_sel;
+        rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
+        if (i == ngames) {
+            circle(x + 56, ry + 50, 30, U_CARD2); fill(x + 42, ry + 47, 28, 6, U_TEXT); fill(x + 53, ry + 36, 6, 28, U_TEXT);
+            text(x + 120, ry + 30, F_ROW, L("Instalar jogos", "Install games"), U_TEXT, 0); continue;
+        }
+        draw_cover(games[i].tid, games[i].dir, games[i].name, x + 10, ry + 10, 80, 80, 255);
+        char t[256], v[120], st[80], sub[300], du[60], wh[60]; SDL_Color sc;
+        pretty_name(games[i].name, t, sizeof t); version_text(version_of(games[i].name), v, sizeof v); status_of(&games[i], st, sizeof st, &sc);
+        const playt_t *pt = games[i].dir[0] ? play_time(games[i].dir) : NULL;
+        if (pt && pt->runs) { fmt_dur(pt->total, du, sizeof du); fmt_when(pt->last, wh, sizeof wh); snprintf(sub, sizeof sub, "%s  ·  %s  ·  %s", v, du, wh); }
+        else snprintf(sub, sizeof sub, "%s  ·  %s", v, L("Nunca jogado", "Never played"));
+        int pw = text_w(F_SMALL, st) + 56;
+        text(x + 112, ry + 14, F_ROW, t, U_TEXT, w - 112 - pw - 60);
+        text(x + 112, ry + 58, F_SMALL, sub, on ? U_TEXT : U_DIM, w - 112 - pw - 60);
+        status_pill(x + w - pw - 24, ry + 30, st, sc);
+        if (i == rec && !on) fill(x, ry + 20, 5, rh - 52, U_ACC);
+    }
+    if (n > vis) { int th = vis * rh - 12, bh = th * vis / n, by = y + (th - bh) * top / (n - vis); rrect(x + w + 10, y, 6, th, 3, U_CARD); rrect(x + w + 10, by, 6, bh, 3, U_DIM); }
+    // the selected game: cover, state and why, play time, last played, frame rate, size
+    int px = x + w + 40, pw = DW - px - 70, py = y - 10, ph = DH - py - 112;
+    rrect(px, py, pw, ph, 24, U_CARD);
+    if (lib_sel < ngames) {
+        game_t *g = &games[lib_sel];
+        int cs = 260;
+        draw_cover(g->tid, g->dir, g->name, px + 36, py + 36, cs, cs, 255);
+        char t[256], v[120], st[80], why[200]; SDL_Color sc;
+        pretty_name(g->name, t, sizeof t); version_text(version_of(g->name), v, sizeof v); status_of(g, st, sizeof st, &sc); status_reason(g, why, sizeof why);
+        int tx = px + 36 + cs + 28, tw = pw - cs - 100;
+        if (lib_sel == rec) chip(tx, py + 40, L("CONTINUAR JOGANDO", "CONTINUE PLAYING"), U_ACC, (SDL_Color){12, 16, 24, 255});
+        status_pill(tx, py + (lib_sel == rec ? 90 : 44), st, sc);
+        wrap_text(tx, py + (lib_sel == rec ? 146 : 100), F_SMALL, why, U_DIM, tw, 3, 34);
+        text(px + 36, py + cs + 60, F_BIG, t, U_TEXT, pw - 72);
+        char vl[200]; snprintf(vl, sizeof vl, "%s  ·  %s", v, g->tid);
+        text(px + 36, py + cs + 114, F_SMALL, vl, U_DIM, pw - 72);
+        const playt_t *pt = g->dir[0] ? play_time(g->dir) : NULL;
+        char du[60], wh[60], fp[80], sz[40];
+        fmt_dur(pt ? pt->total : 0, du, sizeof du); fmt_when(pt ? pt->last : 0, wh, sizeof wh); game_fps(g, fp, sizeof fp);
+        size_text(g->dir[0] ? game_bytes(g->dir) : 0, sz, sizeof sz);
+        int ty = py + cs + 170, gw = (pw - 72 - 20) / 2, gh = 120;
+        stat_tile(px + 36, ty, gw, gh, L("TEMPO JOGADO", "TIME PLAYED"), du, U_TEXT);
+        stat_tile(px + 36 + gw + 20, ty, gw, gh, L("ÚLTIMA VEZ", "LAST PLAYED"), wh, U_TEXT);
+        stat_tile(px + 36, ty + gh + 20, gw, gh, L("LIMITE DE FPS", "FRAME RATE CAP"), fp, U_TEXT);
+        stat_tile(px + 36 + gw + 20, ty + gh + 20, gw, gh, L("TAMANHO", "SIZE"), sz, U_TEXT);
+    } else {
+        text(px + 40, py + 60, F_BIG, L("Instalar jogos", "Install games"), U_TEXT, pw - 80);
+        text(px + 40, py + 120, F_SMALL, L("Os jogos da sua pasta, com capa,", "The games in your folder, with covers,"), U_DIM, pw - 80);
+        text(px + 40, py + 156, F_SMALL, L("updates e DLCs encontrados.", "updates and DLC found."), U_DIM, pw - 80);
+    }
+}
+static void r_scr_lib(void) {
+    fill(0, 0, DW, DH, U_BG);
+    if (lib_sel >= lib_n()) lib_sel = lib_n() - 1;
+    if (lib_sel < 0) lib_sel = 0;
+    if (lib_view_r == 0) lib_carousel(); else if (lib_view_r == 1) lib_grid(); else lib_list();
+    char vy[80]; snprintf(vy, sizeof vy, "%s", L("Mudar vista", "Change view"));
+    if (lib_sel < ngames) { const char *h[] = {"A", L("Jogar", "Play"), "X", L("Página do jogo", "Game page"), "Y", vy, "B", L("Sair", "Quit"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Instalar jogos", "Install games"), "Y", vy, "B", L("Sair", "Quit"), ""}; hints(h); }
+}
+static void r_lib_handle(void) {
+    if (press_start() && ngames) { steam_all(); return; }
+    int n = lib_n();
+    if (lib_view_r == 1) {
+        if (edge_left() && lib_sel > 0) lib_sel--;
+        if (edge_right() && lib_sel < n - 1) lib_sel++;
+        if (edge_up() && lib_sel >= 6) lib_sel -= 6;
+        if (edge_down()) { lib_sel += 6; if (lib_sel > n - 1) lib_sel = n - 1; }
+    } else if (lib_view_r == 0) {
+        if (edge_left() && lib_sel > 0) lib_sel--;
+        if (edge_right() && lib_sel < n - 1) lib_sel++;
+    } else {
+        if (edge_up() && lib_sel > 0) lib_sel--;
+        if (edge_down() && lib_sel < n - 1) lib_sel++;
+    }
+    if (press_y()) { lib_view_r = (lib_view_r + 1) % 3; save_config(); cache_clear(); }
+    if (press_b()) { ask_quit(); return; }
+    if (press_a()) {
+        if (lib_sel >= ngames) { go(SCR_INSTALL); return; }
+        cache_clear(); play_game(&games[lib_sel]); scan_library();
+    }
+    if (press_x() && lib_sel < ngames) { cur_game = lib_sel; game_sel = 0; go(SCR_GAME); }
+}
+static void act_icon(int k, int cx, int cy, SDL_Color c) {
+    SDL_Color bg = U_CARD;
+    switch (k) {
+        case GA_SET: for (int i = 0; i < 3; i++) { fill(cx - 18, cy - 14 + i * 14, 36, 4, c); circle(cx - 10 + ((i * 13) % 24), cy - 12 + i * 14, 6, c); } break;
+        case GA_STEAM: circle(cx, cy, 18, c); circle(cx, cy, 12, bg); circle(cx + 5, cy - 4, 6, c); fill(cx - 16, cy + 2, 16, 5, c); break;
+        case GA_SAVES: rrect(cx - 17, cy - 17, 34, 34, 5, c); fill(cx - 9, cy - 17, 18, 11, bg); fill(cx - 10, cy + 3, 20, 14, bg); break;
+        case GA_COPY: rframe(cx - 16, cy - 16, 24, 26, 5, 3, c); rrect(cx - 6, cy - 6, 24, 26, 5, c); break;
+        case GA_MORE: for (int i = -1; i <= 1; i++) circle(cx + i * 14, cy, 5, c); break;
+        case GA_MODS: area_icon(1, cx, cy, c); break;
+    }
+}
+static const char *r_more_update_label(const game_t *g, SDL_Color *c) {
+    int sb = stale_bits(g->dir); *c = U_TEXT;
+    if (sb & (ST_CODE | ST_SHADERS)) { *c = U_WARN; return L("Atualizar o jogo (perfil novo)", "Update the game (new profile)"); }
+    if (sb & ST_HOST) { if (sb & ST_HOST_MUST) *c = U_WARN; return L("Atualizar o host do jogo", "Update the game's host"); }
+    char own[1200]; snprintf(own, sizeof own, "%s/nxhost", g->dir);
+    if (g->dir[0] && !is_file(own)) { *c = U_WARN; return L("Fazer o host do jogo", "Build the game's host"); }
+    return L("Recompilar o jogo", "Rebuild the game");
+}
+static void r_scr_game(void) {
+    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
+    fill(0, 0, DW, DH, U_BG);
+    lib_backdrop(g);
+    int cs = 440, cx = 110, cy = 120;
+    rrect(cx - 10, cy - 10, cs + 20, cs + 20, 28, (SDL_Color){255, 255, 255, 30});
+    draw_cover(g->tid, g->dir, g->name, cx, cy, cs, cs, 255);
+    char t[256], v[120], st[80], why[200]; SDL_Color sc;
+    pretty_name(g->name, t, sizeof t); version_text(version_of(g->name), v, sizeof v); status_of(g, st, sizeof st, &sc); status_reason(g, why, sizeof why);
+    text(cx, cy + cs + 30, F_BIG, t, U_TEXT, cs + 160);
+    char line[300]; snprintf(line, sizeof line, "%s  ·  %s", v, g->tid);
+    text(cx, cy + cs + 82, F_SMALL, line, U_DIM, cs + 160);
+    status_pill(cx, cy + cs + 128, st, sc);
+    text(cx, cy + cs + 182, F_SMALL, why, (sc.r == U_WARN.r && sc.g == U_WARN.g) ? U_WARN : U_DIM, cs + 200);
+    const playt_t *pt = g->dir[0] ? play_time(g->dir) : NULL;
+    // Play
+    int ax = 720, ay = 120, aw = DW - ax - 90;
+    {
+        int on = game_sel == GA_PLAY && !more_open, h = 170;
+        rrect(ax, ay, aw, h, 28, on ? (SDL_Color){46, 150, 98, 255} : (SDL_Color){28, 70, 52, 240});
+        if (on) rframe(ax - 4, ay - 4, aw + 8, h + 8, 32, 3, U_OK);
+        int ix = ax + 70, iy = ay + h / 2;   // the play triangle
+        sdl.SetRenderDrawColor(ren, U_TEXT.r, U_TEXT.g, U_TEXT.b, 255);
+        for (int k = 0; k < 36; k++) sdl.RenderDrawLine(ren, ix + k, iy - 30 + k * 30 / 36, ix + k, iy + 30 - k * 30 / 36);
+        text(ax + 140, ay + 34, F_TITLE, L("Jogar", "Play"), U_TEXT, 0);
+        char sub[300], du[60], wh[60];
+        if (pt && pt->runs) { fmt_dur(pt->total, du, sizeof du); fmt_when(pt->last, wh, sizeof wh); snprintf(sub, sizeof sub, "%s %s  ·  %s %s", L("Última vez:", "Last played:"), wh, du, L("no total", "in all")); }
+        else snprintf(sub, sizeof sub, "%s", L("Primeira vez: os shaders podem levar um momento", "First time: the shaders may take a moment"));
+        text(ax + 142, ay + 104, F_SMALL, sub, (SDL_Color){210, 236, 220, 255}, aw - 180);
+    }
+    // Settings, Steam, Saves, Copy, More
+    {
+        int ry = ay + 200, gap = 18, tw = (aw - (GA_N - 2) * gap) / (GA_N - 1), th = 150;
+        const char *lab[GA_N] = {"", L("Ajustes", "Settings"), L("Mods", "Mods"), steam_has(g) ? L("Steam ✓", "Steam ✓") : L("Steam", "Steam"), L("Saves", "Saves"), L("Copiar", "Copy"), L("Mais", "More")};
+        int warn_more = g->dir[0] && (stale_bits(g->dir) & (ST_CODE | ST_SHADERS | ST_HOST_MUST));
+        for (int k = GA_SET; k < GA_N; k++) {
+            int x = ax + (k - 1) * (tw + gap), on = game_sel == k && !more_open;
+            rrect(x, ry, tw, th, 22, on ? U_SEL : alpha(U_CARD, 235));
+            act_icon(k, x + tw / 2, ry + 56, on ? U_TEXT : U_DIM);
+            text_center(x + tw / 2, ry + 96, F_SMALL, lab[k], on ? U_TEXT : U_DIM);
+            if (k == GA_MORE && warn_more) circle(x + tw - 24, ry + 24, 8, U_WARN);
+        }
+    }
+    // the numbers
+    {
+        int ry = ay + 380, gap = 18, tw = (aw - 3 * gap) / 4, th = 120;
+        char du[60], wh[60], fp[80], sz[40];
+        fmt_dur(pt ? pt->total : 0, du, sizeof du); fmt_when(pt ? pt->last : 0, wh, sizeof wh); game_fps(g, fp, sizeof fp);
+        size_text(g->dir[0] ? game_bytes(g->dir) : 0, sz, sizeof sz);
+        stat_tile(ax, ry, tw, th, L("TEMPO JOGADO", "TIME PLAYED"), du, U_TEXT);
+        stat_tile(ax + tw + gap, ry, tw, th, L("ÚLTIMA VEZ", "LAST PLAYED"), wh, U_TEXT);
+        stat_tile(ax + 2 * (tw + gap), ry, tw, th, L("LIMITE DE FPS", "FRAME RATE CAP"), fp, U_TEXT);
+        stat_tile(ax + 3 * (tw + gap), ry, tw, th, L("TAMANHO", "SIZE"), sz, U_TEXT);
+    }
+    // what needs doing, when something does
+    if (g->dir[0] && (stale_bits(g->dir) & (ST_CODE | ST_SHADERS | ST_HOST_MUST))) {
+        int ry = ay + 530;
+        rrect(ax, ry, aw, 92, 20, (SDL_Color){58, 46, 24, 235});
+        circle(ax + 44, ry + 46, 16, U_WARN); text_center(ax + 44, ry + 32, F_SMALL, "!", (SDL_Color){12, 14, 20, 255});
+        SDL_Color c; text(ax + 80, ry + 16, F_SMALL, r_more_update_label(g, &c), U_TEXT, aw - 120);
+        text(ax + 80, ry + 52, F_TINY, L("Em Mais. Só o que mudou é refeito; os saves ficam.", "In More. Only what changed is redone; the saves stay."), U_DIM, aw - 120);
+    }
+    if (more_open) {   // More: a small menu over the page
+        int mw = 620, mh = 3 * 92 + 120, mx = (DW - mw) / 2, my = (DH - mh) / 2;
+        fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 140});
+        rrect(mx, my, mw, mh, 28, alpha(U_CARD2, 252));
+        text(mx + 40, my + 30, F_ROW, L("Mais", "More"), U_TEXT, 0);
+        SDL_Color uc; const char *ul = r_more_update_label(g, &uc);
+        const char *it[3] = {L("Mover para…", "Move to…"), ul, L("Remover jogo", "Remove game")};
+        SDL_Color ic[3] = {U_TEXT, uc, U_BAD};
+        for (int i = 0; i < 3; i++) {
+            int y = my + 90 + i * 92, on = i == more_sel;
+            rrect(mx + 24, y, mw - 48, 80, 18, on ? U_SEL : U_CARD);
+            text(mx + 56, y + 22, F_ROW, it[i], on ? U_TEXT : ic[i], mw - 112);
+        }
+        const char *h[] = {"A", L("Escolher", "Select"), "B", L("Fechar", "Close"), ""}; hints(h);
+        return;
+    }
+    const char *h[] = {"A", game_sel == GA_PLAY ? L("Jogar", "Play") : L("Abrir", "Open"), "B", L("Voltar", "Back"), ""}; hints(h);
+}
+static void r_game_handle(void) {
+    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
+    if (more_open) {
+        if (edge_up() && more_sel > 0) more_sel--;
+        if (edge_down() && more_sel < 2) more_sel++;
+        if (press_b()) { more_open = 0; return; }
+        if (!press_a()) return;
+        more_open = 0;
+        if (more_sel == 0) { dest_for = 2; dest_ui_sel = 0; go(SCR_DEST); return; }
+        if (more_sel == 1) {
+            int sb = stale_bits(g->dir);
+            ask(sb & (ST_CODE | ST_SHADERS) ? L("Atualizar este jogo agora? Ele é recompilado com o perfil novo.", "Update this game now? It is rebuilt with the new profile.")
+                : sb & ST_HOST ? L("Compilar o host deste jogo de novo? Leva alguns minutos.", "Build this game's host again? It takes a few minutes.")
+                : L("Recompilar este jogo agora?", "Rebuild this game now?"), do_rebuild);
+            return;
+        }
+        char q[400]; pretty_name(g->name, q, sizeof q); char t2[500];
+        snprintf(t2, sizeof t2, "%s \"%s\"? %s", L("Remover", "Remove"), q, L("A pasta e o save dele serão apagados.", "Its folder and save will be deleted."));
+        ask(t2, do_remove);
+        return;
+    }
+    if (game_sel < 0 || game_sel >= GA_N) game_sel = GA_PLAY;
+    static int row_last = GA_SET;
+    if (game_sel == GA_PLAY) { if (edge_down()) game_sel = row_last; }
+    else {
+        if (edge_up()) { row_last = game_sel; game_sel = GA_PLAY; }
+        if (edge_left() && game_sel > GA_SET) game_sel--;
+        if (edge_right() && game_sel < GA_MORE) game_sel++;
+    }
+    if (press_b()) { go(SCR_LIB); return; }
+    if (!press_a()) return;
+    switch (game_sel) {
+        case GA_PLAY: cache_clear(); play_game(g); break;
+        case GA_SET: gs_load(g); gs_sel = 0; gs_mode = 0; go(SCR_GAMESET); break;
+        case GA_MODS: gs_load(g); mc_sel = 0; go(SCR_MODS); break;
+        case GA_STEAM: { char err[300] = ""; int r = steam_add(g, err, sizeof err); (r ? say_ok : say_err)(r ? (r == 2 ? L("Atalho adicionado: reinicie a Steam para ver", "Shortcut added: restart Steam to see it") : L("Atalho atualizado", "Shortcut updated")) : err); break; }
+        case GA_SAVES: saves_sel = 0; go(SCR_SAVES); break;
+        case GA_COPY: dest_for = 1; dest_ui_sel = 0; go(SCR_DEST); break;
+        case GA_MORE: more_open = 1; more_sel = 0; break;
+    }
+}
+static void header(int section) { if (ui_style) a_header(section); else r_header(section); }
+static void scr_lib(void) { if (ui_style) a_scr_lib(); else r_scr_lib(); }
+static void lib_handle(void) { if (ui_style) a_lib_handle(); else r_lib_handle(); }
+static void scr_game(void) { if (ui_style) a_scr_game(); else r_scr_game(); }
+static void game_handle(void) { if (ui_style) a_game_handle(); else r_game_handle(); }
+
+
+// ---------- a build that failed, in plain words: what went wrong, what helps, Try again / See log
+static void err_plain(const char *e, const char **what, const char **help) {
+    char l[400]; snprintf(l, sizeof l, "%s", e ? e : ""); for (char *c = l; *c; c++) *c = (char)tolower((unsigned char)*c);
+    if (strstr(l, "space") || strstr(l, "enospc") || strstr(l, "espa")) { *what = L("Faltou espaço no disco.", "The disk ran out of space."); *help = L("Libere espaço (ou mude o destino em Configurações) e tente de novo.", "Free some space (or change the destination in Settings) and try again."); return; }
+    if (strstr(l, "key") || strstr(l, "chave")) { *what = L("As chaves (prod.keys) não abrem este jogo.", "The keys (prod.keys) do not open this game."); *help = L("Use um prod.keys tirado do seu console, de um firmware igual ou mais novo que o do jogo.", "Use a prod.keys from your console, from a firmware as new as the game's or newer."); return; }
+    if (strstr(l, "no base game") || strstr(l, "base")) { *what = L("O arquivo do jogo base não foi achado.", "The base game's file was not found."); *help = L("Confira se o .nsp / .xci ainda está na pasta dos jogos.", "Check that the .nsp / .xci is still in the games folder."); return; }
+    if (strstr(l, "is none of the profile") || strstr(l, "not supported") || strstr(l, "version") || strstr(l, "build v")) { *what = L("Esta versão do jogo não é a que o perfil conhece.", "This version of the game is not the one the profile knows."); *help = L("Instale com o update que o perfil suporta (ou sem ele).", "Install with the update the profile supports (or without it)."); return; }
+    if (strstr(l, "shader")) { *what = L("A tradução dos shaders falhou.", "Translating the shaders failed."); *help = L("Tente de novo; se repetir, o log ajuda a relatar o problema.", "Try again; if it happens again, the log helps report it."); return; }
+    if (strstr(l, "host")) { *what = L("O programa do jogo (host) não compilou.", "The game's program (host) did not build."); *help = L("Atualize as ferramentas em Configurações e tente de novo.", "Update the tools in Settings and try again."); return; }
+    if (strstr(l, "memory") || strstr(l, "killed") || strstr(l, "mem")) { *what = L("Faltou memória.", "It ran out of memory."); *help = L("Feche outros programas (e o jogo) e tente de novo.", "Close other programs (and the game) and try again."); return; }
+    if (strstr(l, "interrupted")) { *what = L("O build foi interrompido.", "The build was interrupted."); *help = L("Tente de novo: ele começa do início.", "Try again: it starts over."); return; }
+    *what = L("O build parou com um erro.", "The build stopped with an error."); *help = L("Tente de novo. Se repetir, veja o log: as últimas linhas dizem o que houve.", "Try again. If it happens again, see the log: its last lines say what happened.");
+}
+static void fail_draw(void) {
+    int w = 1100, h = 470, x = (DW - w) / 2, y = (DH - h) / 2;
+    fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 160});
+    rrect(x, y, w, h, 30, U_CARD);
+    circle(x + 86, y + 86, 34, U_BAD); text_center(x + 86, y + 62, F_BIG, "!", U_BG);
+    char t[400]; snprintf(t, sizeof t, "%s %s", L("O build parou:", "The build stopped:"), fail_name[0] ? fail_name : fail_app);
+    text(x + 150, y + 50, F_ROW, t, U_TEXT, w - 190);
+    const char *what, *help; err_plain(fail_err, &what, &help);
+    text(x + 150, y + 112, F_ROW, what, U_TEXT, w - 190);
+    wrap_text(x + 150, y + 172, F_SMALL, help, U_DIM, w - 190, 2, 40);
+    text(x + 150, y + 270, F_TINY, fail_err, U_FAINT, w - 190);
+    int bw = (w - 60 * 2 - 24) / 2, by = y + h - 120;
+    rrect(x + 60, by, bw, 80, 40, ui_style ? U_BANANA : U_SEL);
+    int gx = x + 60 + bw / 2 - (text_w(F_ROW, L("Tentar de novo", "Try again")) + 50) / 2; gx += glyph(gx, by + 40, "A") + 14;
+    text(gx, by + 22, F_ROW, L("Tentar de novo", "Try again"), ui_style ? U_ONBAN : U_TEXT, 0);
+    rrect(x + 60 + bw + 24, by, bw, 80, 40, U_CARD2);
+    gx = x + 60 + bw + 24 + bw / 2 - (text_w(F_ROW, L("Ver log", "See log")) + 50) / 2; gx += glyph(gx, by + 40, "X") + 14;
+    text(gx, by + 22, F_ROW, L("Ver log", "See log"), U_TEXT, 0);
+    const char *hh[] = {"A", L("Tentar de novo", "Try again"), "X", L("Ver log", "See log"), "B", L("Fechar", "Close"), ""}; hints(hh);
+}
+static void fail_handle(void) {
+    if (press_b()) { fail_open = 0; return; }
+    if (press_x()) { fail_open = 0; go(SCR_LOG); return; }
+    if (press_a()) {
+        fail_open = 0;
+        for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, fail_app)) {
+            int busy = bld.active || qactive;
+            if (!busy) for (int k = 0; k < ndet; k++) det[k].sel = 0;
+            if (queue_add(i)) say_ok(busy ? L("De volta à fila", "Back in the queue") : L("Build recomeçou", "The build started again"));
+            return;
+        }
+        say_err(L("O arquivo do jogo não está mais na pasta", "The game's file is no longer in the folder"));
+    }
+}
+static void bp_unqueue_yes(void) { if (inst_ask_i >= 0 && inst_ask_i < ndet) { queue_mark(inst_ask_i, 0); say(L("Saiu da fila", "Left the queue")); } }
+
+// ---------- the Builds page of the Android interface (dev.peanuts.ui.BuildsPage): two tabs, L1 / R1 between them.
+//   Now: the game that builds, its steps (the one it is in turning), its percent and the time left; then Up next, each waiting game with its
+//        place and time; Pause / Continue, Stop, Build all.
+//   History: the builds that ended on this console (build_history.tsv), newest first, each with its time, and a stopped one with why in words
+//        and Try again.
+static int bp_tab, bp_sel;
+static int bp_queue(int *ids) {   // the waiting games, in their order (the building one first)
+    int n = 0;
+    for (int pos = 1; pos <= queue_left() + 1; pos++) for (int i = 0; i < ndet; i++) if (queue_pos(i) == pos) { ids[n++] = i; break; }
+    return n;
+}
+static void bp_step_row(int x, int y, int w, int k, const char *name, int state) {   // state 0 to come, 1 now, 2 done
+    SDL_Color c = state == 2 ? U_OK : state == 1 ? U_BANANA : U_CARD2;
+    circle(x + 18, y + 18, 16, c);
+    if (state == 2) check_mark_c(x + 6, y + 6, 24, U_ONLEAF);
+    else if (state == 1) {   // turning: a small arc of dots
+        int t = (int)(sdl.GetTicks() / 120 % 8);
+        for (int i = 0; i < 8; i++) { double a = (i + t) * 3.14159 / 4; circle(x + 18 + (int)(cos(a) * 9), y + 18 + (int)(sin(a) * 9), i < 3 ? 3 : 2, i < 3 ? U_ONBAN : mixc(U_BANANA, U_ONBAN, 40)); }
+    } else { char n[4]; snprintf(n, sizeof n, "%d", k + 1); text_center(x + 18, y + 6, F_TINY, n, U_DIM); }
+    text(x + 50, y + 4, F_SMALL, name, state == 1 ? U_TEXT : U_DIM, w - 60);
+}
+static void a_scr_builds(void) {
+    fill(0, 0, DW, DH, U_BG);
+    header(1);
+    {   // the tabs: words with the accent's bar
+        int x = 150, y = 120; const char *tn[2] = {L("Agora", "Now"), L("Histórico", "History")};
+        glyph(x - 60, y + 18, "LB");
+        for (int i = 0; i < 2; i++) { int w = text_w(F_ROW, tn[i]); text(x, y, F_ROW, tn[i], i == bp_tab ? U_TEXT : U_DIM, 0); if (i == bp_tab) rrect(x, y + 44, w, 5, 2, U_ACC); x += w + 50; }
+        glyph(x - 14, y + 18, "RB");
+    }
+    int x = 70, y = 200, w = DW - 140;
+    if (bp_tab == 0) {
+        int ids[MAXG], nq = bp_queue(ids), cur = bld.active ? inst_current() : -1;
+        // the build now
+        int ch = 330;
+        rrect(x, y, w, ch, 26, U_CARD);
+        if (cur >= 0 || bld.active) {
+            const det_t *d = cur >= 0 ? &det[cur] : NULL;
+            char t[256] = ""; if (d) pretty_name(d->name, t, sizeof t); else snprintf(t, sizeof t, "%s", qapp);
+            if (d) { draw_cover(d->tid, NULL, d->name, x + 30, y + 30, 200, 200, 255); cover_round(x + 30, y + 30, 200, 200, 22, U_CARD); }
+            text(x + 260, y + 30, F_BIG, t, U_TEXT, w - 300);
+            char st[200], eta[64]; fmt_eta(prog.eta_sec, eta, sizeof eta);
+            if (qstopped) snprintf(st, sizeof st, "%s", L("Pausado", "Paused"));
+            else if (prog.eta_sec > 0) snprintf(st, sizeof st, "%d %%  ·  %s %s", prog.pct > 0 ? prog.pct : 0, L("faltam", "left"), eta);
+            else snprintf(st, sizeof st, "%d %%", prog.pct > 0 ? prog.pct : 0);
+            text(x + 260, y + 86, F_ROW, st, qstopped ? U_WARN : U_BANANA, 0);
+            rrect(x + 260, y + 140, w - 300, 14, 7, U_BG2);
+            rrect(x + 260, y + 140, (w - 300) * (prog.pct > 0 ? prog.pct : 0) / 100, 14, 7, qstopped ? U_WARN : U_BANANA);
+            const char *sn[SEG_N] = {L("Host do jogo", "Game host"), L("Importar", "Import"), L("Montar o pack", "Pack"), L("Shaders", "Shaders"), L("Terminar", "Finish")};
+            int sw = (w - 300) / SEG_N;
+            for (int k = 0; k < SEG_N; k++) bp_step_row(x + 260 + k * sw, y + 180, sw, k, sn[k], prog.seg > k ? 2 : prog.seg == k ? 1 : 0);
+            if (prog.stage[0]) text(x + 260, y + 240, F_TINY, prog.stage, U_FAINT, w - 300);
+            int bw = 240, by = y + ch - 76;
+            int on0 = bp_sel == 0, on1 = bp_sel == 1;
+            rrect(x + w - 30 - 2 * bw - 20, by, bw, 56, 28, on0 ? U_BANANA : U_CARD2); text_center(x + w - 30 - 2 * bw - 20 + bw / 2, by + 12, F_SMALL, qstopped ? L("Continuar", "Continue") : L("Pausar", "Pause"), on0 ? U_ONBAN : U_TEXT);
+            rrect(x + w - 30 - bw, by, bw, 56, 28, on1 ? U_BAD : U_CARD2); text_center(x + w - 30 - bw / 2, by + 12, F_SMALL, L("Parar", "Stop"), on1 ? U_BG : U_TEXT);
+        } else {
+            circle(x + 130, y + ch / 2, 80, U_CARD2); ico_hammer(x + 130, y + ch / 2, 60, U_DIM);
+            text(x + 260, y + 90, F_BIG, qpaused ? L("Fila parada", "Queue stopped") : L("Nada sendo construído", "Nothing is building"), U_TEXT, w - 300);
+            int need = 0; for (int i = 0; i < ndet; i++) if (!det[i].done && det_ok(&det[i])) need++;
+            char m[200]; snprintf(m, sizeof m, need ? L("%d jogo(s) prontos para construir", "%d game(s) ready to build") : L("Todos os jogos suportados já estão prontos", "Every supported game is built"), need);
+            text(x + 260, y + 150, F_SMALL, m, U_DIM, w - 300);
+            if (need || qpaused) { int on = bp_sel == 0; rrect(x + 260, y + 210, 420, 70, 35, U_BANANA); if (on) rframe(x + 255, y + 205, 430, 80, 40, 3, U_TEXT);
+                                   text_center(x + 260 + 210, y + 228, F_ROW, qpaused ? L("Retomar a fila", "Resume the queue") : L("Construir todos", "Build all"), U_ONBAN); }
+        }
+        // up next
+        int uy = y + ch + 30;
+        text(x + 6, uy, F_SMALL, L("A seguir", "Up next"), U_ACC, 0);
+        int shown = 0, rh = 84, base = bld.active ? 2 : 0;
+        for (int i = 0; i < nq; i++) {
+            if (ids[i] == cur) continue;
+            if (uy + 44 + shown * rh > DH - 200) break;
+            const det_t *d = &det[ids[i]]; int ry = uy + 44 + shown * rh, on = bp_sel == base + shown;
+            rrect(x, ry, w, rh - 10, 18, on ? U_SEL : U_CARD);
+            char t[300], n2[256]; pretty_name(d->name, n2, sizeof n2); snprintf(t, sizeof t, "%d.  %s", shown + (cur >= 0 ? 2 : 1), n2);
+            text(x + 30, ry + 18, F_ROW, t, U_TEXT, w - 400);
+            int est = build_estimate(d, d->done && (d->need_host || d->host_old)); char et[60]; if (est > 0) fmt_eta(est, et, sizeof et); else snprintf(et, sizeof et, "15–40 min");
+            text_right(x + w - 30, ry + 22, F_SMALL, et, U_DIM);
+            shown++;
+        }
+        if (!shown) text(x + 6, uy + 50, F_SMALL, L("Nenhum jogo esperando.", "No game waiting."), U_FAINT, 0);
+        if (bld.active) { const char *h[] = {"A", L("Escolher", "Select"), "LB RB", L("Histórico", "History"), "B", L("Início", "Home"), ""}; hints(h); }
+        else { const char *h[] = {"A", L("Escolher", "Select"), "LB RB", L("Histórico", "History"), "B", L("Início", "Home"), ""}; hints(h); }
+        return;
+    }
+    // history
+    bh_load();
+    if (!nbh) { rrect(x, y, w, 160, 24, U_CARD); text(x + 40, y + 56, F_ROW, L("Nenhum build terminou neste console ainda.", "No build has ended on this console yet."), U_DIM, w - 80);
+                const char *h[] = {"LB RB", L("Agora", "Now"), "B", L("Início", "Home"), ""}; hints(h); return; }
+    int rh = 116, vis = (DH - 110 - y) / rh, n = nbh;
+    if (bp_sel >= n) bp_sel = n - 1;
+    int top = bp_sel - vis + 1; if (top < 0) top = 0;
+    char lastday[40] = "";
+    for (int k = top, row = 0; k < n && row < vis; k++, row++) {
+        const bh_t *e = &bh[n - 1 - k]; int ry = y + row * rh, on = k == bp_sel;
+        rrect(x, ry, w, rh - 12, 20, on ? U_SEL : U_CARD);
+        SDL_Color c = e->result == 1 ? U_OK : e->result == 2 ? U_DIM : U_BAD;
+        circle(x + 50, ry + 52, 22, c);
+        if (e->result == 1) check_mark_c(x + 36, ry + 38, 28, U_ONLEAF); else text_center(x + 50, ry + 36, F_SMALL, e->result == 2 ? "■" : "!", U_BG);
+        text(x + 96, ry + 14, F_ROW, e->name, U_TEXT, w - 520);
+        char when[60]; fmt_when(e->end, when, sizeof when); char du[60]; fmt_dur(e->secs, du, sizeof du);
+        char l2[400];
+        if (e->result == 1) snprintf(l2, sizeof l2, "%s  ·  %s %s%s", when, L("levou", "took"), du, e->host_only ? L("  ·  só o host", "  ·  host only") : "");
+        else if (e->result == 2) snprintf(l2, sizeof l2, "%s  ·  %s", when, L("parado por você", "stopped by you"));
+        else { const char *what, *help; err_plain(e->err, &what, &help); snprintf(l2, sizeof l2, "%s  ·  %s", when, what); }
+        text(x + 96, ry + 60, F_SMALL, l2, e->result == 0 ? U_BAD : U_DIM, w - 320);
+        if (e->result == 0 && on) text_right(x + w - 30, ry + 36, F_SMALL, L("A tenta de novo", "A tries again"), U_TEXT);
+        (void)lastday;
+    }
+    const char *h[] = {"A", L("Tentar de novo", "Try again"), "LB RB", L("Agora", "Now"), "B", L("Início", "Home"), ""}; hints(h);
+}
+static void a_builds_handle(void) {
+    if (press_lb() || press_rb()) { bp_tab = !bp_tab; bp_sel = 0; cache_clear(); return; }
+    if (press_b()) { go(SCR_LIB); return; }
+    if (bp_tab == 0) {
+        int ids[MAXG], nq = bp_queue(ids), cur = bld.active ? inst_current() : -1;
+        int nwait = 0; for (int i = 0; i < nq; i++) if (ids[i] != cur) nwait++;
+        int nbtn = bld.active ? 2 : 1, n = nbtn + nwait;
+        if (bld.active) { if (edge_left() && bp_sel == 1) bp_sel = 0; if (edge_right() && bp_sel == 0) bp_sel = 1; }
+        if (edge_up() && bp_sel > 0) bp_sel = bp_sel >= nbtn ? (bp_sel == nbtn ? 0 : bp_sel - 1) : bp_sel;
+        if (edge_down() && bp_sel < n - 1) bp_sel = bp_sel < nbtn ? nbtn : bp_sel + 1;
+        if (bp_sel >= n) bp_sel = n - 1; if (bp_sel < 0) bp_sel = 0;
+        if (!press_a()) return;
+        if (bld.active && bp_sel == 0) { inst_go(); return; }
+        if (bld.active && bp_sel == 1) { ask(L("Parar o build? A fila também para.", "Stop the build? The queue stops too."), inst_stop_yes); return; }
+        if (!bld.active && bp_sel == 0) { if (qpaused) queue_resume(); else build_all(); return; }
+        int k = bp_sel - nbtn, j = 0;
+        for (int i = 0; i < nq; i++) if (ids[i] != cur) { if (j == k) { char pn[256], q[400]; pretty_name(det[ids[i]].name, pn, sizeof pn); snprintf(q, sizeof q, "%s %s %s", L("Tirar", "Take"), pn, L("da fila?", "out of the queue?")); inst_ask_i = ids[i]; ask(q, bp_unqueue_yes); return; } j++; }
+        return;
+    }
+    bh_load();
+    if (edge_up() && bp_sel > 0) bp_sel--;
+    if (edge_down() && bp_sel < nbh - 1) bp_sel++;
+    if (press_a() && bp_sel < nbh) {
+        const bh_t *e = &bh[nbh - 1 - bp_sel];
+        if (e->result == 1) return;
+        for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, e->app)) {
+            int busy = bld.active || qactive;
+            if (!busy) for (int k = 0; k < ndet; k++) det[k].sel = 0;
+            if (queue_add(i)) { say_ok(busy ? L("De volta à fila", "Back in the queue") : L("Build recomeçou", "The build started again")); bp_tab = 0; bp_sel = 0; }
+            return;
+        }
+        say_err(L("O arquivo do jogo não está mais na pasta", "The game's file is no longer in the folder"));
+    }
+}
 static void ui_render(void) {
     if (ui_blank) { sdl.SetRenderDrawColor(ren, 0, 0, 0, 255); sdl.RenderClear(ren); sdl.RenderPresent(ren); return; }   // blanked while installing
     ui_blend(1);
@@ -2106,7 +4082,7 @@ static void ui_render(void) {
     else {
         switch (scr) {
             case SCR_LIB: scr_lib(); break;
-            case SCR_INSTALL: scr_install(); break;
+            case SCR_INSTALL: if (ui_style) a_scr_builds(); else scr_install(); break;
             case SCR_SETTINGS: scr_settings(); break;
             case SCR_GAME: scr_game(); job_card(); break;
             case SCR_GAMESET: scr_gameset(); break;
@@ -2115,8 +4091,10 @@ static void ui_render(void) {
             case SCR_SAVES: scr_saves(); break;
             case SCR_DEST: scr_dest(); break;
             case SCR_PADMAP: scr_padmap(); break;
+            case SCR_MODS: scr_mods(); break;
         }
         if (job.pid > 0 && scr != SCR_GAME && scr != SCR_SAVES) job_card();
+        if (fail_open && !confirm_on) fail_draw();
         if (confirm_on) confirm_draw();
         toast();
     }
@@ -2125,14 +4103,14 @@ static void ui_render(void) {
 static void ui_handle(void) {
     job_pump();
     if (confirm_on) { confirm_handle(); return; }
-    if (scr < SCR_TOPS) {   // the three sections: L / R
+    if (fail_open && scr != SCR_LOG && !pick_active && !dest_active) { fail_handle(); return; }
+    if (!ui_style && scr < SCR_TOPS) {   // Peanuts Linux: the three sections, L / R
         if (press_lb()) { go((scr + SCR_TOPS - 1) % SCR_TOPS); return; }
         if (press_rb()) { go((scr + 1) % SCR_TOPS); return; }
-        // START no longer quits (it was easy to hit by mistake); B on the library asks first (ask_quit)
     }
     switch (scr) {
         case SCR_LIB: lib_handle(); break;
-        case SCR_INSTALL: inst_handle(); break;
+        case SCR_INSTALL: if (ui_style) a_builds_handle(); else inst_handle(); break;
         case SCR_SETTINGS: settings_handle(); break;
         case SCR_GAME: game_handle(); break;
         case SCR_GAMESET: gameset_handle(); break;
@@ -2141,6 +4119,7 @@ static void ui_handle(void) {
         case SCR_SAVES: saves_handle(); break;
         case SCR_DEST: dest_ui_handle(); break;
         case SCR_PADMAP: padmap_handle(); break;
+        case SCR_MODS: mods_handle(); break;
     }
 }
 static void ui_start(void) { scr = wizard_done ? (ngames ? SCR_LIB : SCR_INSTALL) : SCR_WIZARD; write_lang(); }
