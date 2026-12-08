@@ -1932,6 +1932,7 @@ static int queue_add(int i) {
     if (bld.active || qactive) return 1;
     return queue_start();
 }
+void hist_record(int ok, int canceled, uint64_t start_ms);   // ui.c
 static void build_pump(void) {
     if (bld.pid > 0 && !bld.active && bld.killed && sdl.GetTicks() >= bld.killed) { kill(-bld.pid, SIGKILL); bld.killed = 0; }
     if (!bld.active) return;
@@ -1964,6 +1965,7 @@ static void build_pump(void) {
             if (red) { char *nl = strchr(red, '\n'); snprintf(bld.err, sizeof bld.err, "%.*s", nl ? (int)(nl - red) : 250, red); }
             else snprintf(bld.err, sizeof bld.err, "%s", bld.phase ? "O host do jogo falhou (veja o Log)" : "O build falhou (veja o Log)");
         }
+        hist_record(bld.ok, bld.canceled, bld.start);   // ui.c: the Builds page's history and the time estimates
         scan_library();
         detect_games();   // refreshes "done" and keeps the marks
         st_again = 1;     // and what is out of date (game_status.py, once no build runs)
@@ -2321,6 +2323,12 @@ static void shot_setup(const char *name) {
         if (getenv("NXB_TILE")) gp_tile = atoi(getenv("NXB_TILE")); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); gp_play = getenv("NXB_PLAY") != NULL; return;
     }
     if (!strcmp(name, "mods") && ngames) { game_open(getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0, -1); scr = SCR_MODS; if (getenv("NXB_ROW")) mc_sel = atoi(getenv("NXB_ROW")); return; }
+    if (!strcmp(name, "builds")) { scr = SCR_INSTALL; if (getenv("NXB_BTAB")) bp_tab = atoi(getenv("NXB_BTAB")); if (getenv("NXB_SEL")) bp_sel = atoi(getenv("NXB_SEL"));
+        if (getenv("NXB_BUSY") && ndet >= 4) { qactive = 1; bld.active = 1; queue_mark(1, 1); queue_mark(3, 1); queue_mark(2, 1); snprintf(qapp, sizeof qapp, "%s", det[1].app);
+            prog_start(sdl.GetTicks()); prog_seg(SEG_SHADERS, 0.4, "traduzindo os shaders  ·  11200 / 27984"); prog.eta_sec = 1500; }
+        return; }
+    if (!strcmp(name, "fail") && ndet) { scr = SCR_INSTALL; fail_open = 1; snprintf(fail_app, sizeof fail_app, "%s", det[0].app); pretty_name(det[0].name, fail_name, sizeof fail_name);
+                                         snprintf(fail_err, sizeof fail_err, "%s", getenv("NXB_ERR") ? getenv("NXB_ERR") : "[RED] main build 0123456789abcdef is none of the profile's builds"); return; }
     if (!strcmp(name, "det")) { int k = getenv("NXB_DET") ? atoi(getenv("NXB_DET")) : 0; if (k < ndet) det_open(k); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); return; }
     if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_mode = getenv("NXB_GSCAT") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); if (gs_mode) gs_filter(); scr = SCR_GAMESET; return; }
     if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }

@@ -967,6 +967,73 @@ static int inst_panel_ok(int r) {   // which panel rows exist now
     if (r == IP_STOP) return bld.active || qactive;
     return r == IP_GO;
 }
+// the install screen's facts: a small label over its value, on a chip; returns its width
+static int fact_chip(int x, int y, const char *label, const char *value, SDL_Color vc) {
+    int w = (text_w(F_TINY, label) > text_w(F_SMALL, value) ? text_w(F_TINY, label) : text_w(F_SMALL, value)) + 36;
+    rrect(x, y, w, 64, 14, U_CARD2);
+    text(x + 18, y + 6, F_TINY, label, U_FAINT, 0);
+    text(x + 18, y + 30, F_SMALL, value, vc, 0);
+    return w;
+}
+// what a game's files weigh: the base, its update and DLC
+static long long det_bytes(const det_t *d) {
+    long long n = 0; struct stat st;
+    if (!stat(d->path, &st)) n += st.st_size;
+    for (int k = 0; k < d->nadd; k++) if (!stat(d->add[k], &st)) n += st.st_size;
+    return n;
+}
+// ---------- the builds this console made (build_history.tsv beside the config): the Builds page's history and the time estimates
+//   end (epoch) \t title id \t name \t result (1 done, 0 failed, 2 stopped) \t seconds \t host only \t bytes \t why
+typedef struct { long end; char app[14], name[200], err[300]; int result, secs, host_only; long long bytes; } bh_t;
+static bh_t bh[80]; static int nbh; static time_t bh_mt = -1;
+static void bh_path(char *o, size_t n) { if (getenv("NXB_HIST")) { snprintf(o, n, "%s", getenv("NXB_HIST")); return; } snprintf(o, n, "%s", g_config); char *sl = strrchr(o, '/'); if (sl) snprintf(sl + 1, n - (size_t)(sl + 1 - o), "build_history.tsv"); }
+static void bh_load(void) {
+    char p[1300]; bh_path(p, sizeof p);
+    struct stat st; if (stat(p, &st)) { nbh = 0; return; }
+    if (st.st_mtime == bh_mt) return;
+    bh_mt = st.st_mtime; nbh = 0;
+    FILE *f = fopen(p, "r"); if (!f) return;
+    char ln[900];
+    while (fgets(ln, sizeof ln, f)) {
+        ln[strcspn(ln, "\r\n")] = 0;
+        char *c[8] = {0}; int k = 0; char *sv = NULL;
+        for (char *t = strtok_r(ln, "\t", &sv); t && k < 8; t = strtok_r(NULL, "\t", &sv)) c[k++] = t;
+        if (k < 7) continue;
+        bh_t e; memset(&e, 0, sizeof e);
+        e.end = atol(c[0]); snprintf(e.app, sizeof e.app, "%s", c[1]); snprintf(e.name, sizeof e.name, "%s", c[2]); e.result = atoi(c[3]); e.secs = atoi(c[4]);
+        e.host_only = atoi(c[5]); e.bytes = atoll(c[6]); if (k > 7) snprintf(e.err, sizeof e.err, "%s", c[7]);
+        if (nbh == 80) { memmove(bh, bh + 1, sizeof bh[0] * 79); nbh = 79; }
+        bh[nbh++] = e;
+    }
+    fclose(f);
+}
+// a build that ended (nxb.c build_pump): one line more
+static int fail_open; static char fail_app[14], fail_name[256], fail_err[300];   // the card a failed build leaves on the screen
+void hist_record(int ok, int canceled, uint64_t start_ms) {
+    if (!ok && !canceled) {
+        fail_open = 1; snprintf(fail_app, sizeof fail_app, "%s", qapp); snprintf(fail_err, sizeof fail_err, "%s", bld.err); fail_name[0] = 0;
+        for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) pretty_name(det[i].name, fail_name, sizeof fail_name);
+    }
+    char p[1300]; bh_path(p, sizeof p);
+    FILE *f = fopen(p, "a"); if (!f) return;
+    const det_t *d = NULL; for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) d = &det[i];
+    char name[256] = ""; if (d) pretty_name(d->name, name, sizeof name);
+    for (char *c = name; *c; c++) if (*c == '\t') *c = ' ';
+    char why[300]; snprintf(why, sizeof why, "%s", ok || canceled ? "" : bld.err); for (char *c = why; *c; c++) if (*c == '\t' || *c == '\n') *c = ' ';
+    long secs = (long)((sdl.GetTicks() - start_ms) / 1000);
+    fprintf(f, "%ld\t%s\t%s\t%d\t%ld\t%d\t%lld\t%s\n", (long)time(NULL), qapp, name[0] ? name : qapp, canceled ? 2 : ok ? 1 : 0, secs, bld.host_only, d ? det_bytes(d) : 0, why);
+    fclose(f);
+}
+// seconds a build of this game should take here, from the builds that went well (its own first, else by size); -1 without any
+static int build_estimate(const det_t *d, int host_only) {
+    bh_load();
+    for (int i = nbh - 1; i >= 0; i--) if (bh[i].result == 1 && bh[i].host_only == host_only && !strcmp(bh[i].app, d->app)) return bh[i].secs;
+    double sum_s = 0, sum_b = 0; int n = 0;
+    for (int i = 0; i < nbh; i++) if (bh[i].result == 1 && bh[i].host_only == host_only && (host_only || bh[i].bytes > 0)) { sum_s += bh[i].secs; sum_b += (double)bh[i].bytes; n++; }
+    if (!n) return -1;
+    if (host_only) return (int)(sum_s / n);
+    return sum_b > 0 ? (int)(sum_s / sum_b * (double)det_bytes(d)) : -1;
+}
 static void scr_install(void) {
     fill(0, 0, DW, DH, U_BG);
     header(1);
@@ -1028,24 +1095,30 @@ static void scr_install(void) {
         char t[600], v[120];
         pretty_name(d->name, t, sizeof t);
         text(px + 30, py + 22, F_ROW, t, U_TEXT, pw - 60);
-        text(px + 30, py + 64, F_TINY, d->tid, U_FAINT, 0);
-        ver_text(d, d->base_ver, v, sizeof v);
-        snprintf(t, sizeof t, "%s  %s", L("Jogo base:", "Base game:"), v); text(px + 30, py + 100, F_SMALL, t, U_TEXT, pw - 60);
-        if (d->upd_ver >= 0) { ver_text(d, d->upd_ver, v, sizeof v); snprintf(t, sizeof t, "%s  %s  %s", L("Update:", "Update:"), v, det_sup(d, 1) ? L("· suportado", "· supported") : L("· não suportado", "· not supported")); }
-        else snprintf(t, sizeof t, "%s  %s", L("Update:", "Update:"), L("nenhum encontrado", "none found"));
-        text(px + 30, py + 136, F_SMALL, t, d->upd_ver >= 0 && !det_sup(d, 1) ? U_WARN : U_TEXT, pw - 60);
-        if (d->ndlc) { snprintf(t, sizeof t, "DLC:  %d", d->ndlc); text(px + 30, py + 172, F_SMALL, t, U_TEXT, pw - 60); }
-        // what the profile builds
-        if (!d->prof) snprintf(t, sizeof t, "%s", L("Perfil: nenhum no repositório (o jogo não tem port)", "Profile: none in the repository (the game has no port)"));
-        else if (!d->nbuild) snprintf(t, sizeof t, "%s", L("Perfil: sem versões declaradas", "Profile: no versions declared"));
-        else {
-            size_t o = (size_t)snprintf(t, sizeof t, "%s", L("O perfil suporta:", "The profile supports:"));
-            for (int k = 0; k < d->nbuild && o < sizeof t; k++) o += (size_t)snprintf(t + o, sizeof t - o, "%s %s (v%d)", k ? "," : "", d->bdisp[k], d->bver[k]);
-        }
-        text_wrap(px + 30, py + 212, F_SMALL, t, U_DIM, pw - 60, 34, 2);
+        text(px + 30, py + 62, F_TINY, d->tid, U_FAINT, 0);
+        // what goes in, at a glance: the base, the update, the DLC
+        int fx = px + 30, fy = py + 98;
+        ver_text(d, d->base_ver, v, sizeof v); fx += fact_chip(fx, fy, L("Base", "Base"), v, U_TEXT) + 10;
+        if (d->upd_ver >= 0) { ver_text(d, d->upd_ver, v, sizeof v); fx += fact_chip(fx, fy, "Update", v, det_sup(d, 1) ? (d->use_upd ? U_OK : U_DIM) : U_WARN) + 10; }
+        else fx += fact_chip(fx, fy, "Update", "—", U_DIM) + 10;
+        snprintf(v, sizeof v, "%d", d->ndlc); fact_chip(fx, fy, "DLC", v, d->ndlc ? U_TEXT : U_DIM);
+        // the size, the room left, the time it takes
+        long long need = det_bytes(d); struct statvfs fs; long long fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0;
+        char a1[40], a2[40], et[80]; size_text(need, a1, sizeof a1); size_text(fr, a2, sizeof a2);
+        snprintf(t, sizeof t, "%s %s  ·  %s %s", L("Tamanho", "Size"), a1, a2, L("livres", "free"));
+        text(px + 30, py + 176, F_SMALL, t, fr > need * 2 ? U_TEXT : U_BAD, pw - 60);
+        int est = build_estimate(d, d->done && (d->need_host || d->host_old)), from_hist = est > 0;
+        if (est > 0) { fmt_eta(est, et, sizeof et); snprintf(t, sizeof t, "%s %s", L("Tempo estimado:", "Estimated time:"), et); }
+        else snprintf(t, sizeof t, "%s %s", L("Tempo estimado:", "Estimated time:"), L("15 a 40 min", "15 to 40 min"));
+        text(px + 30, py + 212, F_SMALL, t, from_hist ? U_TEXT : U_DIM, pw - 60);
+        // can it be built, and what the profile builds
         SDL_Color sc; sup_text(d, t, sizeof t, &sc);
-        text_wrap(px + 30, py + 286, F_SMALL, t, sc, pw - 60, 34, 2);
-        if (d->bringup && det_ok(d)) text(px + 30, py + 322, F_TINY, L("Perfil em testes (bring-up): pode ainda não jogar até o fim.", "Bring-up profile: it may not play through yet."), U_WARN, pw - 60);
+        text_wrap(px + 30, py + 252, F_SMALL, t, sc, pw - 60, 34, 2);
+        if (!d->prof) snprintf(t, sizeof t, "%s", L("Sem perfil no repositório", "No profile in the repository"));
+        else if (!d->nbuild) snprintf(t, sizeof t, "%s", L("Perfil sem versões declaradas", "Profile without versions"));
+        else { size_t o = (size_t)snprintf(t, sizeof t, "%s", L("Perfil:", "Profile:")); for (int k = 0; k < d->nbuild && o < sizeof t; k++) o += (size_t)snprintf(t + o, sizeof t - o, "%s %s", k ? "," : "", d->bdisp[k]); }
+        text(px + 30, py + 314, F_TINY, t, U_FAINT, pw - 60);
+        if (d->bringup && det_ok(d)) text(px + 30, py + 340, F_TINY, L("Perfil em testes: pode não jogar até o fim.", "Bring-up profile: it may not play through."), U_WARN, pw - 60);
         // the options
         int oy = py + 360;
         for (int r = IP_UPD; r <= IP_FORCE; r++) {
@@ -2075,19 +2148,64 @@ static void pm_pop_draw(void) {
     text_center(x + w / 2, y + h - 70, F_TINY, t, U_FAINT);
 }
 
+// the controller, drawn: every Switch button in its place, the one of the chosen row lit, and what feeds it below
+static void pm_controller(int cx, int cy, int sel_k) {
+    SDL_Color body = U_CARD2, edge = U_LINE, lit = ui_style ? U_BANANA : U_ACC, on_lit = ui_style ? U_ONBAN : U_BG;
+    // the shoulders: ZL / ZR behind, L / R in front
+    int kz[2] = {6, 7}, kl[2] = {4, 5};
+    for (int sd = 0; sd < 2; sd++) {
+        int x = sd ? cx + 150 : cx - 330;
+        rrect(x, cy - 200, 180, 46, 23, sel_k == kz[sd] ? lit : body); text_center(x + 90, cy - 196, F_SMALL, PM_SW[kz[sd]], sel_k == kz[sd] ? on_lit : U_TEXT);
+        rrect(x + 10, cy - 146, 160, 40, 20, sel_k == kl[sd] ? lit : body); text_center(x + 90, cy - 143, F_SMALL, PM_SW[kl[sd]], sel_k == kl[sd] ? on_lit : U_TEXT);
+    }
+    // the body and its grips
+    circle(cx - 250, cy + 70, 130, edge); circle(cx + 250, cy + 70, 130, edge);
+    rrect(cx - 330, cy - 110, 660, 230, 90, edge);
+    circle(cx - 250, cy + 70, 124, body); circle(cx + 250, cy + 70, 124, body);
+    rrect(cx - 324, cy - 104, 648, 218, 86, body);
+    // the sticks (their clicks: LS, RS)
+    circle(cx - 220, cy - 34, 46, sel_k == 8 ? lit : U_BG2); circle(cx - 220, cy - 34, 30, sel_k == 8 ? mixc(lit, U_TEXT, 30) : U_CARD);
+    text_center(cx - 220, cy - 48, F_TINY, "LS", sel_k == 8 ? on_lit : U_DIM);
+    circle(cx + 90, cy + 60, 46, sel_k == 9 ? lit : U_BG2); circle(cx + 90, cy + 60, 30, sel_k == 9 ? mixc(lit, U_TEXT, 30) : U_CARD);
+    text_center(cx + 90, cy + 46, F_TINY, "RS", sel_k == 9 ? on_lit : U_DIM);
+    // the d-pad
+    int dx = cx - 90, dy = cy + 60; const int dk[4] = {12, 13, 14, 15}; const int ox[4] = {0, 0, -34, 34}, oy[4] = {-34, 34, 0, 0};
+    rrect(dx - 17, dy - 52, 34, 104, 6, U_BG2); rrect(dx - 52, dy - 17, 104, 34, 6, U_BG2);
+    for (int i = 0; i < 4; i++) if (sel_k == dk[i]) rrect(dx + ox[i] - 17, dy + oy[i] - 17, 34, 34, 6, lit);
+    // the face buttons, as on a Switch: X top, A right, B bottom, Y left
+    int fx = cx + 220, fy = cy - 34; const int fk[4] = {2, 0, 1, 3}; const int fox[4] = {0, 44, 0, -44}, foy[4] = {-44, 0, 44, 0};
+    for (int i = 0; i < 4; i++) { int k = fk[i]; circle(fx + fox[i], fy + foy[i], 25, sel_k == k ? lit : U_BG2); text_center(fx + fox[i], fy + foy[i] - 14, F_SMALL, PM_SW[k], sel_k == k ? on_lit : U_TEXT); }
+    // − and +
+    circle(cx - 80, cy - 70, 18, sel_k == 11 ? lit : U_BG2); text_center(cx - 80, cy - 84, F_SMALL, "−", sel_k == 11 ? on_lit : U_TEXT);
+    circle(cx + 80, cy - 70, 18, sel_k == 10 ? lit : U_BG2); text_center(cx + 80, cy - 84, F_SMALL, "+", sel_k == 10 ? on_lit : U_TEXT);
+}
 static void scr_padmap(void) {
     fill(0, 0, DW, DH, U_BG);
     vgrad(0, 0, DW, 120, U_HEAD, U_BG);
     text(70, 26, F_BIG, L("Mapeamento de botões", "Button mapping"), U_TEXT, 0);
     text(70, 76, F_SMALL, L("Botão do Switch ← botão do controle. Vale para todos os jogos (a página do jogo pode escolher outro).", "Switch button ← controller button. For every game (a game's page can pick another)."), U_DIM, DW - 140);
-    int x = 70, y = 140, w = DW - 140, rh = 62, vis = 12, top = pm_sel - vis + 1; if (top < 0) top = 0;
+    {   // the controller at the left, the chosen Switch button lit, and what presses it
+        int k = pm_sel >= PM_ACT_N ? PM_ROWS[pm_sel - PM_ACT_N] : -1;
+        rrect(70, 140, 780, DH - 140 - 110, 28, U_BG2);
+        pm_controller(460, 470, k);
+        if (k >= 0) {
+            char who[300]; pm_who(pm_cur, k, who, sizeof who);
+            char l1[200]; snprintf(l1, sizeof l1, "%s %s", L("Botão do Switch:", "Switch button:"), pm_sw_label(k));
+            text_center(460, 730, F_ROW, l1, U_TEXT);
+            char l2[400]; snprintf(l2, sizeof l2, "%s %s", L("Apertado por:", "Pressed by:"), who);
+            text_center(460, 784, F_SMALL, l2, pm_row_default(pm_cur, k) ? U_DIM : U_ACC);
+        } else text_center(460, 730, F_SMALL, L("Escolha um botão na lista para vê-lo aqui", "Pick a button on the list to see it here"), U_DIM);
+        const char *nm = pad ? sdl.GameControllerName(pad) : NULL;
+        text_center(460, 850, F_TINY, nm ? nm : L("nenhum controle conectado", "no controller connected"), nm ? U_FAINT : U_BAD);
+    }
+    int x = 890, y = 140, w = DW - 70 - 890 - 30, rh = 62, vis = 12, top = pm_sel - vis + 1; if (top < 0) top = 0;
     char v[300];
     for (int i = top; i < PM_LIST && i < top + vis; i++) {
         int ry = y + (i - top) * rh, on = i == pm_sel;
         rrect(x, ry, w, rh - 8, 14, on ? U_SEL : i < PM_ACT_N ? U_CARD2 : U_CARD);
         SDL_Color vc = U_DIM;
         if (i == PM_ACT_AUTO) {
-            text(x + 30, ry + 10, F_ROW, L("Detectar controle e mapear automaticamente", "Detect the controller and map automatically"), U_TEXT, w * 2 / 3);
+            text(x + 30, ry + 10, F_ROW, L("Detectar e mapear sozinho", "Detect and map by itself"), U_TEXT, w * 2 / 3);
             const char *nm = pad ? sdl.GameControllerName(pad) : NULL;
             snprintf(v, sizeof v, "%s", nm ? nm : L("nenhum controle", "no controller")); if (!pad) vc = U_BAD;
         } else if (i == PM_ACT_SEQ) {
@@ -3761,6 +3879,201 @@ static void lib_handle(void) { if (ui_style) a_lib_handle(); else r_lib_handle()
 static void scr_game(void) { if (ui_style) a_scr_game(); else r_scr_game(); }
 static void game_handle(void) { if (ui_style) a_game_handle(); else r_game_handle(); }
 
+
+// ---------- a build that failed, in plain words: what went wrong, what helps, Try again / See log
+static void err_plain(const char *e, const char **what, const char **help) {
+    char l[400]; snprintf(l, sizeof l, "%s", e ? e : ""); for (char *c = l; *c; c++) *c = (char)tolower((unsigned char)*c);
+    if (strstr(l, "space") || strstr(l, "enospc") || strstr(l, "espa")) { *what = L("Faltou espaço no disco.", "The disk ran out of space."); *help = L("Libere espaço (ou mude o destino em Configurações) e tente de novo.", "Free some space (or change the destination in Settings) and try again."); return; }
+    if (strstr(l, "key") || strstr(l, "chave")) { *what = L("As chaves (prod.keys) não abrem este jogo.", "The keys (prod.keys) do not open this game."); *help = L("Use um prod.keys tirado do seu console, de um firmware igual ou mais novo que o do jogo.", "Use a prod.keys from your console, from a firmware as new as the game's or newer."); return; }
+    if (strstr(l, "no base game") || strstr(l, "base")) { *what = L("O arquivo do jogo base não foi achado.", "The base game's file was not found."); *help = L("Confira se o .nsp / .xci ainda está na pasta dos jogos.", "Check that the .nsp / .xci is still in the games folder."); return; }
+    if (strstr(l, "is none of the profile") || strstr(l, "not supported") || strstr(l, "version") || strstr(l, "build v")) { *what = L("Esta versão do jogo não é a que o perfil conhece.", "This version of the game is not the one the profile knows."); *help = L("Instale com o update que o perfil suporta (ou sem ele).", "Install with the update the profile supports (or without it)."); return; }
+    if (strstr(l, "shader")) { *what = L("A tradução dos shaders falhou.", "Translating the shaders failed."); *help = L("Tente de novo; se repetir, o log ajuda a relatar o problema.", "Try again; if it happens again, the log helps report it."); return; }
+    if (strstr(l, "host")) { *what = L("O programa do jogo (host) não compilou.", "The game's program (host) did not build."); *help = L("Atualize as ferramentas em Configurações e tente de novo.", "Update the tools in Settings and try again."); return; }
+    if (strstr(l, "memory") || strstr(l, "killed") || strstr(l, "mem")) { *what = L("Faltou memória.", "It ran out of memory."); *help = L("Feche outros programas (e o jogo) e tente de novo.", "Close other programs (and the game) and try again."); return; }
+    if (strstr(l, "interrupted")) { *what = L("O build foi interrompido.", "The build was interrupted."); *help = L("Tente de novo: ele começa do início.", "Try again: it starts over."); return; }
+    *what = L("O build parou com um erro.", "The build stopped with an error."); *help = L("Tente de novo. Se repetir, veja o log: as últimas linhas dizem o que houve.", "Try again. If it happens again, see the log: its last lines say what happened.");
+}
+static void fail_draw(void) {
+    int w = 1100, h = 470, x = (DW - w) / 2, y = (DH - h) / 2;
+    fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 160});
+    rrect(x, y, w, h, 30, U_CARD);
+    circle(x + 86, y + 86, 34, U_BAD); text_center(x + 86, y + 62, F_BIG, "!", U_BG);
+    char t[400]; snprintf(t, sizeof t, "%s %s", L("O build parou:", "The build stopped:"), fail_name[0] ? fail_name : fail_app);
+    text(x + 150, y + 50, F_ROW, t, U_TEXT, w - 190);
+    const char *what, *help; err_plain(fail_err, &what, &help);
+    text(x + 150, y + 112, F_ROW, what, U_TEXT, w - 190);
+    wrap_text(x + 150, y + 172, F_SMALL, help, U_DIM, w - 190, 2, 40);
+    text(x + 150, y + 270, F_TINY, fail_err, U_FAINT, w - 190);
+    int bw = (w - 60 * 2 - 24) / 2, by = y + h - 120;
+    rrect(x + 60, by, bw, 80, 40, ui_style ? U_BANANA : U_SEL);
+    int gx = x + 60 + bw / 2 - (text_w(F_ROW, L("Tentar de novo", "Try again")) + 50) / 2; gx += glyph(gx, by + 40, "A") + 14;
+    text(gx, by + 22, F_ROW, L("Tentar de novo", "Try again"), ui_style ? U_ONBAN : U_TEXT, 0);
+    rrect(x + 60 + bw + 24, by, bw, 80, 40, U_CARD2);
+    gx = x + 60 + bw + 24 + bw / 2 - (text_w(F_ROW, L("Ver log", "See log")) + 50) / 2; gx += glyph(gx, by + 40, "X") + 14;
+    text(gx, by + 22, F_ROW, L("Ver log", "See log"), U_TEXT, 0);
+    const char *hh[] = {"A", L("Tentar de novo", "Try again"), "X", L("Ver log", "See log"), "B", L("Fechar", "Close"), ""}; hints(hh);
+}
+static void fail_handle(void) {
+    if (press_b()) { fail_open = 0; return; }
+    if (press_x()) { fail_open = 0; go(SCR_LOG); return; }
+    if (press_a()) {
+        fail_open = 0;
+        for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, fail_app)) {
+            int busy = bld.active || qactive;
+            if (!busy) for (int k = 0; k < ndet; k++) det[k].sel = 0;
+            if (queue_add(i)) say_ok(busy ? L("De volta à fila", "Back in the queue") : L("Build recomeçou", "The build started again"));
+            return;
+        }
+        say_err(L("O arquivo do jogo não está mais na pasta", "The game's file is no longer in the folder"));
+    }
+}
+static void bp_unqueue_yes(void) { if (inst_ask_i >= 0 && inst_ask_i < ndet) { queue_mark(inst_ask_i, 0); say(L("Saiu da fila", "Left the queue")); } }
+
+// ---------- the Builds page of the Android interface (dev.peanuts.ui.BuildsPage): two tabs, L1 / R1 between them.
+//   Now: the game that builds, its steps (the one it is in turning), its percent and the time left; then Up next, each waiting game with its
+//        place and time; Pause / Continue, Stop, Build all.
+//   History: the builds that ended on this console (build_history.tsv), newest first, each with its time, and a stopped one with why in words
+//        and Try again.
+static int bp_tab, bp_sel;
+static int bp_queue(int *ids) {   // the waiting games, in their order (the building one first)
+    int n = 0;
+    for (int pos = 1; pos <= queue_left() + 1; pos++) for (int i = 0; i < ndet; i++) if (queue_pos(i) == pos) { ids[n++] = i; break; }
+    return n;
+}
+static void bp_step_row(int x, int y, int w, int k, const char *name, int state) {   // state 0 to come, 1 now, 2 done
+    SDL_Color c = state == 2 ? U_OK : state == 1 ? U_BANANA : U_CARD2;
+    circle(x + 18, y + 18, 16, c);
+    if (state == 2) check_mark_c(x + 6, y + 6, 24, U_ONLEAF);
+    else if (state == 1) {   // turning: a small arc of dots
+        int t = (int)(sdl.GetTicks() / 120 % 8);
+        for (int i = 0; i < 8; i++) { double a = (i + t) * 3.14159 / 4; circle(x + 18 + (int)(cos(a) * 9), y + 18 + (int)(sin(a) * 9), i < 3 ? 3 : 2, i < 3 ? U_ONBAN : mixc(U_BANANA, U_ONBAN, 40)); }
+    } else { char n[4]; snprintf(n, sizeof n, "%d", k + 1); text_center(x + 18, y + 6, F_TINY, n, U_DIM); }
+    text(x + 50, y + 4, F_SMALL, name, state == 1 ? U_TEXT : U_DIM, w - 60);
+}
+static void a_scr_builds(void) {
+    fill(0, 0, DW, DH, U_BG);
+    header(1);
+    {   // the tabs: words with the accent's bar
+        int x = 150, y = 120; const char *tn[2] = {L("Agora", "Now"), L("Histórico", "History")};
+        glyph(x - 60, y + 18, "LB");
+        for (int i = 0; i < 2; i++) { int w = text_w(F_ROW, tn[i]); text(x, y, F_ROW, tn[i], i == bp_tab ? U_TEXT : U_DIM, 0); if (i == bp_tab) rrect(x, y + 44, w, 5, 2, U_ACC); x += w + 50; }
+        glyph(x - 14, y + 18, "RB");
+    }
+    int x = 70, y = 200, w = DW - 140;
+    if (bp_tab == 0) {
+        int ids[MAXG], nq = bp_queue(ids), cur = bld.active ? inst_current() : -1;
+        // the build now
+        int ch = 330;
+        rrect(x, y, w, ch, 26, U_CARD);
+        if (cur >= 0 || bld.active) {
+            const det_t *d = cur >= 0 ? &det[cur] : NULL;
+            char t[256] = ""; if (d) pretty_name(d->name, t, sizeof t); else snprintf(t, sizeof t, "%s", qapp);
+            if (d) { draw_cover(d->tid, NULL, d->name, x + 30, y + 30, 200, 200, 255); cover_round(x + 30, y + 30, 200, 200, 22, U_CARD); }
+            text(x + 260, y + 30, F_BIG, t, U_TEXT, w - 300);
+            char st[200], eta[64]; fmt_eta(prog.eta_sec, eta, sizeof eta);
+            if (qstopped) snprintf(st, sizeof st, "%s", L("Pausado", "Paused"));
+            else if (prog.eta_sec > 0) snprintf(st, sizeof st, "%d %%  ·  %s %s", prog.pct > 0 ? prog.pct : 0, L("faltam", "left"), eta);
+            else snprintf(st, sizeof st, "%d %%", prog.pct > 0 ? prog.pct : 0);
+            text(x + 260, y + 86, F_ROW, st, qstopped ? U_WARN : U_BANANA, 0);
+            rrect(x + 260, y + 140, w - 300, 14, 7, U_BG2);
+            rrect(x + 260, y + 140, (w - 300) * (prog.pct > 0 ? prog.pct : 0) / 100, 14, 7, qstopped ? U_WARN : U_BANANA);
+            const char *sn[SEG_N] = {L("Host do jogo", "Game host"), L("Importar", "Import"), L("Montar o pack", "Pack"), L("Shaders", "Shaders"), L("Terminar", "Finish")};
+            int sw = (w - 300) / SEG_N;
+            for (int k = 0; k < SEG_N; k++) bp_step_row(x + 260 + k * sw, y + 180, sw, k, sn[k], prog.seg > k ? 2 : prog.seg == k ? 1 : 0);
+            if (prog.stage[0]) text(x + 260, y + 240, F_TINY, prog.stage, U_FAINT, w - 300);
+            int bw = 240, by = y + ch - 76;
+            int on0 = bp_sel == 0, on1 = bp_sel == 1;
+            rrect(x + w - 30 - 2 * bw - 20, by, bw, 56, 28, on0 ? U_BANANA : U_CARD2); text_center(x + w - 30 - 2 * bw - 20 + bw / 2, by + 12, F_SMALL, qstopped ? L("Continuar", "Continue") : L("Pausar", "Pause"), on0 ? U_ONBAN : U_TEXT);
+            rrect(x + w - 30 - bw, by, bw, 56, 28, on1 ? U_BAD : U_CARD2); text_center(x + w - 30 - bw / 2, by + 12, F_SMALL, L("Parar", "Stop"), on1 ? U_BG : U_TEXT);
+        } else {
+            circle(x + 130, y + ch / 2, 80, U_CARD2); ico_hammer(x + 130, y + ch / 2, 60, U_DIM);
+            text(x + 260, y + 90, F_BIG, qpaused ? L("Fila parada", "Queue stopped") : L("Nada sendo construído", "Nothing is building"), U_TEXT, w - 300);
+            int need = 0; for (int i = 0; i < ndet; i++) if (!det[i].done && det_ok(&det[i])) need++;
+            char m[200]; snprintf(m, sizeof m, need ? L("%d jogo(s) prontos para construir", "%d game(s) ready to build") : L("Todos os jogos suportados já estão prontos", "Every supported game is built"), need);
+            text(x + 260, y + 150, F_SMALL, m, U_DIM, w - 300);
+            if (need || qpaused) { int on = bp_sel == 0; rrect(x + 260, y + 210, 420, 70, 35, U_BANANA); if (on) rframe(x + 255, y + 205, 430, 80, 40, 3, U_TEXT);
+                                   text_center(x + 260 + 210, y + 228, F_ROW, qpaused ? L("Retomar a fila", "Resume the queue") : L("Construir todos", "Build all"), U_ONBAN); }
+        }
+        // up next
+        int uy = y + ch + 30;
+        text(x + 6, uy, F_SMALL, L("A seguir", "Up next"), U_ACC, 0);
+        int shown = 0, rh = 84, base = bld.active ? 2 : 0;
+        for (int i = 0; i < nq; i++) {
+            if (ids[i] == cur) continue;
+            if (uy + 44 + shown * rh > DH - 200) break;
+            const det_t *d = &det[ids[i]]; int ry = uy + 44 + shown * rh, on = bp_sel == base + shown;
+            rrect(x, ry, w, rh - 10, 18, on ? U_SEL : U_CARD);
+            char t[300], n2[256]; pretty_name(d->name, n2, sizeof n2); snprintf(t, sizeof t, "%d.  %s", shown + (cur >= 0 ? 2 : 1), n2);
+            text(x + 30, ry + 18, F_ROW, t, U_TEXT, w - 400);
+            int est = build_estimate(d, d->done && (d->need_host || d->host_old)); char et[60]; if (est > 0) fmt_eta(est, et, sizeof et); else snprintf(et, sizeof et, "15–40 min");
+            text_right(x + w - 30, ry + 22, F_SMALL, et, U_DIM);
+            shown++;
+        }
+        if (!shown) text(x + 6, uy + 50, F_SMALL, L("Nenhum jogo esperando.", "No game waiting."), U_FAINT, 0);
+        if (bld.active) { const char *h[] = {"A", L("Escolher", "Select"), "LB RB", L("Histórico", "History"), "B", L("Início", "Home"), ""}; hints(h); }
+        else { const char *h[] = {"A", L("Escolher", "Select"), "LB RB", L("Histórico", "History"), "B", L("Início", "Home"), ""}; hints(h); }
+        return;
+    }
+    // history
+    bh_load();
+    if (!nbh) { rrect(x, y, w, 160, 24, U_CARD); text(x + 40, y + 56, F_ROW, L("Nenhum build terminou neste console ainda.", "No build has ended on this console yet."), U_DIM, w - 80);
+                const char *h[] = {"LB RB", L("Agora", "Now"), "B", L("Início", "Home"), ""}; hints(h); return; }
+    int rh = 116, vis = (DH - 110 - y) / rh, n = nbh;
+    if (bp_sel >= n) bp_sel = n - 1;
+    int top = bp_sel - vis + 1; if (top < 0) top = 0;
+    char lastday[40] = "";
+    for (int k = top, row = 0; k < n && row < vis; k++, row++) {
+        const bh_t *e = &bh[n - 1 - k]; int ry = y + row * rh, on = k == bp_sel;
+        rrect(x, ry, w, rh - 12, 20, on ? U_SEL : U_CARD);
+        SDL_Color c = e->result == 1 ? U_OK : e->result == 2 ? U_DIM : U_BAD;
+        circle(x + 50, ry + 52, 22, c);
+        if (e->result == 1) check_mark_c(x + 36, ry + 38, 28, U_ONLEAF); else text_center(x + 50, ry + 36, F_SMALL, e->result == 2 ? "■" : "!", U_BG);
+        text(x + 96, ry + 14, F_ROW, e->name, U_TEXT, w - 520);
+        char when[60]; fmt_when(e->end, when, sizeof when); char du[60]; fmt_dur(e->secs, du, sizeof du);
+        char l2[400];
+        if (e->result == 1) snprintf(l2, sizeof l2, "%s  ·  %s %s%s", when, L("levou", "took"), du, e->host_only ? L("  ·  só o host", "  ·  host only") : "");
+        else if (e->result == 2) snprintf(l2, sizeof l2, "%s  ·  %s", when, L("parado por você", "stopped by you"));
+        else { const char *what, *help; err_plain(e->err, &what, &help); snprintf(l2, sizeof l2, "%s  ·  %s", when, what); }
+        text(x + 96, ry + 60, F_SMALL, l2, e->result == 0 ? U_BAD : U_DIM, w - 320);
+        if (e->result == 0 && on) text_right(x + w - 30, ry + 36, F_SMALL, L("A tenta de novo", "A tries again"), U_TEXT);
+        (void)lastday;
+    }
+    const char *h[] = {"A", L("Tentar de novo", "Try again"), "LB RB", L("Agora", "Now"), "B", L("Início", "Home"), ""}; hints(h);
+}
+static void a_builds_handle(void) {
+    if (press_lb() || press_rb()) { bp_tab = !bp_tab; bp_sel = 0; cache_clear(); return; }
+    if (press_b()) { go(SCR_LIB); return; }
+    if (bp_tab == 0) {
+        int ids[MAXG], nq = bp_queue(ids), cur = bld.active ? inst_current() : -1;
+        int nwait = 0; for (int i = 0; i < nq; i++) if (ids[i] != cur) nwait++;
+        int nbtn = bld.active ? 2 : 1, n = nbtn + nwait;
+        if (bld.active) { if (edge_left() && bp_sel == 1) bp_sel = 0; if (edge_right() && bp_sel == 0) bp_sel = 1; }
+        if (edge_up() && bp_sel > 0) bp_sel = bp_sel >= nbtn ? (bp_sel == nbtn ? 0 : bp_sel - 1) : bp_sel;
+        if (edge_down() && bp_sel < n - 1) bp_sel = bp_sel < nbtn ? nbtn : bp_sel + 1;
+        if (bp_sel >= n) bp_sel = n - 1; if (bp_sel < 0) bp_sel = 0;
+        if (!press_a()) return;
+        if (bld.active && bp_sel == 0) { inst_go(); return; }
+        if (bld.active && bp_sel == 1) { ask(L("Parar o build? A fila também para.", "Stop the build? The queue stops too."), inst_stop_yes); return; }
+        if (!bld.active && bp_sel == 0) { if (qpaused) queue_resume(); else build_all(); return; }
+        int k = bp_sel - nbtn, j = 0;
+        for (int i = 0; i < nq; i++) if (ids[i] != cur) { if (j == k) { char pn[256], q[400]; pretty_name(det[ids[i]].name, pn, sizeof pn); snprintf(q, sizeof q, "%s %s %s", L("Tirar", "Take"), pn, L("da fila?", "out of the queue?")); inst_ask_i = ids[i]; ask(q, bp_unqueue_yes); return; } j++; }
+        return;
+    }
+    bh_load();
+    if (edge_up() && bp_sel > 0) bp_sel--;
+    if (edge_down() && bp_sel < nbh - 1) bp_sel++;
+    if (press_a() && bp_sel < nbh) {
+        const bh_t *e = &bh[nbh - 1 - bp_sel];
+        if (e->result == 1) return;
+        for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, e->app)) {
+            int busy = bld.active || qactive;
+            if (!busy) for (int k = 0; k < ndet; k++) det[k].sel = 0;
+            if (queue_add(i)) { say_ok(busy ? L("De volta à fila", "Back in the queue") : L("Build recomeçou", "The build started again")); bp_tab = 0; bp_sel = 0; }
+            return;
+        }
+        say_err(L("O arquivo do jogo não está mais na pasta", "The game's file is no longer in the folder"));
+    }
+}
 static void ui_render(void) {
     if (ui_blank) { sdl.SetRenderDrawColor(ren, 0, 0, 0, 255); sdl.RenderClear(ren); sdl.RenderPresent(ren); return; }   // blanked while installing
     ui_blend(1);
@@ -3769,7 +4082,7 @@ static void ui_render(void) {
     else {
         switch (scr) {
             case SCR_LIB: scr_lib(); break;
-            case SCR_INSTALL: scr_install(); break;
+            case SCR_INSTALL: if (ui_style) a_scr_builds(); else scr_install(); break;
             case SCR_SETTINGS: scr_settings(); break;
             case SCR_GAME: scr_game(); job_card(); break;
             case SCR_GAMESET: scr_gameset(); break;
@@ -3781,6 +4094,7 @@ static void ui_render(void) {
             case SCR_MODS: scr_mods(); break;
         }
         if (job.pid > 0 && scr != SCR_GAME && scr != SCR_SAVES) job_card();
+        if (fail_open && !confirm_on) fail_draw();
         if (confirm_on) confirm_draw();
         toast();
     }
@@ -3789,13 +4103,14 @@ static void ui_render(void) {
 static void ui_handle(void) {
     job_pump();
     if (confirm_on) { confirm_handle(); return; }
+    if (fail_open && scr != SCR_LOG && !pick_active && !dest_active) { fail_handle(); return; }
     if (!ui_style && scr < SCR_TOPS) {   // Peanuts Linux: the three sections, L / R
         if (press_lb()) { go((scr + SCR_TOPS - 1) % SCR_TOPS); return; }
         if (press_rb()) { go((scr + 1) % SCR_TOPS); return; }
     }
     switch (scr) {
         case SCR_LIB: lib_handle(); break;
-        case SCR_INSTALL: inst_handle(); break;
+        case SCR_INSTALL: if (ui_style) a_builds_handle(); else inst_handle(); break;
         case SCR_SETTINGS: settings_handle(); break;
         case SCR_GAME: game_handle(); break;
         case SCR_GAMESET: gameset_handle(); break;
