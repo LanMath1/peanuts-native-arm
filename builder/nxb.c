@@ -397,7 +397,7 @@ static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
 // its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), Xbox button labels (DM_XBOX_LABELS)
 static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
-static int lib_order, auto_saves = 1;   // Settings: the library order (0 name, 1 last played, 2 most played, 3 last installed); a copy of the save after each run
+static int ui_theme, lib_order, auto_saves = 1;   // Settings: the theme (ui.c THEMES); the library order (0 name, 1 last played, 2 most played, 3 last installed); a copy of the save after each run
 static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
 
 // Fedora / armadaOS, Debian / Ubuntu, then Arch / Pocknix layouts
@@ -914,6 +914,7 @@ static void load_config(void) {
         else if (!strcmp(line, "lang")) ui_lang = !strcmp(v, "en");
         else if (!strcmp(line, "view")) { lib_view = atoi(v); if (lib_view < 0 || lib_view > 2) lib_view = 0; }
         else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
+        else if (!strcmp(line, "theme")) ui_theme = atoi(v);
         else if (!strcmp(line, "order")) { lib_order = atoi(v); if (lib_order < 0 || lib_order > 3) lib_order = 0; }
         else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale < 0 || ui_scale > 2) ui_scale = 1; }
         else if (!strcmp(line, "auto_saves")) auto_saves = atoi(v) != 0;
@@ -965,7 +966,7 @@ static void save_config(void) {
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
             keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
             ui_lang ? "en" : "pt", lib_view, wizard_done);
-    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\n", lib_order, ui_scale, auto_saves);
+    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\n", lib_order, ui_scale, auto_saves, ui_theme);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
     fclose(f);
@@ -1956,6 +1957,7 @@ static void build_pump(void) {
 // ------------------------------------------------------------------ play
 // The game runs as a child of the builder: gamescope gives the screen to the child's fullscreen window (same
 // Steam app id) and back to ours when it closes, so the builder is still there after the player quits.
+static void save_auto(const game_t *g);   // ui.c: the save copy after a run (Settings › Games)
 static int play_game(game_t *g) {
     if (!g->playable) { snprintf(msg, sizeof msg, "Pack ausente para este .nup"); msg_until = sdl.GetTicks() + 4000; return 0; }
     ensure_game_settings(g);
@@ -2011,6 +2013,7 @@ static int play_game(game_t *g) {
     if (sdl.SetWindowInputFocus) sdl.SetWindowInputFocus(win);
     memset(&cur, 0, sizeof cur);
     memset(&prev, 0, sizeof prev);
+    if (auto_saves && rc != 78) save_auto(g);
     if (rc == 78) {   // the host and the pack disagree (slot_tls_neg): the game has to be brought up to date in the builder
         snprintf(msg, sizeof msg, "%s", ui_lang ? "This game needs an update: open it and choose Update" : "Este jogo precisa ser atualizado: abra-o e escolha Atualizar");
         msg_until = sdl.GetTicks() + 8000;
@@ -2256,6 +2259,7 @@ static int shot_save(const char *path) {
 static void shot_setup(const char *name) {
     // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, game, gameset, saves, copy, settings, wizard0..5, confirm
     if (getenv("NXB_LANG")) ui_lang = !strcmp(getenv("NXB_LANG"), "en");
+    if (getenv("NXB_THEME")) { ui_theme = atoi(getenv("NXB_THEME")); theme_apply(); }
     if (getenv("NXB_TOAST")) { const char *t = getenv("NXB_TOAST"); say_k(t[0] - '0', t + 2); }   // "kind:text"
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
     if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.1.3"); upd.app_size = 491904; upd.got = 200000; upd.tools_size = 461943515; }   // --shot settings: the update row's states
@@ -2571,7 +2575,7 @@ static int inst_pct(void) {
 // The first start's "Preparing" screen: the steps (get the tools, unpack them, ready), the bar, the size; and its error screen
 static void prep_frame(void) {
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, DH, (SDL_Color){22, 30, 48, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, DH, U_HEAD, U_BG);
     text(70, 46, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
     text(70, 96, F_SMALL, L("Primeira vez neste aparelho", "First time on this device"), U_DIM, 0);
 }
@@ -2848,6 +2852,8 @@ int main(int argc, char **argv) {
         if (tools_ok()) tools_heal();
     }
     load_config();
+    theme_apply();
+    if (ui_scale != 1) fonts_open();
     write_controls();   // the games' controls file matches the settings (and exists) before any game starts
     mkdir_p(builds_dir);
     scan_library();

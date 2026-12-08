@@ -11,10 +11,28 @@
 #define L(pt, en) (ui_lang ? (en) : (pt))
 
 // ------------------------------------------------------------------ drawing kit
-static const SDL_Color U_BG = {11, 13, 18, 255}, U_BG2 = {18, 22, 30, 255}, U_CARD = {24, 29, 39, 255}, U_CARD2 = {32, 39, 52, 255},
-    U_SEL = {52, 92, 170, 255}, U_TEXT = {236, 240, 246, 255}, U_DIM = {150, 158, 172, 255}, U_FAINT = {98, 106, 122, 255},
-    U_ACC = {98, 166, 255, 255}, U_OK = {82, 200, 140, 255}, U_WARN = {240, 186, 80, 255}, U_BAD = {232, 96, 96, 255},
-    U_LINE = {44, 52, 68, 255};
+// the theme's colours (Settings › General › Theme): theme_apply() sets them; the rest stay
+static SDL_Color U_BG = {11, 13, 18, 255}, U_BG2 = {18, 22, 30, 255}, U_CARD = {24, 29, 39, 255}, U_CARD2 = {32, 39, 52, 255},
+    U_SEL = {52, 92, 170, 255}, U_ACC = {98, 166, 255, 255}, U_LINE = {44, 52, 68, 255}, U_HEAD = {20, 26, 38, 255};
+static const SDL_Color U_TEXT = {236, 240, 246, 255}, U_DIM = {150, 158, 172, 255}, U_FAINT = {98, 106, 122, 255},
+    U_OK = {82, 200, 140, 255}, U_WARN = {240, 186, 80, 255}, U_BAD = {232, 96, 96, 255};
+typedef struct { const char *pt, *en; SDL_Color bg, bg2, card, card2, sel, acc, line, head; } theme_t;
+static const theme_t THEMES[] = {
+    {"Azul (padrão)", "Blue (default)", {11, 13, 18, 255}, {18, 22, 30, 255}, {24, 29, 39, 255}, {32, 39, 52, 255}, {52, 92, 170, 255}, {98, 166, 255, 255}, {44, 52, 68, 255}, {20, 26, 38, 255}},
+    {"Preto (OLED)", "Black (OLED)", {0, 0, 0, 255}, {9, 9, 11, 255}, {16, 17, 20, 255}, {26, 28, 33, 255}, {44, 76, 140, 255}, {98, 166, 255, 255}, {34, 36, 42, 255}, {10, 12, 16, 255}},
+    {"Ametista", "Amethyst", {14, 11, 20, 255}, {22, 17, 32, 255}, {29, 23, 42, 255}, {40, 32, 58, 255}, {104, 66, 170, 255}, {178, 140, 255, 255}, {54, 44, 74, 255}, {32, 22, 50, 255}},
+    {"Esmeralda", "Emerald", {9, 15, 13, 255}, {15, 24, 21, 255}, {20, 32, 28, 255}, {28, 44, 38, 255}, {34, 118, 88, 255}, {82, 214, 160, 255}, {40, 60, 52, 255}, {18, 40, 32, 255}},
+    {"Âmbar", "Amber", {16, 13, 9, 255}, {26, 21, 15, 255}, {34, 28, 20, 255}, {46, 38, 27, 255}, {146, 94, 30, 255}, {255, 184, 90, 255}, {62, 52, 38, 255}, {44, 32, 18, 255}},
+    {"Rosa", "Pink", {17, 11, 15, 255}, {28, 17, 24, 255}, {37, 23, 32, 255}, {50, 31, 43, 255}, {156, 58, 108, 255}, {255, 128, 180, 255}, {66, 42, 56, 255}, {48, 22, 38, 255}},
+    {"Grafite", "Graphite", {16, 16, 17, 255}, {24, 24, 26, 255}, {32, 32, 35, 255}, {44, 44, 48, 255}, {82, 84, 92, 255}, {200, 204, 214, 255}, {56, 56, 62, 255}, {30, 30, 34, 255}},
+};
+#define NTHEMES ((int)(sizeof THEMES / sizeof *THEMES))
+static void theme_apply(void) {
+    if (ui_theme < 0 || ui_theme >= NTHEMES) ui_theme = 0;
+    const theme_t *t = &THEMES[ui_theme];
+    U_BG = t->bg; U_BG2 = t->bg2; U_CARD = t->card; U_CARD2 = t->card2; U_SEL = t->sel; U_ACC = t->acc; U_LINE = t->line; U_HEAD = t->head;
+}
+static SDL_Color alpha(SDL_Color c, uint8_t a) { c.a = a; return c; }
 static void ui_blend(int on) { if (sdl.SetRenderDrawBlendMode) sdl.SetRenderDrawBlendMode(ren, on ? 1 : 0); }
 static void rrect(int x, int y, int w, int h, int r, SDL_Color c) {   // a rounded rectangle, filled
     if (w <= 0 || h <= 0) return;
@@ -124,7 +142,7 @@ static int glyph(int x, int cy, const char *b) {
 // the hint bar: pairs of (button, label), "" ends; four at most, the most useful first
 static void hints(const char *const *p) {
     int y = DH - 46;
-    fill(0, DH - 84, DW, 84, (SDL_Color){9, 11, 15, 255});
+    fill(0, DH - 84, DW, 84, U_BG);
     fill(0, DH - 84, DW, 1, U_LINE);
     int x = 70;
     for (int i = 0, n = 0; p[i] && p[i][0] && n < 4; i += 2, n++) {
@@ -296,12 +314,12 @@ static void tab_icon(int i, int cx, int cy, SDL_Color c) {
         return;
     }
     for (int k = 0; k < 8; k++) { double a = k * 3.14159265 / 4; circle(cx + (int)(cos(a) * 10), cy + (int)(sin(a) * 10), 3, c); }
-    circle(cx, cy, 10, c); circle(cx, cy, 4, (SDL_Color){20, 26, 38, 255});
+    circle(cx, cy, 10, c); circle(cx, cy, 4, U_HEAD);
 }
 // header: the name, the three sections (L / R), the build's progress
 static int ui_blank;   // the screen is blanked while installing (Select; nxb.c's loop: any input lights it again)
 static void header(int section) {
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 0});
+    vgrad(0, 0, DW, 120, U_HEAD, alpha(U_BG, 0));
     text(70, 30, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
     const char *tabs[3] = {L("Biblioteca", "Library"), L("Instalar", "Install"), L("Configurações", "Settings")};
     int x = 520;
@@ -419,7 +437,7 @@ static long long game_bytes(const char *dir) {
 // the frame rate cap this game starts with (game.env), in words
 static void game_fps(const game_t *g, char *o, size_t n) {
     char p[1300]; snprintf(p, sizeof p, "%s/game.env", g->dir);
-    snprintf(o, n, "%s", L("Padrão do perfil", "Profile default"));
+    snprintf(o, n, "%s", L("Do perfil", "Profile's"));
     FILE *f = fopen(p, "r"); if (!f) return;
     char ln[400];
     while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "DM_FPS_TARGET=", 14)) {
@@ -465,7 +483,7 @@ static int wrap_text(int x, int y, int fi, const char *s, SDL_Color c, int maxw,
 }
 // a small stat tile: a label over a value
 static void stat_tile(int x, int y, int w, int h, const char *label, const char *value, SDL_Color vc) {
-    rrect(x, y, w, h, 18, (SDL_Color){24, 29, 39, 235});
+    rrect(x, y, w, h, 18, alpha(U_CARD, 235));
     text(x + 24, y + 18, F_TINY, label, U_FAINT, w - 48);
     text(x + 24, y + h - 54, F_ROW, value, vc, w - 48);
 }
@@ -488,10 +506,10 @@ static void lib_backdrop(const game_t *g) {
         SDL_Rect d = {0, -(DW - DH) / 2, DW, DW}; sdl.RenderCopy(ren, t, NULL, &d);
         if (sdl.SetTextureAlphaMod) sdl.SetTextureAlphaMod(t, 255);
     }
-    vgrad(0, 0, DW, DH, (SDL_Color){11, 13, 18, 150}, (SDL_Color){11, 13, 18, 250});
+    vgrad(0, 0, DW, DH, alpha(U_BG, 150), alpha(U_BG, 250));
 }
 static void add_tile(int x, int y, int w, int h, int selected) {
-    rrect(x, y, w, h, w / 14, selected ? (SDL_Color){38, 52, 78, 255} : U_CARD);
+    rrect(x, y, w, h, w / 14, selected ? U_CARD2 : U_CARD);
     rframe(x, y, w, h, w / 14, 2, selected ? U_ACC : U_LINE);
     int cx = x + w / 2, cy = y + h / 2 - 30;
     circle(cx, cy, w / 8, selected ? U_ACC : U_CARD2);
@@ -1249,7 +1267,7 @@ static void job_pump(void) {
 static void job_card(void) {
     if (job.pid <= 0) return;
     int w = 900, h = 150, x = (DW - w) / 2, y = DH - 300;
-    rrect(x, y, w, h, 24, (SDL_Color){30, 38, 54, 250});
+    rrect(x, y, w, h, 24, alpha(U_CARD2, 250));
     text(x + 40, y + 26, F_ROW, job.label, U_TEXT, w - 80);
     int pct = -1;
     if (job.total > 0) { long long done = dir_bytes(job.dst, 0); pct = (int)(done * 100 / job.total); if (pct > 99) pct = 99; }
@@ -1285,7 +1303,7 @@ static void do_rebuild(void) {
 }
 // the row's icons, drawn
 static void act_icon(int k, int cx, int cy, SDL_Color c) {
-    SDL_Color bg = (SDL_Color){24, 29, 39, 255};
+    SDL_Color bg = U_CARD;
     switch (k) {
         case GA_SET: for (int i = 0; i < 3; i++) { fill(cx - 18, cy - 14 + i * 14, 36, 4, c); circle(cx - 10 + ((i * 13) % 24), cy - 12 + i * 14, 6, c); } break;
         case GA_STEAM: circle(cx, cy, 18, c); circle(cx, cy, 12, bg); circle(cx + 5, cy - 4, 6, c); fill(cx - 16, cy + 2, 16, 5, c); break;
@@ -1340,7 +1358,7 @@ static void scr_game(void) {
         int warn_more = g->dir[0] && (stale_bits(g->dir) & (ST_CODE | ST_SHADERS | ST_HOST_MUST));
         for (int k = GA_SET; k < GA_N; k++) {
             int x = ax + (k - 1) * (tw + gap), on = game_sel == k && !more_open;
-            rrect(x, ry, tw, th, 22, on ? U_SEL : (SDL_Color){24, 29, 39, 235});
+            rrect(x, ry, tw, th, 22, on ? U_SEL : alpha(U_CARD, 235));
             act_icon(k, x + tw / 2, ry + 56, on ? U_TEXT : U_DIM);
             text_center(x + tw / 2, ry + 96, F_SMALL, lab[k], on ? U_TEXT : U_DIM);
             if (k == GA_MORE && warn_more) circle(x + tw - 24, ry + 24, 8, U_WARN);
@@ -1368,7 +1386,7 @@ static void scr_game(void) {
     if (more_open) {   // More: a small menu over the page
         int mw = 620, mh = 3 * 92 + 120, mx = (DW - mw) / 2, my = (DH - mh) / 2;
         fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 140});
-        rrect(mx, my, mw, mh, 28, (SDL_Color){26, 32, 44, 252});
+        rrect(mx, my, mw, mh, 28, alpha(U_CARD2, 252));
         text(mx + 40, my + 30, F_ROW, L("Mais", "More"), U_TEXT, 0);
         SDL_Color uc; const char *ul = more_update_label(g, &uc);
         const char *it[3] = {L("Mover para…", "Move to…"), ul, L("Remover jogo", "Remove game")};
@@ -1537,7 +1555,7 @@ static void gameset_ess_handle(void) {
 static void scr_gameset(void) {
     game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
     draw_cover(g->tid, g->dir, g->name, 70, 26, 70, 70, 255);
     char t[256]; pretty_name(g->name, t, sizeof t);
     text(166, 26, F_BIG, t, U_TEXT, DW - 400);
@@ -1642,7 +1660,19 @@ static void save_backup(void) {
     time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
     char out[1500]; snprintf(out, sizeof out, "%s/%04d-%02d-%02d_%02d-%02d-%02d.tar.gz", bk_dir, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     char *argv[] = {"tar", "-czf", out, "-C", g->dir, "save", NULL};
-    job_start(3, L("Backup do save", "Save backup"), g->save, out, argv);
+    job_start(3, L("Cópia do save", "Save copy"), g->save, out, argv);
+}
+// after each run (Settings › Games › Automatic save copies): <date>_auto.tar.gz beside the backups; the last 5 automatic ones stay
+static void save_auto(const game_t *g) {
+    if (!g->dir[0] || !is_dir(g->save)) return;
+    saves_scan(g); mkdir_p(bk_dir);
+    time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
+    char out[1500]; snprintf(out, sizeof out, "%s/%04d-%02d-%02d_%02d-%02d-%02d_auto.tar.gz", bk_dir, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    pid_t p = fork();
+    if (p == 0) { int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execlp("tar", "tar", "-czf", out, "-C", g->dir, "save", (char *)NULL); _exit(127); }
+    if (p > 0) { int st; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} if (!WIFEXITED(st) || WEXITSTATUS(st)) unlink(out); }
+    saves_scan(g);   // newest first: past the fifth automatic copy, the older ones go
+    for (int i = 0, k = 0; i < nbk; i++) if (strstr(bk_name[i], "_auto.")) { if (++k > 5) { char p2[1500]; snprintf(p2, sizeof p2, "%s/%s", bk_dir, bk_name[i]); unlink(p2); } }
 }
 static char restore_pick[80];
 static void save_restore(void) {
@@ -1655,33 +1685,59 @@ static void save_restore(void) {
 static void scr_saves(void) {
     game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
+    draw_cover(g->tid, g->dir, g->name, 70, 26, 70, 70, 255);
     char t[256]; pretty_name(g->name, t, sizeof t);
-    text(70, 26, F_BIG, L("Saves", "Saves"), U_TEXT, 0); text(70, 72, F_SMALL, t, U_DIM, DW - 200);
+    text(166, 26, F_BIG, L("Saves", "Saves"), U_TEXT, 0); text(166, 72, F_SMALL, t, U_DIM, DW - 300);
     static uint32_t last; if (sdl.GetTicks() - last > 1500) { last = sdl.GetTicks(); saves_scan(g); }
-    int x = 70, y = 150, w = DW - 140, rh = 84;
-    rrect(x, y, w, rh - 12, 18, saves_sel == 0 ? U_SEL : U_CARD);
-    text(x + 30, y + 18, F_ROW, L("Fazer backup agora", "Back up now"), U_OK, 0);
-    char where[1400]; snprintf(where, sizeof where, "%s", bk_dir); text_right(x + w - 30, y + 24, F_SMALL, where, U_FAINT);
-    if (!nbk) text(x + 30, y + rh + 30, F_SMALL, L("Nenhum backup ainda.", "No backups yet."), U_DIM, 0);
-    for (int i = 0; i < nbk && i < 8; i++) {
-        int ry = y + (i + 1) * rh, on = saves_sel == i + 1;
+    // left: copy now, the automatic copies switch, where they are
+    int lx = 70, lw = 620, y = 150;
+    rrect(lx, y, lw, 130, 22, saves_sel == 0 ? U_SEL : U_CARD);
+    circle(lx + 60, y + 65, 28, U_OK); fill(lx + 47, y + 62, 26, 6, (SDL_Color){12, 14, 20, 255}); fill(lx + 57, y + 52, 6, 26, (SDL_Color){12, 14, 20, 255});
+    text(lx + 110, y + 26, F_ROW, L("Fazer cópia agora", "Make a copy now"), U_TEXT, lw - 140);
+    text(lx + 110, y + 72, F_SMALL, L("Guarda o save como está agora", "Keeps the save as it is now"), saves_sel == 0 ? U_TEXT : U_DIM, lw - 140);
+    rrect(lx, y + 150, lw, 130, 22, saves_sel == 1 ? U_SEL : U_CARD);
+    text(lx + 30, y + 176, F_ROW, L("Cópias automáticas", "Automatic copies"), U_TEXT, lw - 200);
+    text(lx + 30, y + 222, F_SMALL, L("Ao fechar o jogo · as 5 últimas ficam", "When the game closes · the last 5 stay"), saves_sel == 1 ? U_TEXT : U_DIM, lw - 60);
+    {   // a switch
+        int sx = lx + lw - 110, sy = y + 182;
+        rrect(sx, sy, 76, 40, 20, auto_saves ? U_OK : U_CARD2);
+        circle(auto_saves ? sx + 56 : sx + 20, sy + 20, 15, U_TEXT);
+    }
+    char where[1400]; snprintf(where, sizeof where, "%s %s", L("Guardadas em", "Kept in"), bk_dir);
+    wrap_text(lx + 4, y + 310, F_TINY, where, U_FAINT, lw - 8, 3, 28);
+    // right: the copies, newest first; A restores one
+    int x = lx + lw + 40, w = DW - x - 70, rh = 96;
+    text(x, y - 4, F_SMALL, L("Cópias guardadas", "Saved copies"), U_DIM, 0);
+    if (!nbk) { rrect(x, y + 40, w, 120, 22, U_CARD); text(x + 30, y + 80, F_SMALL, L("Nenhuma cópia ainda. A primeira aparece aqui.", "No copies yet. The first one shows up here."), U_DIM, w - 60); }
+    int vis = 7, first = saves_sel - 2 - vis + 1; if (first < 0) first = 0;
+    for (int i = first; i < nbk && i < first + vis; i++) {
+        int ry = y + 40 + (i - first) * rh, on = saves_sel == i + 2;
         rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
-        char d[80]; snprintf(d, sizeof d, "%.19s", bk_name[i]); for (char *p = d; *p; p++) if (*p == '_') *p = ' ';
-        text(x + 30, ry + 18, F_ROW, d, U_TEXT, 0);
-        text_right(x + w - 30, ry + 24, F_SMALL, L("A restaura", "A restores"), U_DIM);
+        int yy, mo, dd, hh, mi, ss; char d[120];
+        if (sscanf(bk_name[i], "%d-%d-%d_%d-%d-%d", &yy, &mo, &dd, &hh, &mi, &ss) == 6) snprintf(d, sizeof d, "%02d/%02d/%04d  ·  %02d:%02d", dd, mo, yy, hh, mi);
+        else snprintf(d, sizeof d, "%s", bk_name[i]);
+        text(x + 30, ry + 12, F_ROW, d, U_TEXT, w - 300);
+        char p2[1500], sz[40]; snprintf(p2, sizeof p2, "%s/%s", bk_dir, bk_name[i]); struct stat st; size_text(!stat(p2, &st) ? st.st_size : 0, sz, sizeof sz);
+        text(x + 30, ry + 52, F_TINY, sz, on ? U_TEXT : U_FAINT, 200);
+        if (strstr(bk_name[i], "_auto.")) chip(x + w - 200, ry + 26, L("AUTOMÁTICA", "AUTOMATIC"), U_CARD2, U_DIM);
+        else chip(x + w - 200, ry + 26, L("MANUAL", "MANUAL"), alpha(U_ACC, 60), U_ACC);
     }
     job_card();
-    const char *h[] = {"A", L("Escolher", "Select"), "B", L("Voltar", "Back"), ""}; hints(h);
+    if (saves_sel >= 2) { const char *h[] = {"A", L("Restaurar esta cópia", "Restore this copy"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Escolher", "Select"), "B", L("Voltar", "Back"), ""}; hints(h); }
 }
 static void saves_handle(void) {
-    int n = 1 + (nbk < 8 ? nbk : 8);
+    int n = 2 + nbk;
     if (edge_up() && saves_sel > 0) saves_sel--;
     if (edge_down() && saves_sel < n - 1) saves_sel++;
+    if (edge_right() && saves_sel < 2 && nbk) saves_sel = 2;
+    if (edge_left() && saves_sel >= 2) saves_sel = 0;
     if (press_b()) { go(SCR_GAME); return; }
+    if (saves_sel == 1 && press_a()) { auto_saves = !auto_saves; save_config(); return; }
     if (!press_a()) return;
     if (saves_sel == 0) save_backup();
-    else { snprintf(restore_pick, sizeof restore_pick, "%s", bk_name[saves_sel - 1]); ask(L("Restaurar este backup? O save atual fica guardado ao lado (save.before-restore).", "Restore this backup? The current save is kept beside it (save.before-restore)."), save_restore); }
+    else { snprintf(restore_pick, sizeof restore_pick, "%s", bk_name[saves_sel - 2]); ask(L("Restaurar esta cópia? O save atual fica guardado ao lado (save.before-restore).", "Restore this copy? The current save is kept beside it (save.before-restore)."), save_restore); }
 }
 // ---------- copy / move destination
 static char du_path[6][1024], du_label[6][200]; static int ndu;
@@ -1743,7 +1799,8 @@ static void dest_ui_handle(void) {
 // ------------------------------------------------------------------ settings
 // Sub-tabs (L2 / R2; L1 / R1 stay the app's sections): General, Folders, Display, Audio, Controls, System
 enum { S_LANG, S_VIEW, S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_WIN, S_FULL, S_VOL, S_HUD, S_TOOLS, S_LOG, S_WIZ, S_QUIT,
-       S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, S_PADMAP, S_UPDATE, S_N };
+       S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, S_PADMAP, S_UPDATE,
+       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_N };
 
 // ---------- Button mapping (Settings › Controls): which physical button presses which Switch button, the host's DM_PAD_MAP (input_linux.c map_load).
 // The physical buttons by position, with an Xbox pad's labels (as Android names them); the default puts the Switch's buttons on the same positions
@@ -1941,7 +1998,7 @@ static void pm_pop_draw(void) {
 
 static void scr_padmap(void) {
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
     text(70, 26, F_BIG, L("Mapeamento de botões", "Button mapping"), U_TEXT, 0);
     text(70, 76, F_SMALL, L("Botão do Switch ← botão do controle. Vale para todos os jogos (a página do jogo pode escolher outro).", "Switch button ← controller button. For every game (a game's page can pick another)."), U_DIM, DW - 140);
     int x = 70, y = 140, w = DW - 140, rh = 62, vis = 12, top = pm_sel - vis + 1; if (top < 0) top = 0;
@@ -2172,10 +2229,11 @@ static void upd_action(void) {
         default: upd_check(0); break;
     }
 }
-enum { SC_GENERAL, SC_FOLDERS, SC_DISPLAY, SC_AUDIO, SC_CONTROLS, SC_SYSTEM, SC_N };
+enum { SC_GENERAL, SC_GAMES, SC_FOLDERS, SC_DISPLAY, SC_AUDIO, SC_CONTROLS, SC_SYSTEM, SC_N };
 static const int SC_ITEMS[SC_N][8] = {
-    {S_LANG, S_VIEW, S_WIZ, S_QUIT, -1},
-    {S_GAMES, S_ADDONS, S_KEYS, S_DEST, -1},
+    {S_LANG, S_THEME, S_SCALE, S_VIEW, S_ORDER, S_WIZ, S_QUIT, -1},
+    {S_STEAMALL, S_AUTOSAVE, -1},
+    {S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_SPACE, -1},
     {S_WIN, S_FULL, S_HUD, -1},
     {S_VOL, -1},
     {S_PADMAP, S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, -1},
@@ -2186,6 +2244,7 @@ static int sc_n(int c) { int n = 0; while (n < 8 && SC_ITEMS[c][n] >= 0) n++; re
 static const char *sc_name(int c) {
     switch (c) {
         case SC_GENERAL: return L("Geral", "General");
+        case SC_GAMES: return L("Jogos", "Games");
         case SC_FOLDERS: return L("Pastas", "Folders");
         case SC_DISPLAY: return L("Tela", "Display");
         case SC_AUDIO: return L("Áudio", "Audio");
@@ -2196,6 +2255,22 @@ static const char *sc_name(int c) {
 // what a row does, under the list
 static const char *set_help(int i) {
     switch (i) {
+        case S_LANG: return L("O idioma do Peanuts e do menu dentro do jogo.", "The language of Peanuts and of the in-game menu.");
+        case S_THEME: return L("As cores do Peanuts. Muda na hora.", "Peanuts' colours. Changes at once.");
+        case S_SCALE: return L("O tamanho dos textos. Grande ajuda na tela pequena do console.", "How big the text is. Large helps on the console's small screen.");
+        case S_VIEW: return L("Como a biblioteca mostra os jogos (Y na biblioteca também muda).", "How the library shows the games (Y in the library changes it too).");
+        case S_ORDER: return L("A ordem dos jogos na biblioteca.", "The order of the games in the library.");
+        case S_WIZ: return L("Refaz a configuração inicial: pastas, chaves, controle.", "Runs the first-time setup again: folders, keys, controller.");
+        case S_QUIT: return L("Fecha o Peanuts.", "Closes Peanuts.");
+        case S_STEAMALL: return L("Põe todos os jogos na Steam como atalho. Os que já estão lá ficam como estão.", "Adds every game to Steam as a shortcut. The ones already there stay as they are.");
+        case S_AUTOSAVE: return L("Guarda uma cópia do save ao fechar cada jogo (as 5 últimas ficam).", "Keeps a copy of the save each time a game closes (the last 5 stay).");
+        case S_GAMES: return L("Onde estão os seus .nsp / .xci. As subpastas também são lidas.", "Where your .nsp / .xci are. Subfolders are read too.");
+        case S_ADDONS: return L("Updates e DLCs, se estiverem em outra pasta.", "Updates and DLC, when they are in another folder.");
+        case S_KEYS: return L("As chaves do seu console. Ficam só neste aparelho.", "Your console's keys. They stay on this device.");
+        case S_DEST: return L("Onde cada jogo instalado fica (uma pasta por jogo).", "Where each installed game goes (a folder per game).");
+        case S_SPACE: return L("Quanto os jogos instalados ocupam e quanto resta no destino.", "How much the installed games take and how much is left at the destination.");
+        case S_TOOLS: return L("O que instala os jogos. A instala de novo se faltar algo.", "What installs the games. A installs them again if something is missing.");
+        case S_LOG: return L("O que aconteceu na última instalação, linha a linha.", "What happened in the last install, line by line.");
         case S_WIN: case S_FULL: case S_HUD: case S_VOL: return L("Padrão para jogos novos. Cada jogo tem o seu na página do jogo e no menu dentro do jogo.", "The default for new games. Each game has its own on its page and in the in-game menu.");
         case S_RUMBLE: return L("A vibração do jogo no controle. Vale para todos os jogos; a página do jogo pode mudar só nele.", "The game's rumble on the controller. For every game; a game's page can change it for that game.");
         case S_RGAIN: return L("A força da vibração (no próximo início do jogo).", "How strong the rumble is (from the game's next start).");
@@ -2208,29 +2283,46 @@ static const char *set_help(int i) {
         default: return "";
     }
 }
+// the installed games' size and the free space at the destination, counted now and then (walking every folder is slow)
+static void space_text(char *o, size_t n) {
+    static uint32_t at; static long long used, fr; static int ng = -1;
+    if (ng != ngames || !at || sdl.GetTicks() - at > 60000) {
+        at = sdl.GetTicks(); ng = ngames; used = 0;
+        for (int i = 0; i < ngames; i++) if (games[i].dir[0]) used += dir_bytes(games[i].dir, 0);
+        struct statvfs fs; fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0;
+    }
+    char a[40], b[40]; size_text(used, a, sizeof a); size_text(fr, b, sizeof b);
+    snprintf(o, n, L("%s em %d jogo(s)  ·  %s livres", "%s in %d game(s)  ·  %s free"), a, ngames, b);
+}
 static void scr_settings(void) {
     fill(0, 0, DW, DH, U_BG);
     header(2);
-    // the sub-tabs
-    int tx = 70, ty = 124;
-    glyph(tx, ty + 14, "LT"); tx += 60;
+    // the categories, on the left (LT / RT)
+    int lx = 70, ly = 150, lw = 340;
     for (int c = 0; c < SC_N; c++) {
-        const char *nm = sc_name(c); int tw = text_w(F_SMALL, nm) + 36;
-        if (c == set_cat) { rrect(tx, ty, tw, 40, 20, U_SEL); text(tx + 18, ty + 6, F_SMALL, nm, U_TEXT, 0); }
-        else text(tx + 18, ty + 6, F_SMALL, nm, U_DIM, 0);
-        tx += tw + 8;
+        int y = ly + c * 70, on = c == set_cat;
+        if (on) { rrect(lx, y, lw, 58, 18, U_SEL); fill(lx, y + 14, 5, 30, U_ACC); }
+        text(lx + 30, y + 12, F_ROW, sc_name(c), on ? U_TEXT : U_DIM, lw - 50);
     }
-    glyph(tx + 6, ty + 14, "RT");
+    { int gx = lx + 30, gy = ly + SC_N * 70 + 30; gx += glyph(gx, gy, "LT") + 8; gx += glyph(gx, gy, "RT") + 14; text(gx, gy - 13, F_SMALL, L("trocam", "switch"), U_FAINT, 0); }
+    // the rows: name, what it does under it, the value on the right
     int n = sc_n(set_cat); if (set_sel >= n) set_sel = n - 1; if (set_sel < 0) set_sel = 0;
-    int x = 70, y = 196, w = DW - 140, rh = 72, vis = 9, top = set_sel - vis + 1; if (top < 0) top = 0;
+    int x = lx + lw + 40, y = 150, w = DW - x - 70, rh = 108, vis = (DH - 120 - y) / rh, top = set_sel - vis + 1; if (top < 0) top = 0;
     for (int k = top; k < n && k < top + vis; k++) {
         int i = SC_ITEMS[set_cat][k];
         int ry = y + (k - top) * rh, on = k == set_sel;
-        rrect(x, ry, w, rh - 10, 16, on ? U_SEL : U_CARD);
+        rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
         const char *lab = "", *val = ""; char v[1300] = ""; SDL_Color vc = U_DIM;
         switch (i) {
             case S_LANG: lab = L("Idioma", "Language"); val = ui_lang ? "English" : "Português"; break;
+            case S_THEME: lab = L("Tema", "Theme"); val = ui_lang ? THEMES[ui_theme].en : THEMES[ui_theme].pt; vc = U_ACC; break;
+            case S_SCALE: lab = L("Escala da interface", "Interface scale"); val = ui_scale == 0 ? L("Pequena", "Small") : ui_scale == 2 ? L("Grande", "Large") : L("Normal", "Normal"); break;
             case S_VIEW: lab = L("Vista da biblioteca", "Library view"); val = lib_view == 0 ? L("Carrossel", "Carousel") : lib_view == 1 ? L("Grade", "Grid") : L("Lista", "List"); break;
+            case S_ORDER: lab = L("Ordem da biblioteca", "Library order"); val = order_name(lib_order); break;
+            case S_STEAMALL: { int have = 0, m = steam_todo(&have); lab = L("Todos os jogos na Steam", "Every game in Steam");
+                snprintf(v, sizeof v, m ? L("%d para adicionar", "%d to add") : L("Todos já estão lá", "All there already"), m); val = v; vc = m ? U_ACC : U_OK; break; }
+            case S_AUTOSAVE: lab = L("Cópias automáticas do save", "Automatic save copies"); val = auto_saves ? L("Sim", "On") : L("Não", "Off"); if (auto_saves) vc = U_OK; break;
+            case S_SPACE: lab = L("Espaço usado", "Space used"); space_text(v, sizeof v); val = v; break;
             case S_GAMES: lab = L("Pasta dos jogos", "Games folder"); val = games_dir; break;
             case S_ADDONS: lab = L("Pasta de updates e DLCs", "Updates and DLC folder"); val = addons_dir[0] ? addons_dir : L("(a mesma dos jogos)", "(the games folder)"); break;
             case S_KEYS: lab = "prod.keys"; val = keys_path; if (!is_file(keys_path)) vc = U_BAD; break;
@@ -2252,11 +2344,18 @@ static void scr_settings(void) {
             case S_XBOX: lab = L("Rótulos de botões do Xbox", "Xbox button labels"); val = ctl_xbox ? L("Sim", "On") : L("Não", "Off"); break;
             case S_PADMAP: lab = L("Mapeamento de botões", "Button mapping"); val = pm_kind_label(pm_kind(ctl_padmap)); if (ctl_padmap[0]) vc = U_ACC; break;
         }
-        text(x + 30, ry + 14, F_ROW, lab, i == S_QUIT ? U_BAD : U_TEXT, w / 2 - 40);
-        text_right(x + w - 30, ry + 20, F_SMALL, val, vc);
+        int vw = text_w(F_SMALL, val); if (vw > w / 2) vw = w / 2;
+        text(x + 30, ry + 14, F_ROW, lab, i == S_QUIT ? U_BAD : U_TEXT, w - vw - 120);
+        text(x + 30, ry + 58, F_TINY, set_help(i), on ? U_TEXT : U_FAINT, w - vw - 120);
+        if (i == S_THEME) {   // the theme's colours, beside its name
+            const theme_t *th = &THEMES[ui_theme]; int sx = x + w - 30 - vw - (on ? 76 : 0) - 100;
+            SDL_Color sw[3] = {th->bg, th->card2, th->acc};
+            for (int k2 = 0; k2 < 3; k2++) { circle(sx + k2 * 34, ry + 42, 15, alpha(U_TEXT, 120)); circle(sx + k2 * 34, ry + 42, 13, sw[k2]); }
+        }
+        if (on && (i == S_THEME || i == S_SCALE || i == S_ORDER || i == S_VIEW || i == S_LANG)) { text(x + w - 86 - vw, ry + 28, F_SMALL, "‹", U_TEXT, 0); text_right(x + w - 30, ry + 28, F_SMALL, "›", U_TEXT); text_right(x + w - 56, ry + 30, F_SMALL, val, U_TEXT); }
+        else text_right(x + w - 30, ry + 30, F_SMALL, val, vc);
     }
-    const char *hp = set_help(SC_ITEMS[set_cat][set_sel]);
-    if (hp[0]) { rrect(x, DH - 190, w, 84, 18, U_BG2); text(x + 30, DH - 172, F_SMALL, hp, U_DIM, w - 60); }
+    if (n > vis) { int th = vis * rh - 12, bh = th * vis / n, by = y + (th - bh) * top / (n - vis); rrect(x + w + 12, y, 6, th, 3, U_CARD); rrect(x + w + 12, by, 6, bh, 3, U_DIM); }
     const char *h[] = {"A", L("Escolher", "Select"), "‹ ›", L("Mudar", "Change"), "LT RT", L("Categoria", "Category"), "B", L("Biblioteca", "Library"), ""}; hints(h);
 }
 static void settings_handle(void) {
@@ -2279,6 +2378,11 @@ static void settings_handle(void) {
             else if (d) { int k = pm_kind(ctl_padmap); k = k >= PRE_N ? (d > 0 ? 0 : PRE_N - 1) : (k + d + PRE_N) % PRE_N; memcpy(pm_cur, PM_PRESET[k], sizeof pm_cur); pm_store(pm_cur); }
             break;
         case S_LANG: if (d || a) { ui_lang = !ui_lang; save_config(); cache_clear(); } break;
+        case S_THEME: if (d || a) { ui_theme = (ui_theme + (d < 0 ? NTHEMES - 1 : 1)) % NTHEMES; theme_apply(); save_config(); cache_clear(); } break;
+        case S_SCALE: if (d || a) { ui_scale = (ui_scale + (d < 0 ? 2 : 1)) % 3; fonts_open(); save_config(); cache_clear(); } break;
+        case S_ORDER: if (d || a) { lib_order = (lib_order + (d < 0 ? 3 : 1)) % 4; save_config(); scan_library(); cache_clear(); } break;
+        case S_STEAMALL: if (a) steam_all(); break;
+        case S_AUTOSAVE: if (d || a) { auto_saves = !auto_saves; save_config(); } break;
         case S_VIEW: if (d || a) { lib_view = (lib_view + (d < 0 ? 2 : 1)) % 3; save_config(); cache_clear(); } break;
         case S_WIN: if (d || a) { def_window = (def_window + (d < 0 ? NWINDOWS - 1 : 1)) % NWINDOWS; save_config(); } break;
         case S_FULL: if (d || a) { def_fullscreen = !def_fullscreen; save_config(); } break;
@@ -2311,7 +2415,7 @@ static void log_handle(void) {
 // 0 language, 1 games folder, 2 updates / DLC folder, 3 keys, 4 where games go, 5 summary
 static void wiz_card(const char *title, const char *sub) {
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, DH, (SDL_Color){22, 30, 48, 255}, (SDL_Color){11, 13, 18, 255});
+    vgrad(0, 0, DW, DH, U_HEAD, U_BG);
     text(70, 46, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
     text(70, 96, F_SMALL, L("Configuração inicial", "First-time setup"), U_DIM, 0);
     {   // the step bar: "Step 3 of 7" over seven segments
@@ -2493,7 +2597,7 @@ static void pk_up(void) {
 static void scr_pick(void) {
     if (!pk_npl) pk_places();
     fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, (SDL_Color){20, 26, 38, 255}, U_BG);
+    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
     text(70, 34, F_BIG, pk_title(), U_TEXT, DW - 140);
     // the places
     int sx = 70, sy = 150, sw = 420;
