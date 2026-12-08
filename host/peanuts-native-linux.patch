@@ -2306,10 +2306,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..e956bcbe
+index 00000000..e1f7091b
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1586 @@
+@@ -0,0 +1,1596 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2370,7 +2370,7 @@ index 00000000..e956bcbe
 +#define TR(pt, en) (g_en ? (en) : (pt))
 +
 +// ---------------------------------------------------------------- settings.ini (the host's own)
-+static struct { char window[24]; int volume, mute, hud, fullscreen, menu_scale; } g_set = {"1280x720", 80, 0, 1, 0, 100};   // menu_scale: the menu's size, in percent (80..160)
++static struct { char window[24]; int volume, mute, hud, fullscreen, menu_scale, font_scale; } g_set = {"1280x720", 80, 0, 1, 0, 100, 100};   // menu_scale: the menu's size, in percent (80..160)
 +static _Atomic int g_vol = 80, g_muted;
 +static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 +
@@ -2386,7 +2386,7 @@ index 00000000..e956bcbe
 +    char p[512]; settings_path(p, sizeof p);
 +    FILE *f = fopen(p, "w");
 +    if (!f) return;
-+    fprintf(f, "window=%s\nvolume=%d\nmute=%d\nhud=%d\nfullscreen=%d\nmenu_scale=%d\n", g_set.window, g_set.volume, g_set.mute, g_set.hud, g_set.fullscreen, g_set.menu_scale);
++    fprintf(f, "window=%s\nvolume=%d\nmute=%d\nhud=%d\nfullscreen=%d\nmenu_scale=%d\nfont_scale=%d\n", g_set.window, g_set.volume, g_set.mute, g_set.hud, g_set.fullscreen, g_set.menu_scale, g_set.font_scale);
 +    fclose(f);
 +}
 +static void load_settings(void) {
@@ -2401,6 +2401,7 @@ index 00000000..e956bcbe
 +        else if (!strcmp(k, "volume")) { g_set.volume = atoi(v); if (g_set.volume < 0) g_set.volume = 0; if (g_set.volume > 100) g_set.volume = 100; }
 +        else if (!strcmp(k, "mute")) g_set.mute = atoi(v) != 0;
 +        else if (!strcmp(k, "hud")) g_set.hud = atoi(v) != 0;
++        else if (!strcmp(k, "font_scale")) { g_set.font_scale = atoi(v); if (g_set.font_scale < 80 || g_set.font_scale > 160) g_set.font_scale = 100; }
 +        else if (!strcmp(k, "menu_scale")) { g_set.menu_scale = atoi(v); if (g_set.menu_scale < 80 || g_set.menu_scale > 160) g_set.menu_scale = 100; }
 +        else if (!strcmp(k, "fullscreen")) g_set.fullscreen = atoi(v) != 0;
 +        else if (!strcmp(k, "stretch")) g_set.fullscreen = atoi(v) != 0;   // the old key: the stretch was replaced by fullscreen
@@ -2527,7 +2528,8 @@ index 00000000..e956bcbe
 +};
 +static const mopt TAB_GENERAL[] = {
 +    HEAD("Menu", "Menu"),
-+    {K_INI, "menu_scale", "Tamanho do menu", "Menu size", "", "As letras e o painel maiores ou menores (‹ ›). Vale na hora.", "The letters and the panel larger or smaller (‹ ›). Applies at once.", 1, 0},
++    {K_INI, "menu_scale", "Tamanho do menu", "Menu size", "", "O painel inteiro maior ou menor (< >).", "The whole panel larger or smaller (< >).", 1, 0},
++    {K_INI, "font_scale", "Tamanho da letra", "Text size", "", "Só as letras; as linhas acompanham (< >).", "Only the letters; the rows follow (< >).", 1, 0},
 +    HEAD("Som", "Sound"),
 +    {K_INI, "volume", "Volume", "Volume", "", "O volume do jogo.", "The game's volume.", 1, 0},
 +    {K_INI, "mute", "Sem som", "Mute", ONOFF, "Silencia o jogo.", "Mutes the game.", 1, 0},
@@ -2556,7 +2558,6 @@ index 00000000..e956bcbe
 +    QADD(K_HEAD, NULL, "Agora", "Right now", NULL, NULL, NULL, 0, 0);
 +    QADD(K_ACT, NULL, "Continuar o jogo", "Back to the game", NULL, "Fecha este painel (B também).", "Closes this panel (B does too).", 1, A_RESUME);
 +    QADD(K_ACT, NULL, "Tirar uma captura de tela", "Take a screenshot", NULL, "A imagem do jogo, sem este painel, em Imagens/Peanuts.", "The game's picture, without this panel, in Pictures/Peanuts.", 1, A_SHOT);
-+    QADD(K_INI, "menu_scale", "Tamanho do menu", "Menu size", "", "As letras e o painel maiores ou menores (‹ ›). Vale na hora.", "The letters and the panel larger or smaller (‹ ›). Applies at once.", 1, 0);
 +    QADD(K_INI, "hud", "Contador de FPS", "FPS counter", ONOFF, "Mostra FPS e tempo de quadro no canto da tela.", "Shows fps and frame time in a corner of the screen.", 1, 0);
 +    QADD(K_INFO, NULL, "Quadros por segundo", "Frame rate", NULL, "Medido nos últimos quadros.", "Measured over the last frames.", 1, I_FPS);
 +    QADD(K_HEAD, NULL, "Cheats", "Cheats", NULL, NULL, NULL, 0, 0);
@@ -2662,6 +2663,7 @@ index 00000000..e956bcbe
 +        else if (!strcmp(o->key, "mute")) snprintf(out, n, "%d", g_set.mute);
 +        else if (!strcmp(o->key, "volume")) snprintf(out, n, "%d", g_set.volume);
 +        else if (!strcmp(o->key, "menu_scale")) snprintf(out, n, "%d", g_set.menu_scale);
++        else if (!strcmp(o->key, "font_scale")) snprintf(out, n, "%d", g_set.font_scale);
 +        return;
 +    }
 +    if (o->key[0] == '@') { grp_value(g_env, g_nenv, o->key + 1, out, n); return; }
@@ -2693,7 +2695,7 @@ index 00000000..e956bcbe
 +static unsigned char *g_ttf; static stbtt_fontinfo g_font; static int g_font_ok;
 +#define NGLYPH 224   // code points 32..255
 +typedef struct { int w, h, xo, yo, adv; unsigned char *px; } glyph_t;
-+static struct { int size; glyph_t g[NGLYPH]; } g_cache[6];
++static struct { int size; glyph_t g[NGLYPH]; } g_cache[14];   // the sizes in use (the text size multiplies them): the oldest goes when full
 +
 +static int font_load(void) {
 +    const char *paths[6]; int n = 0;
@@ -2724,8 +2726,9 @@ index 00000000..e956bcbe
 +static glyph_t *glyphs_at(int size) {
 +    if (!g_font_ok) return NULL;
 +    int slot = -1;
-+    for (int i = 0; i < 6; i++) { if (g_cache[i].size == size) return g_cache[i].g; if (slot < 0 && !g_cache[i].size) slot = i; }
-+    if (slot < 0) slot = 0;
++    static int next;
++    for (int i = 0; i < 14; i++) { if (g_cache[i].size == size) return g_cache[i].g; if (slot < 0 && !g_cache[i].size) slot = i; }
++    if (slot < 0) { slot = next; next = (next + 1) % 14; }
 +    for (int i = 0; i < NGLYPH; i++) free(g_cache[slot].g[i].px);
 +    memset(g_cache[slot].g, 0, sizeof g_cache[slot].g);
 +    g_cache[slot].size = size;
@@ -2801,7 +2804,10 @@ index 00000000..e956bcbe
 +    line_aa(cx - dir * s / 2, cy - s, cx + dir * s / 2, cy, S(2) > 1 ? S(2) : 2, c);
 +    line_aa(cx + dir * s / 2, cy, cx - dir * s / 2, cy + s, S(2) > 1 ? S(2) : 2, c);
 +}
++#define FSZ(size) ((size) * (g_set.font_scale ? g_set.font_scale : 100) / 100)   // Text size (General › Menu): every text, the rows with it
++#define FS(x) FSZ(x)
 +static int text_w(int size, const char *s) {
++    size = FSZ(size);
 +    glyph_t *gl = glyphs_at(size); if (!gl) return 0;
 +    int w = 0;
 +    while (*s) { int c = utf8_next(&s); w += gl[c - 32].adv; }
@@ -2809,8 +2815,9 @@ index 00000000..e956bcbe
 +}
 +// text at baseline y; maxw > 0 cuts it with "..."
 +static int text(int x, int baseline, int size, const char *s, col_t c, int maxw) {
++    int size0 = size; size = FSZ(size);
 +    glyph_t *gl = glyphs_at(size); if (!gl) return 0;
-+    int dots = maxw > 0 && text_w(size, s) > maxw, limit = dots ? maxw - 3 * gl['.' - 32].adv : 1 << 30, x0 = x;
++    int dots = maxw > 0 && text_w(size0, s) > maxw, limit = dots ? maxw - 3 * gl['.' - 32].adv : 1 << 30, x0 = x;
 +    while (*s) {
 +        int cp = utf8_next(&s);
 +        glyph_t *ch = &gl[cp - 32];
@@ -3170,6 +3177,7 @@ index 00000000..e956bcbe
 +    else if (!strcmp(o->key, "hud")) { g_set.hud = !g_set.hud; if (!g_set.hud) { nxhost_overlay_set(1, NULL, 0, 0, 0); g_hud_shown = 0; } }
 +    else if (!strcmp(o->key, "volume")) { g_set.volume += dir > 0 ? 10 : -10; if (g_set.volume < 0) g_set.volume = 0; if (g_set.volume > 100) g_set.volume = 100; apply_volume(); }
 +    else if (!strcmp(o->key, "mute")) { g_set.mute = !g_set.mute; apply_volume(); }
++    else if (!strcmp(o->key, "font_scale")) { g_set.font_scale += dir > 0 ? 10 : -10; if (g_set.font_scale < 80) g_set.font_scale = 80; if (g_set.font_scale > 160) g_set.font_scale = 160; g_top = 0; }
 +    else if (!strcmp(o->key, "menu_scale")) { g_set.menu_scale += dir > 0 ? 10 : -10; if (g_set.menu_scale < 80) g_set.menu_scale = 80; if (g_set.menu_scale > 160) g_set.menu_scale = 160; g_top = 0; }
 +    save_settings();
 +}
@@ -3194,7 +3202,7 @@ index 00000000..e956bcbe
 +        if (o->id == A_SHOT) { screenshot_now(); return; }
 +    }
 +    if (o->kind == K_INFO) return;
-+    if (o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale"))) return;   // left / right
++    if (o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale") || !strcmp(o->key, "font_scale"))) return;   // left / right
 +    adjust(o, 1);
 +}
 +
@@ -3233,7 +3241,7 @@ index 00000000..e956bcbe
 +    int r = S(12);
 +    if (focused) { rrect(x, y, w, h, r, C_YELLOW); rrect(x + S(2), y + S(2), w - S(4), h - S(4), r - S(2), C_ROW); }
 +    else rrect(x, y, w, h, r, C_ROW);
-+    int cy = y + h / 2, base = cy + S(6), lx = x + S(16), xr = x + w - S(16);
++    int cy = y + h / 2, base = cy + FS(S(6)), lx = x + S(16), xr = x + w - S(16);
 +    col_t lc = o->kind == K_ACT && o->id == A_QUIT ? C_BAD : C_TEXT;
 +    const char *label = g_en ? o->en : o->pt;
 +    int lw = text_w(S(16), label); if (lw > w / 2) lw = w / 2;
@@ -3256,8 +3264,8 @@ index 00000000..e956bcbe
 +        return;
 +    }
 +    if (o->kind == K_INFO) { char v[64]; info_value(o->id, v, sizeof v); text_right(xr, base, S(14), v, C_QUIET); return; }
-+    if (o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale"))) {   // a slider: the volume (0..100), the menu's size (80..160)
-+        int ms = !strcmp(o->key, "menu_scale"), val = ms ? g_set.menu_scale : g_set.volume, lo = ms ? 80 : 0, hi = ms ? 160 : 100;
++    if (o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale") || !strcmp(o->key, "font_scale"))) {   // a slider: the volume (0..100), the sizes (80..160)
++        int ms = strcmp(o->key, "volume") != 0, val = !strcmp(o->key, "menu_scale") ? g_set.menu_scale : !strcmp(o->key, "font_scale") ? g_set.font_scale : g_set.volume, lo = ms ? 80 : 0, hi = ms ? 160 : 100;
 +        char v[16]; snprintf(v, sizeof v, "%d%%", val);
 +        int vw = S(48), bw = S(150), bx = xr - vw - S(12) - bw, fx = bx + bw * (val - lo) / (hi - lo);
 +        text_right(xr, base, S(14), v, C_TEXT);
@@ -3288,21 +3296,23 @@ index 00000000..e956bcbe
 +    rect(px, 0, S(1) > 0 ? S(1) : 1, g_ch, C_HAIR);
 +    if (g_pm) { pm_draw(px, pw, pad); if (g_dlg) draw_dialog(); return; }   // the button mapping screen takes the panel
 +    // header: the game, and that it runs on
-+    text(px + pad, S(44), S(20), DM_GAME_NAME, C_TEXT, pw - 2 * pad);
-+    text(px + pad, S(68), S(12), TR("O jogo continua rodando atrás deste painel", "The game runs on behind this panel"), C_QUIET, pw - 2 * pad);
++    text(px + pad, S(20) + FS(S(24)), S(20), DM_GAME_NAME, C_TEXT, pw - 2 * pad);
++    text(px + pad, S(28) + FS(S(40)), S(12), TR("O jogo continua rodando atrás deste painel", "The game runs on behind this panel"), C_QUIET, pw - 2 * pad);
 +    // the tabs: L / R chips around them
-+    int ty = S(84), th = S(38), x = px + pad;
++    int ty = S(36) + FS(S(48)), th = FS(S(38)), x = px + pad;
 +    {   // the tabs across the whole width, from L to R at the panel's edge: each as wide as its name asks, the room left shared out
 +        int lw = glyph(x, ty + th / 2, "L"); x += lw + S(6);
-+        int rw = S(22), xr = px + pw - pad - rw, avail = xr - S(6) - x, gapx = S(4), fs = S(14);
-+        int need = 0; for (int i = 0; i < T_N; i++) need += text_w(fs, tab_name(i)) + S(20);
-+        while (need + gapx * (T_N - 1) > avail && fs > S(10)) { fs--; need = 0; for (int i = 0; i < T_N; i++) need += text_w(fs, tab_name(i)) + S(16); }
-+        int extra = avail - need - gapx * (T_N - 1); if (extra < 0) extra = 0;
-+        for (int i = 0; i < T_N; i++) {
-+            int w = text_w(fs, tab_name(i)) + (need > avail - gapx * (T_N - 1) ? S(16) : S(20)) + extra / T_N;
-+            if (i == T_N - 1) w = xr - S(6) - x;   // the last one ends at R
++        int rw = S(22), xr = px + pw - pad - rw, gapx = S(4), avail = xr - S(6) - x - gapx * (T_N - 1), fs = S(14);
++        int nat[T_N], tot = 0;
++        for (;;) {   // each tab's natural width (its name and some room); a smaller face until they fit
++            tot = 0; for (int i = 0; i < T_N; i++) { nat[i] = text_w(fs, tab_name(i)) + S(18); tot += nat[i]; }
++            if (tot <= avail || fs <= S(8)) break;
++            fs--;
++        }
++        for (int i = 0; i < T_N; i++) {   // then shared out to fill the row: each in proportion, the last one ends at R
++            int w = i == T_N - 1 ? xr - S(6) - x : nat[i] * avail / (tot ? tot : 1);
 +            rrect(x, ty, w, th, th / 2, i == g_tab ? C_YELLOW : C_CHIP);
-+            text(x + (w - text_w(fs, tab_name(i))) / 2, ty + th / 2 + fs * 2 / 5, fs, tab_name(i), i == g_tab ? C_ON_YELLOW : C_TEXT, 0);
++            text(x + (w - text_w(fs, tab_name(i))) / 2, ty + th / 2 + FSZ(fs) * 2 / 5, fs, tab_name(i), i == g_tab ? C_ON_YELLOW : C_TEXT, w - S(6));
 +            x += w + gapx;
 +        }
 +        glyph(xr, ty + th / 2, "R");
@@ -3310,7 +3320,7 @@ index 00000000..e956bcbe
 +    rect(px + pad, ty + th + S(12), pw - 2 * pad, 1, C_HAIR);
 +    // the rows, scrolled so the focused one shows
 +    const mopt *rows = TABS[g_tab]; int n = tab_len(g_tab);
-+    int top_y = ty + th + S(20), bottom = g_ch - S(118), rh = S(48), hh = S(30), gap = S(6);
++    int top_y = ty + th + S(20), bottom = g_ch - S(58) - FS(S(60)), rh = FS(S(48)), hh = FS(S(30)), gap = S(6);
 +    if (g_row < g_top) g_top = g_row;
 +    for (;;) {   // move the window down until the focused row fits
 +        int y = top_y; for (int i = g_top; i <= g_row && i < n; i++) y += (rows[i].kind == K_HEAD ? hh : rh) + gap;
@@ -3328,9 +3338,9 @@ index 00000000..e956bcbe
 +    // the focused option's help, then the buttons
 +    const mopt *o = &rows[g_row];
 +    if (o->kind != K_HEAD) {
-+        int hy = g_ch - S(108), hw = pw - 2 * pad;
-+        rrect(px + pad, hy, hw, S(50), S(12), C_RAIL);
-+        text(px + pad + S(14), hy + S(30), S(12), g_en ? o->help_en : o->help_pt, C_QUIET, hw - S(28));
++        int hy = g_ch - S(50) - FS(S(58)), hw = pw - 2 * pad;
++        rrect(px + pad, hy, hw, FS(S(50)), S(12), C_RAIL);
++        text(px + pad + S(14), hy + FS(S(30)), S(12), g_en ? o->help_en : o->help_pt, C_QUIET, hw - S(28));
 +    }
 +    int by = g_ch - S(30), bx = px + pad;
 +    const char *hint[] = {"A", o->kind == K_ACT ? TR("Escolher", "Select") : TR("Mudar", "Change"), "B", TR("Voltar ao jogo", "Back to the game"), "L", "", "R", TR("Abas", "Tabs"), NULL};
