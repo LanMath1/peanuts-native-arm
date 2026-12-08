@@ -397,6 +397,7 @@ static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
 // its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), Xbox button labels (DM_XBOX_LABELS)
 static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
+static int ui_style, lib_view_r;   // Settings › App › Interface: 0 Peanuts Linux, 1 Peanuts Android; the Linux library's view (0 carousel, 1 grid, 2 list)
 static int ui_theme, lib_order, auto_saves = 1;   // Settings: the theme (ui.c THEMES); the library order (0 name, 1 last played, 2 most played, 3 last installed); a copy of the save after each run
 static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
 
@@ -920,6 +921,8 @@ static void load_config(void) {
         else if (!strcmp(line, "view")) { lib_view = atoi(v); if (lib_view < 0 || lib_view > 4) lib_view = 0; }
         else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
         else if (!strcmp(line, "theme")) ui_theme = atoi(v);
+        else if (!strcmp(line, "style")) ui_style = atoi(v) != 0;
+        else if (!strcmp(line, "rview")) { lib_view_r = atoi(v); if (lib_view_r < 0 || lib_view_r > 2) lib_view_r = 0; }
         else if (!strcmp(line, "order")) { lib_order = atoi(v); if (lib_order < 0 || lib_order > 3) lib_order = 0; }
         else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale >= 0 && ui_scale <= 2) ui_scale = ui_scale == 0 ? 90 : ui_scale == 2 ? 115 : 100; if (ui_scale < 80 || ui_scale > 150) ui_scale = 100; }
         else if (!strcmp(line, "auto_saves")) auto_saves = atoi(v) != 0;
@@ -973,7 +976,7 @@ static void save_config(void) {
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
             keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
             ui_lang ? "en" : "pt", lib_view, wizard_done);
-    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\n", lib_order, ui_scale, auto_saves, ui_theme);
+    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nstyle=%d\nrview=%d\n", lib_order, ui_scale, auto_saves, ui_theme, ui_style, lib_view_r);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
     fclose(f);
@@ -994,19 +997,23 @@ static void ensure_game_settings(game_t *g) {
 // ------------------------------------------------------------------ picker
 typedef struct { char name[320]; int kind; } entry_t;   // 0 dir, 1 file, 2 "use this"
 static entry_t ent[512]; static int nent;
-enum { PICK_GAMES, PICK_ADDONS, PICK_BKEYS, PICK_SKEYS, PICK_BUILDS, PICK_HOST, PICK_COPYDEST, PICK_N };
+enum { PICK_GAMES, PICK_ADDONS, PICK_BKEYS, PICK_SKEYS, PICK_BUILDS, PICK_HOST, PICK_COPYDEST, PICK_CHEAT, PICK_MOD, PICK_N };
 static const char *PICK_TITLE[] = {
     "Pasta dos jogos  ·  Games folder", "Updates e DLCs  ·  Updates and DLC", "prod.keys", "prod.keys",
-    "Onde instalar os jogos  ·  Where games go", "Host (nxhost)", "Copiar / mover para  ·  Copy / move to"
+    "Onde instalar os jogos  ·  Where games go", "Host (nxhost)", "Copiar / mover para  ·  Copy / move to",
+    "Arquivo de cheats (.txt)  ·  Cheat file (.txt)", "Pasta do mod  ·  Mod folder"
 };
 void ui_copy_pick_done(const char *path);   // ui.c
+void ui_cheat_pick_done(const char *path);  // ui.c: a cheat file to import
+void ui_mod_pick_done(const char *path);    // ui.c: a mod folder to import
 static int pick_mode;
 static int pick_active;
 static char pick_path[1200]; static int pick_sel, pick_top;
 
-static int pick_dir_mode(int m) { return m == PICK_GAMES || m == PICK_ADDONS || m == PICK_BUILDS || m == PICK_COPYDEST; }
+static int pick_dir_mode(int m) { return m == PICK_GAMES || m == PICK_ADDONS || m == PICK_BUILDS || m == PICK_COPYDEST || m == PICK_MOD; }
 static int pick_file_ok(const char *name) {
     if (pick_mode == PICK_BKEYS || pick_mode == PICK_SKEYS) return keys_ext(name);
+    if (pick_mode == PICK_CHEAT) { const char *e = strrchr(name, '.'); return e && !strcasecmp(e, ".txt"); }
     if (pick_dir_mode(pick_mode)) return 0;   // folders only
     return 1;   // host: any regular file
 }
@@ -1097,6 +1104,7 @@ static void pick_start(int mode) {
     else if (mode == PICK_BUILDS) start = builds_dir;
     else if (mode == PICK_SKEYS || mode == PICK_BKEYS) { start = keys_path; from_file = 1; }
     else if (mode == PICK_HOST) { start = host_path; from_file = 1; }
+    else if (mode == PICK_CHEAT || mode == PICK_MOD) { static char dl[1100]; snprintf(dl, sizeof dl, "%s/Downloads", g_home); start = is_dir(dl) ? dl : g_home; }
     snprintf(pick_path, sizeof pick_path, "%s", start);
     if (from_file) {   // a file was given: open its folder
         char *sl = strrchr(pick_path, '/');
@@ -1127,6 +1135,8 @@ static void pick_enter(void) {
             save_config(); scan_library(); detect_games(); pick_return();
         } else if (pick_mode == PICK_COPYDEST) {
             char p[1200]; snprintf(p, sizeof p, "%s", pick_path); pick_return(); ui_copy_pick_done(p);
+        } else if (pick_mode == PICK_MOD) {
+            char p[1200]; snprintf(p, sizeof p, "%s", pick_path); pick_return(); ui_mod_pick_done(p);
         }
         return;
     }
@@ -1146,6 +1156,7 @@ static void pick_enter(void) {
         case PICK_BKEYS: snprintf(build_keys, sizeof build_keys, "%s", full); pick_return(); break;
         case PICK_SKEYS: snprintf(keys_path, sizeof keys_path, "%s", full); snprintf(build_keys, sizeof build_keys, "%s", full); save_config(); pick_return(); break;
         case PICK_HOST: snprintf(host_path, sizeof host_path, "%s", full); save_config(); pick_return(); break;
+        case PICK_CHEAT: pick_return(); ui_cheat_pick_done(full); break;
         default: break;
     }
 }
@@ -1335,7 +1346,7 @@ static void build_env(void);
 //   game.env          this game's options (the builder's game page): environment switches, exported before the host starts
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
-#define LAUNCHER_TAG "# nxb-launcher 7"
+#define LAUNCHER_TAG "# nxb-launcher 8"
 static void game_folder_portable(const char *dir) {
     char p[1600];
     snprintf(p, sizeof p, "%s/fonts", dir);
@@ -1385,6 +1396,9 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# the controls for every game (the builder's Settings > Controls), then this game's options (its game page), which win\n"
             "[ -f \"$HOME/.config/peanuts/controls.env\" ] && { set -a; . \"$HOME/.config/peanuts/controls.env\"; set +a; }\n"
             "[ -f \"$D/game.env\" ] && { set -a; . \"$D/game.env\"; set +a; }\n"
+            "# the game's cheats and mods (its page's Mods & cheats) are named from the game folder: made whole here\n"
+            "case \"$DM_CHEATS\" in \"\"|/*) ;; *) export DM_CHEATS=\"$D/$DM_CHEATS\" ;; esac\n"
+            "if [ -n \"$DM_ROMFS_OVERLAY\" ]; then O=\"\"; IFS=:; for P in $DM_ROMFS_OVERLAY; do case \"$P\" in /*) ;; *) P=\"$D/$P\" ;; esac; O=\"${O:+$O:}$P\"; done; unset IFS; export DM_ROMFS_OVERLAY=\"$O\"; fi\n"
             "# the host's output: this run's and the one before (a run from Steam has no other log)\n"
             "mkdir -p \"$D/logs\"\n"
             "[ -f \"$D/logs/last-run.log\" ] && mv -f \"$D/logs/last-run.log\" \"$D/logs/previous-run.log\"\n"
@@ -2267,6 +2281,7 @@ static void shot_setup(const char *name) {
     // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, game, gameset, saves, copy, settings, wizard0..5, confirm
     if (getenv("NXB_LANG")) ui_lang = !strcmp(getenv("NXB_LANG"), "en");
     if (getenv("NXB_SCALE")) { ui_scale = atoi(getenv("NXB_SCALE")); fonts_open(); cache_clear(); }
+    if (getenv("NXB_STYLE")) { ui_style = atoi(getenv("NXB_STYLE")) != 0; if (!getenv("NXB_THEME")) { ui_theme = ui_style ? 7 : 0; theme_apply(); } }
     if (getenv("NXB_THEME")) { ui_theme = atoi(getenv("NXB_THEME")); theme_apply(); }
     if (getenv("NXB_TOAST")) { const char *t = getenv("NXB_TOAST"); say_k(t[0] - '0', t + 2); }   // "kind:text"
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
@@ -2292,6 +2307,7 @@ static void shot_setup(const char *name) {
         game_open(getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0, getenv("NXB_AREA") ? atoi(getenv("NXB_AREA")) : -1);
         if (getenv("NXB_TILE")) gp_tile = atoi(getenv("NXB_TILE")); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); gp_play = getenv("NXB_PLAY") != NULL; return;
     }
+    if (!strcmp(name, "mods") && ngames) { game_open(getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0, -1); scr = SCR_MODS; if (getenv("NXB_ROW")) mc_sel = atoi(getenv("NXB_ROW")); return; }
     if (!strcmp(name, "det")) { int k = getenv("NXB_DET") ? atoi(getenv("NXB_DET")) : 0; if (k < ndet) det_open(k); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); return; }
     if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_mode = getenv("NXB_GSCAT") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); if (gs_mode) gs_filter(); scr = SCR_GAMESET; return; }
     if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
