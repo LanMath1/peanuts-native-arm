@@ -921,8 +921,27 @@ static void a_lib_handle(void) {
 // ← → moves between the columns.
 static int inst_filter, inst_focus, inst_panel, inst_cur;   // the filter; 0 the list, 1 the panel; the panel's row; the game shown (det index, -1 none)
 enum { IP_UPD, IP_FORCE, IP_GO, IP_STOP, IP_N };
-static const char *inst_filter_name(int f) { return f == 0 ? L("Todos", "All") : f == 1 ? L("Suportados", "Supported") : L("Não suportados", "Not supported"); }
-static int inst_pass(const det_t *d, int f) { return f == 0 || (f == 1 ? det_any(d) : !det_any(d)); }
+#define INST_NF 4
+static const char *inst_filter_name(int f) { return f == 0 ? L("Todos", "All") : f == 1 ? L("Suportados", "Supported") : f == 2 ? L("Não suportados", "Not supported") : L("Atualizações", "Updates"); }
+// what an installed game can be brought up to: 1 a newer version of the game in the games folder (an update the profile builds),
+// 2 the game behind the profile (code or shaders), 3 its host behind the sources; 0 nothing (or not installed)
+static int inst_update(const det_t *d) {
+    if (!d->done) return 0;
+    for (int j = 0; j < ngames; j++) {
+        if (strncmp(games[j].tid, d->app, 13) || !games[j].playable) continue;
+        int have = ver_of(games[j].name);
+        if (have < 0 && games[j].dir[0]) { const char *b = strrchr(games[j].dir, '/'); have = ver_of(b ? b + 1 : games[j].dir); }
+        int avail = d->upd_ver >= 0 && det_sup(d, 1) ? d->upd_ver : -1;
+        if (d->base_ver > avail && det_sup(d, 0)) avail = d->base_ver;
+        if (have >= 0 && avail > have) return 1;
+        int sb = games[j].dir[0] ? stale_bits(games[j].dir) : 0;
+        if (sb & (ST_CODE | ST_SHADERS)) return 2;
+        if (d->need_host || d->host_old) return 3;
+        return 0;
+    }
+    return 0;
+}
+static int inst_pass(const det_t *d, int f) { return f == 0 || (f == 1 ? det_any(d) : f == 2 ? !det_any(d) : inst_update(d) > 0); }
 static int inst_rows(int *rows) { int n = 0; for (int i = 0; i < ndet; i++) if (inst_pass(&det[i], inst_filter)) rows[n++] = i; return n; }
 static int inst_current(void);
 static void ver_text(const det_t *d, int v, char *out, size_t n) {   // "v458752 (1.1.2)" when the profile names it
@@ -1043,7 +1062,7 @@ static void scr_install(void) {
     // the filters
     int tx = 70, ty = 124;
     glyph(tx, ty + 14, "LT"); tx += 60;
-    for (int f = 0; f < 3; f++) {
+    for (int f = 0; f < INST_NF; f++) {
         int cnt = 0; for (int i = 0; i < ndet; i++) if (inst_pass(&det[i], f)) cnt++;
         char nm[80]; snprintf(nm, sizeof nm, "%s (%d)", inst_filter_name(f), cnt);
         int tw = text_w(F_SMALL, nm) + 36;
@@ -1068,14 +1087,15 @@ static void scr_install(void) {
         int ry = y + (r - top) * rh, on = r == inst_sel;
         rrect(x, ry, w, rh - 12, 18, on ? (inst_focus == 0 ? U_SEL : U_CARD2) : U_CARD);
         draw_cover(d->tid, NULL, d->name, x + 10, ry + 8, 76, 76, d->done && !d->sel ? 150 : 255);
-        char t[256], l2[300], b0[40], b1[40];
-        pretty_name(d->name, t, sizeof t);
-        text(x + 104, ry + 10, F_ROW, t, U_TEXT, w - 430);
-        snprintf(b0, sizeof b0, "v%d", d->base_ver);
-        if (d->upd_ver >= 0) snprintf(b1, sizeof b1, " · %s v%d%s", L("update", "update"), d->upd_ver, d->use_upd ? "" : L(" (sem)", " (off)")); else b1[0] = 0;
-        snprintf(l2, sizeof l2, "%s %s%s%s%s", L("Base", "Base"), b0, b1, d->ndlc ? " · DLC" : "", d->done ? L(" · instalado", " · installed") : "");
-        text(x + 104, ry + 54, F_SMALL, l2, U_DIM, w - 430);
+        char t[256];
+        pretty_name(d->name, t, sizeof t);   // the name alone: the versions, the update and the DLC are in the panel on the right
+        text(x + 104, ry + 24, F_ROW, t, U_TEXT, w - 430);
         SDL_Color bc; const char *bd = badge_of(d, &bc);
+        if (d->done) {   // installed: that, or what it can be updated to
+            int u = inst_update(d);
+            bc = u ? U_WARN : U_OK;
+            bd = u == 1 ? L("Update disponível", "Update available") : u == 2 ? L("Atualizar o jogo", "Update the game") : u == 3 ? L("Atualizar o host", "Update the host") : L("Instalado", "Installed");
+        }
         int bx = x + w - 70;
         rrect(bx, ry + 23, 46, 46, 10, d->sel ? U_OK : U_BG2);
         if (d->sel) check_mark(bx + 9, ry + 27, 28);
@@ -1238,8 +1258,8 @@ static void inst_go(void) {
 static void inst_stop_yes(void) { build_cancel(); say(L("Fila finalizada", "Queue finished")); }
 static void inst_handle(void) {
     static int rows[MAXG]; int n = inst_rows(rows);
-    if (press_lt()) { inst_filter = (inst_filter + 2) % 3; inst_sel = 0; return; }
-    if (press_rt()) { inst_filter = (inst_filter + 1) % 3; inst_sel = 0; return; }
+    if (press_lt()) { inst_filter = (inst_filter + INST_NF - 1) % INST_NF; inst_sel = 0; return; }
+    if (press_rt()) { inst_filter = (inst_filter + 1) % INST_NF; inst_sel = 0; return; }
     if (press_b()) { go(SCR_LIB); return; }
     if (press_y()) { detect_games(); autohost_done = 0; char s[120]; snprintf(s, sizeof s, "%d %s", ndet, L("jogo(s) encontrado(s)", "game(s) found")); say(s); return; }
     if (inst_focus == 0) {

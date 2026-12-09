@@ -2303,9 +2303,9 @@ static void shot_setup(const char *name) {
     if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.1.3"); upd.app_size = 491904; upd.got = 200000; upd.tools_size = 461943515; }   // --shot settings: the update row's states
     if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
     if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; if (getenv("NXB_FILTER")) home_filter = atoi(getenv("NXB_FILTER")); if (getenv("NXB_HSEL")) home_sel = atoi(getenv("NXB_HSEL")); if (getenv("NXB_TOOL")) { home_focus = 1; home_tool = atoi(getenv("NXB_TOOL")); } if (getenv("NXB_STEAMALL")) steam_all(); return; }
-    if (!strcmp(name, "install")) {   // NXB_IFILTER 0..2, NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
+    if (!strcmp(name, "install")) {   // NXB_IFILTER 0..3, NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
         scr = SCR_INSTALL;
-        if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % 3;
+        if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % 4;
         if (getenv("NXB_IFOCUS")) inst_focus = atoi(getenv("NXB_IFOCUS"));
         if (getenv("NXB_IPANEL")) inst_panel = atoi(getenv("NXB_IPANEL"));
         if (getenv("NXB_IQ")) { char q[200]; snprintf(q, sizeof q, "%s", getenv("NXB_IQ")); for (char *sv = NULL, *t = strtok_r(q, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) queue_mark(atoi(t), 1); }
