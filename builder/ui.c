@@ -1587,7 +1587,21 @@ static void do_rebuild(void) {
     game_t *g = gpage(); if (!g) return;
     int found = -1;
     for (int i = 0; i < ndet; i++) if (!strncmp(det[i].app, g->tid, 13)) found = i;
-    if (found < 0) { say_err(L("O arquivo do jogo não está na pasta dos jogos", "The game's dump is not in the games folder")); return; }
+    if (found < 0) {
+        // only the host is behind: everything it is built from is in the game's folder (the pack, its profile), so the dump is not needed
+        if (g->dir[0] && strlen(g->tid) >= 16 && !(stale_bits(g->dir) & (ST_CODE | ST_SHADERS))) {
+            if (bld.active || qactive) { say_warn(L("Espere a instalação atual terminar", "Wait for the current install to finish")); return; }
+            snprintf(qapp, sizeof qapp, "%.13s", g->tid);
+            snprintf(bld.final, sizeof bld.final, "%s", g->dir);
+            snprintf(bld.tid, sizeof bld.tid, "%.16s", g->tid);
+            bld.host_only = 1;
+            if (build_start()) go(SCR_INSTALL);
+            else { bld.host_only = 0; qapp[0] = 0; say_err(msg); }
+            return;
+        }
+        say_err(L("O arquivo do jogo não está na pasta dos jogos", "The game's dump is not in the games folder"));
+        return;
+    }
     if (bld.active && !strcmp(det[found].app, qapp)) { say_warn(L("Este jogo já está sendo instalado", "This game is installing already")); go(SCR_INSTALL); return; }
     int busy = bld.active || qactive;
     if (!busy) for (int i = 0; i < ndet; i++) det[i].sel = 0;   // idle: marks left over are not a queue; busy: this one joins its end
