@@ -398,6 +398,7 @@ static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
 static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
 static int ui_style, lib_view_r;   // Settings › App › Interface: 0 Peanuts Linux, 1 Peanuts Android; the Linux library's view (0 carousel, 1 grid, 2 list)
+static int set_ui = 1;    // Settings: its own layout (1 the list and a panel with the row picked; 0 the classic rows with their words)
 static int inst_ui = 1;   // Settings: the install page's right side while a queue runs (1 the new one: the game installing now, its steps, what comes next and what is done; 0 the classic one)
 static int ui_theme, lib_order, auto_saves = 1;   // Settings: the theme (ui.c THEMES); the library order (0 name, 1 last played, 2 most played, 3 last installed); a copy of the save after each run
 static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
@@ -499,6 +500,12 @@ static int text(int x, int y, int fi, const char *s, SDL_Color c, int maxw) {
 }
 static int text_center(int cx, int y, int fi, const char *s, SDL_Color c) { int w = text_w(fi, s); return text(cx - w / 2, y, fi, s, c, 0); }
 static void text_right(int right, int y, int fi, const char *s, SDL_Color c) { int w = text_w(fi, s); text(right - w, y, fi, s, c, 0); }
+// Measured layouts: a font's pixel size at the text size chosen, the height of one of its lines, and text placed by the top of its line
+// (text() takes the line of 100% text and draws larger text higher by font_shift, so it stays centred on fixed rows)
+static int font_px(int fi) { int pc = fi <= 1 ? 100 + (ui_scale - 100) / 2 : ui_scale; return font_sizes[fi] * pc / 100; }
+static int lh(int fi) { return font_px(fi) * 13 / 10; }
+static int textt(int x, int top, int fi, const char *s, SDL_Color c, int maxw) { return text(x, top + font_shift[fi], fi, s, c, maxw); }
+static int text_mid(int top, int h, int fi) { return top + (h - lh(fi)) / 2; }   // the top that centres one line in a box
 
 // ------------------------------------------------------------------ input
 typedef struct { int up, down, left, right, a, b, x, y, lb, rb, lt, rt, start, sel, other; } pads_t;   // sel: Select (View / Back); other: any other button or the right stick (they wake a blanked screen)   // lt / rt: the triggers (L2 / R2) pressed past half
@@ -928,6 +935,7 @@ static void load_config(void) {
         else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale >= 0 && ui_scale <= 2) ui_scale = ui_scale == 0 ? 90 : ui_scale == 2 ? 115 : 100; if (ui_scale < 80 || ui_scale > 150) ui_scale = 100; }
         else if (!strcmp(line, "auto_saves")) auto_saves = atoi(v) != 0;
         else if (!strcmp(line, "inst_ui")) inst_ui = atoi(v) != 0;
+        else if (!strcmp(line, "set_ui")) set_ui = atoi(v) != 0;
         else if (!strcmp(line, "rumble")) ctl_rumble = atoi(v) != 0;
         else if (!strcmp(line, "rumble_gain")) { ctl_rumble_gain = atoi(v); if (ctl_rumble_gain < 25) ctl_rumble_gain = 25; if (ctl_rumble_gain > 200) ctl_rumble_gain = 200; }
         else if (!strcmp(line, "motion")) ctl_motion = atoi(v) != 0;
@@ -978,7 +986,7 @@ static void save_config(void) {
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
             keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
             ui_lang ? "en" : "pt", lib_view, wizard_done);
-    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nstyle=%d\nrview=%d\ninst_ui=%d\n", lib_order, ui_scale, auto_saves, ui_theme, ui_style, lib_view_r, inst_ui);
+    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nstyle=%d\nrview=%d\ninst_ui=%d\nset_ui=%d\n", lib_order, ui_scale, auto_saves, ui_theme, ui_style, lib_view_r, inst_ui, set_ui);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
     fclose(f);
@@ -2343,7 +2351,7 @@ static void shot_setup(const char *name) {
     if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_mode = getenv("NXB_GSCAT") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); if (gs_mode) gs_filter(); scr = SCR_GAMESET; return; }
     if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
     if (!strcmp(name, "copy") && ngames) { cur_game = 0; dest_for = 1; scr = SCR_DEST; return; }
-    if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; return; }
+    if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; if (getenv("NXB_SETUI")) set_ui = atoi(getenv("NXB_SETUI")); if (getenv("NXB_SSEL")) set_sel = atoi(getenv("NXB_SSEL")); return; }
     if (!strcmp(name, "padmap")) {   // NXB_PADMAP: a spec to show; NXB_PMSEL: the row; NXB_PMPOP=auto|seq|one, NXB_PMSTEP: the small window and its step
         pm_parse(getenv("NXB_PADMAP") ? getenv("NXB_PADMAP") : ctl_padmap, pm_cur); pm_sel = getenv("NXB_PMSEL") ? atoi(getenv("NXB_PMSEL")) : 0; scr = SCR_PADMAP;
         const char *pp = getenv("NXB_PMPOP");
