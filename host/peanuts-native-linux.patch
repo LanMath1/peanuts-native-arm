@@ -766,6 +766,33 @@ index a856d5de..7db482b7 100644
  static struct { int32_t game, mine; uint8_t ours; int nlog; } g_st[NROWS];   // ours: the mode in is the host's (mine); game: the game's own, given back
  static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
  static void steps_tick(const lock_t *L, int r, int target, const char *src) {
+diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
+index 77dd72bd..ff7c2a72 100644
+--- a/dm/host/hle_hid.c
++++ b/dm/host/hle_hid.c
+@@ -222,6 +222,10 @@ void hid_keys_init(void) {
+ #if defined(__ANDROID__)
+ void dm_gfx_ctl_env(const char *key, const char *val); int dm_gfx_ctl(const char *line);
+ #endif
++#if defined(__linux__) && !defined(__ANDROID__)
++void dm_gfx_ctl_env(const char *key, const char *val);   // vka_ctl.c, the replay's live switches
++int dm_gfx_ctl(const char *line);
++#endif
+ static void *ctl_main(void *arg) {
+     const char *path = arg; long off = 0; char line[1100];
+ #if defined(__ANDROID__)
+@@ -248,6 +252,11 @@ static void *ctl_main(void *arg) {
+ #if defined(__ANDROID__)
+                 if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; dm_gfx_ctl_env(line + 4, eq + 1); } continue; }
+                 if (dm_gfx_ctl(line)) continue;
++#endif
++#if defined(__linux__) && !defined(__ANDROID__)
++                // PEANUTS: on Linux as on Android: the replay's switches (VKA_ENV) read the change at the next frame, and its own lines (capture, screenshot, stats)
++                if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; dm_gfx_ctl_env(line + 4, eq + 1); LOG("DM_CTL: env %s=%s", line + 4, eq + 1); } continue; }
++                if (dm_gfx_ctl(line)) continue;
+ #endif
+                 if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; setenv(line + 4, eq + 1, 1); LOG("DM_CTL: env %s=%s", line + 4, eq + 1); } continue; }
+                 if (!strncmp(line, "texdump ", 8)) { void dm_gfx_texdump_next(const char *path); dm_gfx_texdump_next(line + 8); LOG("DM_CTL: colour targets of the next frame → %s (as DM_NVN_TEXDUMP)", line + 8); continue; }
 diff --git a/dm/host/loader.c b/dm/host/loader.c
 index 585a816d..33f9a967 100644
 --- a/dm/host/loader.c
