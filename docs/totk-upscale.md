@@ -104,8 +104,12 @@ How to repeat: the TotK folder's `game.env` gets `DM_CTL='<folder>/ctl.txt'`; wi
 - Jitter handed to GSR2 in render pixels: x = sx * w / 2, y = -sy * h / 2 (`DM_VK_TOTK_YSG`, live, flips the y convention).
 - Checked on the Odin 2 at render scale 1.0 (1600x896 to 1920x1080): GSR2 every frame, 0 failures; edges, grass and hair
   resolved where the bilinear scaler stair-steps; no trail seen on the scenery or on Link when turning the camera and running.
-- Still to check: `DM_RENDER_SCALE` below 1 (the viewport is taken from the G-buffer draws, the input read from the origin),
-  the GPU cost on the Odin 2, and FSR 3.1 (mode 4 is not wired for TotK yet).
+- The in-game menu (Start + Select, Game tab, Temporal upscaling) has every switch, all live: the upscaler on or off, GSR2 /
+  FSR 1 / the game's bilinear, the render scale (100% to 50%: the menu writes the state page the profile's stub reads at each
+  view sizing, loader.c), GSR2's motion clarity and RCAS sharpening.
+- Checked at render scales 0.5 to 0.67 on the Odin 2: the game makes its targets at that size (0.67: 1072x600, the viewport
+  at 0,0), GSR2 to 1920x1080 every frame, the picture whole and in place; GPU about 22 ms a frame at 0.67 (30 fps).
+- Still to check: the GPU cost against the bilinear scaler at the same scale, and FSR 3.1 (mode 4 is not wired for TotK yet).
 
 ### Phase 3 progress
 

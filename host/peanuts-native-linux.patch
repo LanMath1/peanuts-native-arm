@@ -375,7 +375,7 @@ index 00000000..414d80a5
 +0x000100fd,0x00010038
 +};
 diff --git a/dm/gfx/vk_android/vka.h b/dm/gfx/vk_android/vka.h
-index 52212eb6..60a46ce5 100644
+index 52212eb6..a174d403 100644
 --- a/dm/gfx/vk_android/vka.h
 +++ b/dm/gfx/vk_android/vka.h
 @@ -5,6 +5,13 @@
@@ -414,7 +414,7 @@ index 52212eb6..60a46ce5 100644
  // twin), so the result is written sRGB-encoded
  int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst, int enc, vka_img *depth, vka_img *motion, const p_dlss_t2t *o);   // vka_fsr3.c: FSR 3.1 for DM_VK_DLSS=4; 0 = not done (the caller falls back to FSR 1)
  int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh);
-+int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
++int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int bx, int by, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
 +                  float jx, float jy, int reset, int mode, float ysg, int zgl);   // PEANUTS: vka_dlss.c, TotK's temporal upscaler
  int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);   // a scaled copy, sRGB-encoded with enc
  int vka_dlss_ready(void);   // the stand-in's pipelines are made (vka_dlss_scale can run)
@@ -433,7 +433,7 @@ index b590769d..f3d44afa 100644
  #include "../nvn/nvn_hmap.h"
  #include "../../host/plat/plat.h"
 diff --git a/dm/gfx/vk_android/vka_ctl.c b/dm/gfx/vk_android/vka_ctl.c
-index 10e907bb..05107f86 100644
+index 10e907bb..8a92b66f 100644
 --- a/dm/gfx/vk_android/vka_ctl.c
 +++ b/dm/gfx/vk_android/vka_ctl.c
 @@ -8,7 +8,7 @@
@@ -450,7 +450,7 @@ index 10e907bb..05107f86 100644
  static const char *const g_live[] = {"DM_VK_TABLE_PREMAKE", /* PEANUTS: a table's first textures made at the draw (vka_draw.c make_images) */ "DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
                                       "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_DS_PASS" /* PEANUTS(upstream-candidate) */, "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
 -                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
-+                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
++                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS_SHARP", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
                                       "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
                                       "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* PEANUTS: the CRT filter (vka_present.c crt_copy) */
                                       "DM_VK_PRESENT_SGSR", /* PEANUTS: SGSR 1 as the present's scaling step (vka_present.c sgsr_copy) */ NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth)
@@ -477,7 +477,7 @@ index 6022ce39..d3030705 100644
      const char *layer = "VK_LAYER_KHRONOS_validation"; uint32_t nlayer = 0;
      const char *ve = getenv("DM_VK_VALIDATE");
 diff --git a/dm/gfx/vk_android/vka_dlss.c b/dm/gfx/vk_android/vka_dlss.c
-index 31f7af0b..6cd6d6b3 100644
+index 31f7af0b..8b7d53cc 100644
 --- a/dm/gfx/vk_android/vka_dlss.c
 +++ b/dm/gfx/vk_android/vka_dlss.c
 @@ -11,15 +11,16 @@
@@ -551,7 +551,7 @@ index 31f7af0b..6cd6d6b3 100644
 +// PEANUTS begin: Tears of the Kingdom's temporal upscaler (vka_draw.c tku_*, docs/totk-upscale.md). The scene colour s (iw x ih from the origin) and its D32 depth z
 +// to d's ow x oh: the camera motion and the reversed depth made from z and the reprojection matrix m (row-major, last view-projection x this frame's inverse, no jitter),
 +// then vka_dlss_run's GSR2 (mode 3) or FSR 1 (mode 2) with the frame's jitter jx, jy (render pixels). 0 = not done (the caller draws the game's own scaler)
-+int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
++int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int bx, int by, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
 +                  float jx, float jy, int reset, int mode, float ysg, int zgl) {
 +    if (!dl_ready() || (mode != 2 && mode != 3)) return 0;
 +    if (mode == 3) {
@@ -560,7 +560,7 @@ index 31f7af0b..6cd6d6b3 100644
 +        else {
 +            if (!wimg_get(cb, &D.tmv, (uint32_t)iw, (uint32_t)ih) || !wimg_get(cb, &D.tz, (uint32_t)iw, (uint32_t)ih)) return 0;
 +            vka_barrier(cb);
-+            struct { float m[16]; float size[2], ysg, zgl; int32_t base[2]; float dbg, pad[9]; } pc = {{0}, {(float)iw, (float)ih}, ysg, (float)zgl, {0, 0}, 0, {0}};
++            struct { float m[16]; float size[2], ysg, zgl; int32_t base[2]; float dbg, pad[9]; } pc = {{0}, {(float)iw, (float)ih}, ysg, (float)zgl, {bx, by}, 0, {0}};
 +            memcpy(pc.m, m, sizeof pc.m);
 +            _Static_assert(sizeof pc == 128, "push constants");
 +            VkImageView in[4] = {zv}; VkSampler sm[4] = {D.ns}; dpass(cb, P_TMV, in, sm, D.tmv.view, D.tz.view, &pc, (uint32_t)iw, (uint32_t)ih);
@@ -569,14 +569,14 @@ index 31f7af0b..6cd6d6b3 100644
 +    }
 +    p_dlss o; memset(&o, 0, sizeof o);
 +    o.jitter[0] = jx; o.jitter[1] = jy; o.mv[0] = o.mv[1] = 1.0f; o.reset = reset ? 1 : 0;
-+    int r = vka_dlss_run(cb, &o, mode, s, sl, sfmt, 0, 0, iw, ih, d, dl, enc, 0, 0, ow, oh);
++    int r = vka_dlss_run(cb, &o, mode, s, sl, sfmt, bx, by, iw, ih, d, dl, enc, 0, 0, ow, oh);
 +    g_ov_dv = g_ov_mv = VK_NULL_HANDLE;
 +    return r;
 +}
 +// PEANUTS end
  #endif
 diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
-index c861ddf0..746dc10a 100644
+index c861ddf0..1e4add70 100644
 --- a/dm/gfx/vk_android/vka_draw.c
 +++ b/dm/gfx/vk_android/vka_draw.c
 @@ -5,7 +5,7 @@
@@ -613,7 +613,7 @@ index c861ddf0..746dc10a 100644
      g_rtl_pass = rtl_size(w, h); g_rtl_d = 0;
      if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the pass's targets
          char b[600]; size_t bn = 0;
-@@ -1008,6 +1010,145 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
+@@ -1008,6 +1010,148 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
  }
  // PEANUTS end
  int vka_cpu_read(uint64_t addr, void *out, size_t n) { return cpu_read(addr, out, n); }
@@ -631,7 +631,7 @@ index c861ddf0..746dc10a 100644
 +    uint32_t last_sw, last_sh, last_ow, last_oh; int last_p[4];                                     // the last whole frame's
 +    float sx, sy; int ph, nph; uint64_t nap, nkeep, nskip, nfail, nfr; int vp_logged;
 +    tex_t tl, tz; int have_tex;                                         // phase 2: the light target and the scene depth (copies: the replay finds the images by serial)
-+    double cur[16], prev[16]; int cur_ok, prev_ok; uint64_t cur_f, prev_f; float vw, vh, last_vw, last_vh;   // the scene camera's view-projection without jitter; its viewport
++    double cur[16], prev[16]; int cur_ok, prev_ok; uint64_t cur_f, prev_f; float vw, vh, last_vw, last_vh, vx, vy;   // the scene camera's view-projection without jitter; its viewport
 +    int scaled; uint64_t nup, nupf, nreset;
 +} TK;
 +uint64_t vka_frame(void);
@@ -645,8 +645,8 @@ index c861ddf0..746dc10a 100644
 +             (unsigned long long)TK.frame, TK.last_sw, TK.last_sh, TK.last_ow, TK.last_oh, TK.last_p[0], TK.last_p[1], TK.last_p[2], TK.last_p[3], TK.ph, TK.nph,
 +             TK.sx * (float)TK.last_sw * .5f, -TK.sy * (float)TK.last_sh * .5f, (unsigned long long)TK.nap, (unsigned long long)TK.nkeep, (unsigned long long)TK.nskip, (unsigned long long)TK.nfail);
 +    if (TK.nfr && TK.nfr % 120 == 0)
-+        VLOG("totk upscale: viewport %gx%g, camera %s, upscaled %llu (failed %llu, history resets %llu), mode %d",
-+             TK.vw, TK.vh, TK.cur_ok ? "found" : "not found", (unsigned long long)TK.nup, (unsigned long long)TK.nupf, (unsigned long long)TK.nreset, VKA_ENV("DM_VK_TOTK_MODE", 3));
++        VLOG("totk upscale: viewport %gx%g at %g,%g, camera %s, upscaled %llu (failed %llu, history resets %llu), mode %d",
++             TK.vw, TK.vh, TK.vx, TK.vy, TK.cur_ok ? "found" : "not found", (unsigned long long)TK.nup, (unsigned long long)TK.nupf, (unsigned long long)TK.nreset, VKA_ENV("DM_VK_TOTK_MODE", 3));
 +    if (TK.cur_ok) { memcpy(TK.prev, TK.cur, sizeof TK.prev); TK.prev_ok = 1; TK.prev_f = TK.cur_f; TK.last_vw = TK.vw; TK.last_vh = TK.vh; }
 +    TK.cur_ok = 0; TK.scaled = 0; TK.have_tex = 0;
 +    TK.nfr++; TK.frame = f; TK.ndone = 0; TK.st = 0; TK.pass = 0; TK.p_gbuf = TK.p_light = TK.p_fx = TK.p_scale = -1; TK.ow = TK.oh = 0;
@@ -705,7 +705,7 @@ index c861ddf0..746dc10a 100644
 +    for (int k = 0; k < 16; k++) TK.cur[k] = vp[k];
 +    for (int k = 0; k < 4; k++) { TK.cur[k] -= ox * vp[12 + k]; TK.cur[4 + k] -= oy * vp[12 + k]; }
 +    TK.cur_ok = 1; TK.cur_f = TK.frame;
-+    if (d->has_vp) { TK.vw = fabsf(d->vp[0][2]); TK.vh = fabsf(d->vp[0][3]); } else { TK.vw = (float)TK.sw; TK.vh = (float)TK.sh; }
++    if (d->has_vp) { TK.vw = fabsf(d->vp[0][2]); TK.vh = fabsf(d->vp[0][3]); TK.vx = d->vp[0][0]; TK.vy = d->vp[0][3] < 0 ? d->vp[0][1] + d->vp[0][3] : d->vp[0][1]; } else { TK.vw = (float)TK.sw; TK.vh = (float)TK.sh; TK.vx = TK.vy = 0; }
 +}
 +static int tku_inv(const double *a, double *o) {   // 4x4 inverse, Gauss-Jordan with partial pivoting; 0 = singular
 +    double m[4][8];
@@ -739,8 +739,11 @@ index c861ddf0..746dc10a 100644
 +    vka_fmt cf, of; if (!vka_fmt_of(TK.tl.d.format, &cf)) cf = s->f; if (!vka_fmt_of(ot->d.format, &of)) of = o->f;
 +    VkFormat sfmt = cf.vk == s->f.vk ? cf.view : VK_FORMAT_UNDEFINED; int enc = of.vk == o->f.vk ? of.srgb : o->f.srgb;
 +    int iw = TK.cur_ok && TK.vw > 0 ? (int)TK.vw : (int)s->w, ih = TK.cur_ok && TK.vh > 0 ? (int)TK.vh : (int)s->h;
-+    if (iw > (int)s->w) iw = (int)s->w;
-+    if (ih > (int)s->h) ih = (int)s->h;
++    int bx = TK.cur_ok ? (int)TK.vx : 0, by = TK.cur_ok ? (int)TK.vy : 0;   // the scene's rectangle in the targets (a render scale below 1 draws part of them)
++    if (bx < 0 || bx >= (int)s->w) bx = 0;
++    if (by < 0 || by >= (int)s->h) by = 0;
++    if (bx + iw > (int)s->w) iw = (int)s->w - bx;
++    if (by + ih > (int)s->h) ih = (int)s->h - by;
 +    int ow = (int)ot->d.width, oh = (int)ot->d.height;
 +    double inv[16], mm[16]; float mf[16]; int reset = 1;
 +    if (TK.cur_ok && TK.prev_ok && TK.prev_f + 1 == TK.cur_f && tku_inv(TK.cur, inv)) {
@@ -752,14 +755,14 @@ index c861ddf0..746dc10a 100644
 +    float ysg = VKA_ENVF("DM_VK_TOTK_YSG", 1);
 +    float jx = TK.sx * (float)iw * .5f, jy = -ysg * TK.sy * (float)ih * .5f;
 +    vka_tex_own(o, g_cb);
-+    if (vka_dlss_totk(g_cb, s, sl, sfmt, z, iw, ih, o, ol, enc, ow, oh, mf, jx, jy, reset, mode, ysg, !vka_depth_zero())) { vka_img_written(o); TK.nup++; return 1; }
++    if (vka_dlss_totk(g_cb, s, sl, sfmt, z, bx, by, iw, ih, o, ol, enc, ow, oh, mf, jx, jy, reset, mode, ysg, !vka_depth_zero())) { vka_img_written(o); TK.nup++; return 1; }
 +    TK.nupf++; return 0;
 +}
 +// PEANUTS end
  // DM_VK_TEX_STATS_TABLE (vka_nanscan.c has the format): the bindless textures a draw reads through a record table of handles in a storage buffer, added to ims / bs / ts
  // (m used of cap); returns the new count. Words are read as the CPU sees them now (the records are the CPU's). Every texture is scanned once a frame (the draw's own inputs too)
  static const vka_res *res_buf(const vka_res *r, int n, int binding) { for (int i = 0; i < n; i++) if (r[i].what == VKA_R_BUF && r[i].binding == binding) return &r[i]; return NULL; }
-@@ -2944,6 +3085,7 @@ static void rd_run(const vka_dstate *d) {
+@@ -2944,6 +3088,7 @@ static void rd_run(const vka_dstate *d) {
  static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
      if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
      if (!(dw ? dw->ind : di->ind) && (dw ? dw->count : di->count) <= 0) return;   // PEANUTS: bounded draw ranges
@@ -767,7 +770,7 @@ index c861ddf0..746dc10a 100644
      if (di && (unsigned)di->itype > NVN_INDEX_TYPE_UNSIGNED_INT) SKIP("unknown index type %d: skipped", di->itype);
      if (RUN.open && RUN.fast && di && !dw && g_inst_on && inst_fast(d, rt, has_rt, sc, has_sc, di)) {   // DM_VK_INSTANCE: the run's next object, no walk
          if (VKA_ENV("DM_VK_SHADER_STATS", 0) && g_ss_last >= 0) { ss_ent *e = &g_ss[g_ss_last]; e->draws++; e->joined++; e->inst++; e->verts += di->count > 0 ? di->count : 0; ss_tick(); }
-@@ -3421,6 +3563,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
+@@ -3421,6 +3566,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
               "alpha func %u; vp %g,%g %gx%g %g-%g sc %d,%d %ux%u;%s", g_rtl_d++, mesh ? "mesh" : "vertex", (unsigned long long)(mesh ? (sh[7] ? sh[7]->key : 0) : sh[0] ? sh[0]->key : 0),
               (unsigned long long)(sh[1] ? sh[1]->key : 0), prim, cnt, ins, (unsigned long long)ind, DY.cull, d->poly.cull, DY.ff, d->poly.front, DY.dt, DY.dw, DY.dc, k.depth_clamp, DY.stt, DY.rd,
               k.alpha_func, DY.vp.x, DY.vp.y, DY.vp.width, DY.vp.height, DY.vp.minDepth, DY.vp.maxDepth, DY.sc.offset.x, DY.sc.offset.y, DY.sc.extent.width, DY.sc.extent.height, cm);
@@ -2882,10 +2885,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..69541c5e
+index 00000000..4c3e7b10
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1598 @@
+@@ -0,0 +1,1616 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2929,6 +2932,7 @@ index 00000000..69541c5e
 +extern int nxhost_fps(float *out, int n);
 +void dm_gfx_ctl_env(const char *key, const char *val);
 +void dm_fps_target_set(int t, const char *src);
++extern uint8_t *dm_fps_state;   // PEANUTS: loader.c, the frame step state page (render scale at +0x10)
 +int64_t nxhost_prewarm_progress(void);   // vka_pso.c: total << 32 | done of the startup step (<= 0: none running)
 +void nxhost_prewarm_skip(void);          // vka_pso.c: Play anyway
 +
@@ -3737,6 +3741,10 @@ index 00000000..69541c5e
 +            int t = val ? atoi(val) : DM_GAME_FPS_TARGET;
 +            if (val) setenv(o->key, val, 1); else unsetenv(o->key);
 +            dm_fps_target_set(t, "the in-game menu");
++        } else if (!strcmp(o->key, "DM_RENDER_SCALE") && o->live) {   // PEANUTS: the state page the profile's stub reads at each view sizing (loader.c): live
++            float sc = val ? strtof(val, NULL) : 1.0f; if (!(sc >= 0.5f && sc <= 1.0f)) sc = 1.0f;
++            if (dm_fps_state) memcpy(dm_fps_state + 0x10, &sc, sizeof sc);
++            if (val) setenv(o->key, val, 1); else unsetenv(o->key);
 +        } else if (!strncmp(o->key, "DM_VK_", 6) && o->live) dm_gfx_ctl_env(o->key, val ? val : "");   // at the next frame (vka_ctl.c)
 +        else if (val) setenv(o->key, val, 1); else unsetenv(o->key);
 +    }
@@ -4446,6 +4454,19 @@ index 00000000..69541c5e
 +                    "The game draws at the chosen shape (its profile has the patch). On a 16:9 screen the others get borders.", 0, 0);
 +    if (veg) ROW(K_ENV, "DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", "Padrão|Default=;Não|Off=0;Sim|On=1",
 +                 "Desligar omite parte da vegetação (mais desempenho).", "Off leaves part of the vegetation out (faster).", 0, 0);
++    if (!strcmp(DM_GAME_ID, "0100F2C0115B6000")) {   // PEANUTS: Tears of the Kingdom's temporal upscaler (vka_draw.c tku_*, docs/totk-upscale.md in peanuts-native-arm), all live
++        ROW(K_HEAD, NULL, "Upscaling temporal", "Temporal upscaling", NULL, NULL, NULL, 0, 0);
++        ROW(K_ENV, "DM_VK_TOTK_UPSCALE", "Upscaling temporal", "Temporal upscaling", "Não|Off=;Sim|On=1",
++            "Troca a ampliação do jogo por um upscaler temporal (jitter da câmera, vetores de movimento).", "Replaces the game's scaler with a temporal upscaler (camera jitter, motion vectors).", 1, 0);
++        ROW(K_ENV, "DM_VK_TOTK_MODE", "Upscaler", "Upscaler", "GSR2|GSR2=;FSR 1|FSR 1=2;Bilinear do jogo|Game's bilinear=1",
++            "GSR2: temporal, mais nítido parado. FSR 1: espacial. Bilinear: o do jogo, para comparar.", "GSR2: temporal, sharper when still. FSR 1: spatial. Bilinear: the game's own, to compare.", 1, 0);
++        ROW(K_ENV, "DM_RENDER_SCALE", "Escala de renderização", "Render scale", "100%|100%=;90%|90%=0.9;85%|85%=0.85;80%|80%=0.8;75%|75%=0.75;70%|70%=0.7;67%|67%=0.67;60%|60%=0.6;50%|50%=0.5",
++            "A cena desenhada menor (mais desempenho); o upscaler amplia para a saída do jogo.", "The scene drawn smaller (faster); the upscaler scales it to the game's output.", 1, 0);
++        ROW(K_ENV, "DM_VK_GSR2_CLARITY", "Nitidez em movimento (GSR2)", "Motion clarity (GSR2)", "Padrão|Default=;0 (mais estável)|0 (steadier)=0;1|1=1;2|2=2;3|3=3;4 (menos rastro)|4 (less ghosting)=4",
++            "Mais histórico (estável) ou menos rastro em movimento.", "More history (steadier) or less ghosting in motion.", 1, 0);
++        ROW(K_ENV, "DM_VK_DLSS_SHARP", "Nitidez (RCAS)", "Sharpening (RCAS)", "Padrão (15)|Default (15)=;0|0=0;30|30=30;50|50=50;75|75=75",
++            "A nitidez aplicada depois do upscaler.", "The sharpening applied after the upscaler.", 1, 0);
++    }
 +    if (!n) ROW(K_INFO, NULL, "Sem opções próprias", "No options of its own", NULL, "O perfil deste jogo não traz opções, proporção nem vegetação.",
 +                "This game's profile brings no options, aspect ratio or vegetation.", 1, I_NOGAME);
 +#undef ROW
