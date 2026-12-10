@@ -3792,8 +3792,10 @@ static void a_scr_game(void) {
             circle(x + 58, y + 62, 34, on ? U_BANANA : U_CARD2);
             area_icon(a, x + 58, y + 62, on ? U_ONBAN : U_TEXT);
             if (area_warn(a)) circle(x + tw - 34, y + 34, 9, U_BANANA);
-            text(x + 28, y + 112, F_ROW, area_name(a), U_TEXT, tw - 56);
-            char ln[200]; area_line(a, ln, sizeof ln); text(x + 28, y + 152, F_TINY, ln, U_DIM, tw - 56);
+            int ty = y + 106, sy = ty + (font_px(F_ROW) * 13 / 10);   // the name, then its line under it, measured from the text size
+            if (sy + (font_px(F_TINY) * 13 / 10) > y + th - 8) { sy = y + th - 8 - (font_px(F_TINY) * 13 / 10); ty = sy - (font_px(F_ROW) * 13 / 10); }
+            textt(x + 28, ty, F_ROW, area_name(a), U_TEXT, tw - 56);
+            char ln[200]; area_line(a, ln, sizeof ln); textt(x + 28, sy, F_TINY, ln, U_DIM, tw - 56);
         }
         if (!gp_play) { rrect(rx, DH - 104 - 90, rw, 70, 20, U_BG2); text(rx + 26, DH - 104 - 70, F_SMALL, area_about(gp_tile), U_DIM, rw - 52); }
         if (gp_play) { const char *h[] = {"A", g ? L("Jogar", "Play") : L("Construir", "Build"), "›", L("Ajustes", "Settings"), "B", L("Início", "Home"), ""}; hints(h); }
@@ -4198,7 +4200,7 @@ static void r_scr_game(void) {
     // Settings, Steam, Saves, Copy, More
     {
         int ry = ay + 200, gap = 18, tw = (aw - (GA_N - 2) * gap) / (GA_N - 1), th = 150;
-        const char *lab[GA_N] = {"", L("Ajustes", "Settings"), L("Mods", "Mods"), steam_has(g) ? L("Steam ✓", "Steam ✓") : L("Steam", "Steam"), L("Saves", "Saves"), L("Copiar", "Copy"), L("Mais", "More")};
+        const char *lab[GA_N] = {"", L("Ajustes", "Settings"), L("Mods", "Mods"), steam_has(g) ? L("Na Steam", "In Steam") : L("Steam", "Steam"), L("Saves", "Saves"), L("Copiar", "Copy"), L("Mais", "More")};
         int warn_more = g->dir[0] && (stale_bits(g->dir) & (ST_CODE | ST_SHADERS | ST_HOST_MUST));
         for (int k = GA_SET; k < GA_N; k++) {
             int x = ax + (k - 1) * (tw + gap), on = game_sel == k && !more_open;

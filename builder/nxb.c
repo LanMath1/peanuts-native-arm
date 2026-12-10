@@ -404,6 +404,10 @@ static int ui_theme, lib_order, auto_saves = 1;   // Settings: the theme (ui.c T
 static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
 
 // Fedora / armadaOS, Debian / Ubuntu, then Arch / Pocknix layouts
+#include "ui_font.h"
+// The builder's text and the in-game menu's: Lexend (ui_font.h), written out beside the app. NXB_FONT (a .ttf) tries another one.
+// font_file (below) stays the system font that games get as the console's standard shared font.
+static char ui_font_file[1200];
 static const char *font_paths[] = {
     "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
     "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
@@ -429,7 +433,7 @@ static void fonts_open(void) {
     for (int i = 0; i < 5; i++) {
         int pc = i <= 1 ? 100 + (ui_scale - 100) / 2 : ui_scale;   // F_TITLE, F_BIG: half
         if (fonts[i]) sdl.TTF_CloseFont(fonts[i]);
-        fonts[i] = sdl.TTF_OpenFont(font_file, font_sizes[i] * pc / 100);
+        fonts[i] = sdl.TTF_OpenFont(ui_font_file[0] ? ui_font_file : font_file, font_sizes[i] * pc / 100);
         font_shift[i] = font_sizes[i] * (pc - 100) * 55 / 10000;
     }
 }
@@ -479,11 +483,13 @@ static int text(int x, int y, int fi, const char *s, SDL_Color c, int maxw) {
     if (!fonts[fi] || !s || !*s) return 0;
     char tmp[768];
     int w = text_w(fi, s);
-    if (maxw > 0 && w > maxw) {
+    if (maxw > 0 && w > maxw) {   // too wide: cut, on a whole character, and end in "…"
         size_t n = strlen(s);
         for (;;) {
-            if (n == 0) { tmp[0] = 0; break; }
-            snprintf(tmp, sizeof tmp, "%.*s", (int)n, s);
+            while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+            while (n > 0 && s[n - 1] == ' ') n--;
+            if (n == 0) { snprintf(tmp, sizeof tmp, "…"); break; }
+            snprintf(tmp, sizeof tmp, "%.*s…", (int)n, s);
             if (text_w(fi, tmp) <= maxw) break;
             n--;
         }
@@ -1357,7 +1363,17 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 9"
+#define LAUNCHER_TAG "# nxb-launcher 10"
+static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
+    struct stat st;
+    if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
+    char d[1900]; snprintf(d, sizeof d, "%s", path); char *sl = strrchr(d, '/'); if (sl) { *sl = 0; mkdir_p(d); }
+    char tmp[1900]; snprintf(tmp, sizeof tmp, "%s.part", path);
+    FILE *f = fopen(tmp, "wb"); if (!f) return 0;
+    int ok = fwrite(data, 1, n, f) == n; ok &= fclose(f) == 0;
+    if (ok && !rename(tmp, path)) return 1;
+    unlink(tmp); return 0;
+}
 static void game_folder_portable(const char *dir) {
     char p[1600];
     snprintf(p, sizeof p, "%s/fonts", dir);
@@ -1365,6 +1381,10 @@ static void game_folder_portable(const char *dir) {
     if (font_file[0] && fb) {
         char dst[1800]; snprintf(dst, sizeof dst, "%s%s", p, fb);
         if (!is_file(dst)) { mkdir_p(p); if (!copy_file(font_file, dst)) fprintf(stderr, "nxb: copy %s failed\n", font_file); }
+    }
+    {   // the in-game menu's font (ui_font.h, Lexend): its own folder, so the fonts/*.ttf that run.sh hands the game as the standard font never picks it
+        char mf[1800]; snprintf(mf, sizeof mf, "%s/menu/Lexend-Regular.ttf", p);
+        if (!font_out(mf, NX_UI_FONT, sizeof NX_UI_FONT)) fprintf(stderr, "nxb: %s: could not write the menu font\n", dir);
     }
     {   // the button icons' font (ext_font.h): games draw their button prompts with it
         char ef[1800]; snprintf(ef, sizeof ef, "%s/nintendo_ext.ttf", p);
@@ -1415,6 +1435,8 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "for F in \"$D\"/fonts/*.ttf; do [ -f \"$F\" ] && [ \"${F##*/}\" != nintendo_ext.ttf ] && export DM_SHARED_FONT=\"$F\" && break; done\n"
             "# the button icons (A, B, X, Y, +, -, ...) that games draw their prompts with\n"
             "[ -f \"$D/fonts/nintendo_ext.ttf\" ] && export DM_SHARED_FONT_EXT=\"$D/fonts/nintendo_ext.ttf\"\n"
+            "# the in-game menu's own font (the builder's), not the game's\n"
+            "for F in \"$D\"/fonts/menu/*.ttf; do [ -f \"$F\" ] && export DM_MENU_FONT=\"$F\" && break; done\n"
             "export DM_X11_QUIT=1\n"
             "# the controls for every game (the builder's Settings > Controls), then this game's options (its game page), which win\n"
             "[ -f \"$HOME/.config/peanuts/controls.env\" ] && { set -a; . \"$HOME/.config/peanuts/controls.env\"; set +a; }\n"
@@ -1465,7 +1487,7 @@ static void launcher_write(const game_t *g, int force) {
                 char k[128], v[400];
                 if (sscanf(ln, "export %127[A-Z0-9_]=%399s", k, v) != 2) continue;
                 if (!strncmp(k, "DM_ROMFS", 8) || !strcmp(k, "DM_SAVE") || !strcmp(k, "DM_TEMP") || !strcmp(k, "DM_NX_KEYS") || !strcmp(k, "LD_LIBRARY_PATH")
-                    || !strcmp(k, "DM_SHARED_FONT") || !strcmp(k, "DM_X11_QUIT")) continue;   // the launcher's own
+                    || !strcmp(k, "DM_SHARED_FONT") || !strcmp(k, "DM_MENU_FONT") || !strcmp(k, "DM_X11_QUIT")) continue;   // the launcher's own
                 if (!e) e = fopen(env, "a");
                 if (e) { fprintf(e, "%s=%s\n", k, v); fprintf(stderr, "nxb: %s: %s kept in game.env\n", g->dir, k); }
             }
@@ -1486,6 +1508,15 @@ static int font_pick(void) {
     if (envf && is_file(envf)) snprintf(font_file, sizeof font_file, "%s", envf);
     for (size_t i = 0; !font_file[0] && i < sizeof font_paths / sizeof *font_paths; i++)
         if (is_file(font_paths[i])) snprintf(font_file, sizeof font_file, "%s", font_paths[i]);
+    ui_font_file[0] = 0;
+    const char *nf = getenv("NXB_FONT");
+    if (nf && is_file(nf)) snprintf(ui_font_file, sizeof ui_font_file, "%s", nf);
+    else {
+        char d[1150]; snprintf(d, sizeof d, "%s/fonts/Lexend-Regular.ttf", g_app);
+        if (font_out(d, NX_UI_FONT, sizeof NX_UI_FONT)) snprintf(ui_font_file, sizeof ui_font_file, "%s", d);
+        else fprintf(stderr, "nxb: could not write %s: the system font draws the builder\n", d);
+    }
+    if (ui_font_file[0] && !font_file[0]) snprintf(font_file, sizeof font_file, "%s", ui_font_file);   // no system font at all: games get Lexend too
     return font_file[0] != 0;
 }
 
@@ -2934,7 +2965,7 @@ int main(int argc, char **argv) {
     status_start();
     if (!getenv("NXB_DRY") && !getenv("NXB_NOUPD")) upd_check(1);   // quietly: the Settings row and a note when there is a new version
     ui_start();
-    fprintf(stderr, "nxb: font %s, %d build(s), %d jogo(s) na pasta\n", font_file, ngames, ndet);
+    fprintf(stderr, "nxb: font %s (games: %s), %d build(s), %d jogo(s) na pasta\n", ui_font_file[0] ? ui_font_file : font_file, font_file, ngames, ndet);
     if (argc >= 4 && !strcmp(argv[1], "--shot")) {
         g_noauto = 1; g_shot = 1;
         for (int t = 0; st_pid > 0 && t < 400; t++) { status_pump(); usleep(50000); }   // the real status of the games shown

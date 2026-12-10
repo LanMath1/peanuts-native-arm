@@ -2306,10 +2306,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..e1f7091b
+index 00000000..69541c5e
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1596 @@
+@@ -0,0 +1,1598 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2698,8 +2698,10 @@ index 00000000..e1f7091b
 +static struct { int size; glyph_t g[NGLYPH]; } g_cache[14];   // the sizes in use (the text size multiplies them): the oldest goes when full
 +
 +static int font_load(void) {
-+    const char *paths[6]; int n = 0;
-+    const char *shared = getenv("DM_SHARED_FONT");
++    const char *paths[7]; int n = 0;
++    const char *menu = getenv("DM_MENU_FONT");    // the builder's font (its game folders' fonts/menu/): the menu reads like the builder
++    if (menu && *menu) paths[n++] = menu;
++    const char *shared = getenv("DM_SHARED_FONT");   // else the console's standard font, the game's own
 +    if (shared && *shared) paths[n++] = shared;
 +    paths[n++] = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
 +    paths[n++] = "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf";
@@ -2720,7 +2722,7 @@ index 00000000..e1f7091b
 +        LOG("menu: font %s", paths[i]);
 +        return 1;
 +    }
-+    LOG("[RED] menu: no TTF font (DM_SHARED_FONT); the menu draws without text");
++    LOG("[RED] menu: no TTF font (DM_MENU_FONT, DM_SHARED_FONT); the menu draws without text");
 +    return 0;
 +}
 +static glyph_t *glyphs_at(int size) {
