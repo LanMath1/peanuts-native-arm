@@ -920,8 +920,16 @@ static void a_lib_handle(void) {
 // without the update, and whether to ignore the compatibility check), the queue below, and its buttons (start; pause / continue; finish).
 // ← → moves between the columns.
 static int inst_filter, inst_focus, inst_panel, inst_cur;   // the filter; 0 the list, 1 the panel; the panel's row; the game shown (det index, -1 none)
-enum { IP_UPD, IP_FORCE, IP_GO, IP_STOP, IP_N };
+enum { IP_UPD, IP_FORCE, IP_GO, IP_SKIP, IP_STOP, IP_N };
 #define INST_NF 4
+typedef struct { char name[160]; int result, secs, host_only; } qd_t;   // result: 1 done, 0 failed, 2 cancelled
+#define QD_MAX 16
+static qd_t qdl[QD_MAX]; static int nqd;   // the games this queue finished, in order (hist_record)
+static void qapp_name(char *o, size_t n) {   // the game building now: its dump's name, else its folder's (a host built without the dump)
+    for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) { pretty_name(det[i].name, o, n); return; }
+    for (int j = 0; j < ngames; j++) if (qapp[0] && !strncmp(games[j].tid, qapp, 13)) { pretty_name(games[j].name, o, n); return; }
+    snprintf(o, n, "%s", qapp);
+}
 static const char *inst_filter_name(int f) { return f == 0 ? L("Todos", "All") : f == 1 ? L("Suportados", "Supported") : f == 2 ? L("Não suportados", "Not supported") : L("Atualizações", "Updates"); }
 // what an installed game can be brought up to: 1 a newer version of the game in the games folder (an update the profile builds),
 // 2 the game behind the profile (code or shaders), 3 its host behind the sources; 0 nothing (or not installed)
@@ -984,6 +992,8 @@ static int inst_panel_ok(int r) {   // which panel rows exist now
     if (r == IP_UPD) return d && d->upd_ver >= 0;
     if (r == IP_FORCE) return d && d->prof && !det_ok(d);
     if (r == IP_STOP) return bld.active || qactive;
+    if (r == IP_SKIP) return inst_ui && bld.active;
+    if (inst_ui && (bld.active || qactive) && (r == IP_UPD || r == IP_FORCE) && inst_cur >= 0 && inst_cur == inst_current()) return 0;   // the new panel shows no options for the game installing
     return r == IP_GO;
 }
 // the install screen's facts: a small label over its value, on a chip; returns its width
@@ -1029,6 +1039,8 @@ static void bh_load(void) {
 // a build that ended (nxb.c build_pump): one line more
 static int fail_open; static char fail_app[14], fail_name[256], fail_err[300];   // the card a failed build leaves on the screen
 void hist_record(int ok, int canceled, uint64_t start_ms) {
+    if (!qactive || !qdone) nqd = 0;   // a new queue (or a build on its own): a new list
+    if (nqd < QD_MAX) { qd_t *q = &qdl[nqd++]; qapp_name(q->name, sizeof q->name); q->result = canceled ? 2 : ok ? 1 : 0; q->secs = (int)((sdl.GetTicks() - start_ms) / 1000); q->host_only = bld.host_only; }
     if (!ok && !canceled) {
         fail_open = 1; snprintf(fail_app, sizeof fail_app, "%s", qapp); snprintf(fail_err, sizeof fail_err, "%s", bld.err); fail_name[0] = 0;
         for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) pretty_name(det[i].name, fail_name, sizeof fail_name);
@@ -1052,6 +1064,163 @@ static int build_estimate(const det_t *d, int host_only) {
     if (!n) return -1;
     if (host_only) return (int)(sum_s / n);
     return sum_b > 0 ? (int)(sum_s / sum_b * (double)det_bytes(d)) : -1;
+}
+
+// ---------- the install page while a queue runs (Settings › Install panel: New). Reversible: inst_ui 0 draws the classic panel.
+static const char *seg_label(int seg) {
+    switch (seg) {
+        case SEG_HOST: return "Host";
+        case SEG_IMPORT: return L("Importar", "Import");
+        case SEG_PACK: return L("Empacotar", "Pack");
+        case SEG_SHADERS: return "Shaders";
+        case SEG_END: return L("Finalizando", "Finishing");
+        default: return L("Preparando", "Preparing");
+    }
+}
+static void bld_dur(int sec, char *o, size_t n) {
+    if (sec < 60) snprintf(o, n, "%d s", sec);
+    else if (sec < 3600) snprintf(o, n, "%d min", (sec + 30) / 60);
+    else snprintf(o, n, "%d h %02d min", sec / 3600, (sec % 3600) / 60);
+}
+static int det_host_only(const det_t *d) {   // what a queued game will build: only its host (as queue_prepare decides)
+    if (!d->done || !(d->need_host || d->host_old)) return 0;
+    for (int j = 0; j < ngames; j++) if (!strncmp(games[j].tid, d->app, 13) && (stale_bits(games[j].dir) & (ST_CODE | ST_SHADERS))) return 0;
+    return 1;
+}
+static void det_kind(const det_t *d, int host_only, char *o, size_t n) {
+    if (host_only) snprintf(o, n, "%s", L("só o host", "host only"));
+    else if (d && d->use_upd && d->upd_ver >= 0) {
+        const char *disp = NULL; for (int k = 0; k < d->nbuild; k++) if (d->bver[k] == d->upd_ver) disp = d->bdisp[k];
+        if (disp) snprintf(o, n, "%s %s", L("com o update", "with the update"), disp); else snprintf(o, n, "%s v%d", L("com o update", "with the update"), d->upd_ver);
+    } else snprintf(o, n, "%s", L("jogo completo", "whole game"));
+}
+static void shot_done_demo(void) {   // --shot install_busy: two games this queue already finished
+    nqd = 0;
+    if (ngames > 0) { qd_t *q = &qdl[nqd++]; pretty_name(games[0].name, q->name, sizeof q->name); q->result = 1; q->secs = 131; q->host_only = 1; }
+    if (ndet > 0) { qd_t *q = &qdl[nqd++]; pretty_name(det[0].name, q->name, sizeof q->name); q->result = 0; q->secs = 48; q->host_only = 0; }
+}
+static void inst_draw_run(int px, int pw) {
+    int cur = inst_current();
+    const det_t *cd = cur >= 0 ? &det[cur] : NULL;
+    const game_t *cg = NULL; for (int j = 0; j < ngames; j++) if (qapp[0] && !strncmp(games[j].tid, qapp, 13)) cg = &games[j];
+    char nm[256], t[500], a[160], b[160];
+    qapp_name(nm, sizeof nm);
+    // ---- the game installing now
+    int py = 124, ph = 336;
+    rrect(px, py, pw, ph, 24, U_CARD);
+    if (!bld.active) {
+        text(px + 30, py + 24, F_SMALL, qpaused ? L("Fila pausada entre jogos", "Queue paused between games") : L("Preparando o próximo jogo…", "Preparing the next game…"), qpaused ? U_WARN : U_DIM, pw - 60);
+    } else {
+        if (qactive) snprintf(t, sizeof t, "%s  ·  %s %d %s %d", L("Instalando agora", "Installing now"), L("jogo", "game"), qdone + 1, L("de", "of"), qdone + queue_left());
+        else snprintf(t, sizeof t, "%s", L("Instalando agora", "Installing now"));
+        text(px + 30, py + 18, F_TINY, t, U_DIM, pw / 2);
+        det_kind(cd, bld.host_only, a, sizeof a); text_right(px + pw - 30, py + 18, F_TINY, a, bld.host_only ? U_DIM : U_ACC);
+        draw_cover(cd ? cd->tid : cg ? cg->tid : qapp, cd ? NULL : cg ? cg->dir : NULL, nm, px + 30, py + 54, 84, 84, 255);
+        text(px + 134, py + 56, F_ROW, nm, U_TEXT, pw - 164);
+        bld_dur((int)((sdl.GetTicks() - prog.start) / 1000), a, sizeof a);
+        if (qstopped) snprintf(t, sizeof t, "%s  ·  %s %s", L("Pausado", "Paused"), L("começou há", "started"), a);
+        else { fmt_eta(prog.eta_sec, b, sizeof b); snprintf(t, sizeof t, "%s %s  ·  %s %s", L("Começou há", "Started"), a, L("faltam", "left"), prog.eta_sec < 0 ? L("calculando", "working it out") : b); }
+        text(px + 134, py + 100, F_SMALL, t, qstopped ? U_WARN : U_DIM, pw - 164);
+        // the steps
+        int segs[4] = {SEG_HOST, SEG_IMPORT, SEG_PACK, SEG_SHADERS}, ns = bld.host_only ? 1 : 4;
+        int gx = px + 30, gw = pw - 60, cw = (gw - (ns - 1) * 10) / ns, cy = py + 156;
+        for (int k = 0; k < ns; k++) {
+            int sg = segs[k], done = bld.host_only ? 0 : prog.seg > sg, now = bld.host_only ? 1 : prog.seg == sg;
+            int cx = gx + k * (cw + 10);
+            rrect(cx, cy, cw, 44, 12, now ? (qstopped ? U_WARN : U_BANANA) : done ? U_CARD2 : U_BG2);
+            const char *lb = seg_label(sg); int lw = text_w(F_TINY, lb) + (done ? 26 : 0), lx = cx + (cw - lw) / 2;
+            if (done) { check_mark_c(lx, cy + 13, 18, U_OK); lx += 26; }
+            text(lx, cy + 9, F_TINY, lb, now ? U_ONBAN : done ? U_OK : U_FAINT, cw - 10);
+        }
+        // the step now: its words and its count, then its bar
+        snprintf(t, sizeof t, "%s", prog.stage); char *cnt = strstr(t, "  ·  ");
+        if (cnt) { *cnt = 0; cnt += 5; }
+        if (t[0] >= 'a' && t[0] <= 'z') t[0] -= 32;
+        text(px + 30, py + 214, F_SMALL, t, U_TEXT, pw - 60 - (cnt ? text_w(F_SMALL, cnt) + 20 : 0));
+        if (cnt) text_right(px + pw - 30, py + 214, F_SMALL, cnt, U_DIM);
+        int bw = pw - 60, by = py + 256;
+        rrect(px + 30, by, bw, 8, 4, U_BG2);
+        if (prog.seg_frac >= 0) rrect(px + 30, by, (int)(bw * (prog.seg_frac > 1 ? 1 : prog.seg_frac)), 8, 4, qstopped ? U_WARN : U_BANANA);
+        else if (!qstopped) { int sw = bw / 5, off = (int)((sdl.GetTicks() / 6) % (uint64_t)(bw + sw)) - sw; int l = off < 0 ? 0 : off, r = off + sw > bw ? bw : off + sw; if (r > l) rrect(px + 30 + l, by, r - l, 8, 4, U_BANANA); }   // no count: it moves to show it works
+        // the whole build
+        text(px + 30, py + 274, F_SMALL, "Total", U_TEXT, 0);
+        snprintf(a, sizeof a, "%d%%", prog.pct > 0 ? prog.pct : 0); text_right(px + pw - 30, py + 274, F_SMALL, a, U_TEXT);
+        rrect(px + 30, py + 312, bw, 10, 5, U_BG2);
+        rrect(px + 30, py + 312, (int)(bw * (prog.pct > 0 ? prog.pct : 0) / 100.0), 10, 5, qstopped ? U_WARN : U_ACC);
+    }
+    int y = py + ph + 12;
+    // ---- the game picked on the list, when it is another one: its support and its two options
+    if (inst_cur >= 0 && inst_cur != cur) {
+        const det_t *d = &det[inst_cur]; int h = 156;
+        rrect(px, y, pw, h, 24, U_CARD);
+        pretty_name(d->name, t, sizeof t);
+        text(px + 30, y + 14, F_SMALL, t, U_TEXT, pw - 60 - 160);
+        text_right(px + pw - 30, y + 16, F_TINY, d->sel ? L("na fila", "queued") : L("selecionado", "selected"), d->sel ? U_ACC : U_FAINT);
+        SDL_Color sc; sup_text(d, t, sizeof t, &sc); text(px + 30, y + 52, F_TINY, t, sc, pw - 60);
+        int ow = (pw - 70) / 2;
+        for (int r = IP_UPD; r <= IP_FORCE; r++) {
+            int ok = inst_panel_ok(r), on = inst_focus == 1 && inst_panel == r, ox = px + 30 + (r - IP_UPD) * (ow + 10);
+            rrect(ox, y + 92, ow, 48, 12, on ? U_SEL : U_CARD2);
+            int val = r == IP_UPD ? d->use_upd : d->force;
+            text(ox + 16, y + 100, F_TINY, r == IP_UPD ? L("Com o update", "With the update") : L("Ignorar o aviso", "Ignore the warning"), ok ? U_TEXT : U_FAINT, ow - 90);
+            text_right(ox + ow - 16, y + 100, F_TINY, !ok ? "—" : val ? L("Sim", "Yes") : L("Não", "No"), !ok ? U_FAINT : val ? (r == IP_FORCE ? U_WARN : U_ACC) : U_DIM);
+        }
+        y += h + 12;
+    }
+    // ---- what comes next and what is done
+    int bh = 72, btn_y = 124 + 520 + 16 + 230 + 14, qh = btn_y - 14 - y, lh = 38;
+    rrect(px, y, pw, qh, 24, U_CARD);
+    int nq = queue_left(), nnext = 0, total = 0;
+    for (int i = 0; i < ndet; i++) if (det[i].sel && i != cur) { nnext++; int e = build_estimate(&det[i], det_host_only(&det[i])); total += e > 0 ? e : 0; }
+    if (total > 0) { fmt_eta(total, a, sizeof a); snprintf(t, sizeof t, "%s (%d)  ·  %s", L("A seguir", "Next"), nnext, a); } else snprintf(t, sizeof t, "%s (%d)", L("A seguir", "Next"), nnext);
+    text(px + 30, y + 16, F_TINY, t, U_DIM, pw - 60);
+    int ly = y + 54, lines = (qh - 70) / lh, want = nnext ? nnext : 1, room_next = want;
+    if (nqd) { int dl = (nqd < 3 ? nqd : 3) + 1; if (want + dl > lines) room_next = lines - 2 > 1 ? lines - 2 : 1; if (room_next > want) room_next = want; }
+    else if (room_next > lines) room_next = lines > 1 ? lines : 1;
+    if (!nnext) { text(px + 30, ly, F_SMALL, L("Nada depois deste jogo.", "Nothing after this game."), U_FAINT, pw - 60); ly += lh; }
+    else {
+        int shown = 0;
+        for (int pos = 1; pos <= nq && shown < room_next; pos++)
+            for (int i = 0; i < ndet; i++) {
+                if (queue_pos(i) != pos || i == cur) continue;
+                if (room_next >= 2 && shown == room_next - 1 && nnext > room_next) { snprintf(t, sizeof t, L("e mais %d", "and %d more"), nnext - shown); text(px + 30, ly, F_TINY, t, U_FAINT, 0); ly += lh; shown = room_next; break; }
+                char pn[256]; pretty_name(det[i].name, pn, sizeof pn);
+                int ho = det_host_only(&det[i]), e = build_estimate(&det[i], ho);
+                det_kind(&det[i], ho, a, sizeof a);
+                if (e > 0) { fmt_eta(e, b, sizeof b); snprintf(t, sizeof t, "%s  ·  %s", a, b); } else snprintf(t, sizeof t, "%s", a);
+                int rw = text_w(F_TINY, t);
+                snprintf(b, sizeof b, "%d.  ", shown + 1); char ln[400], more[40] = ""; if (room_next == 1 && nnext > 1) snprintf(more, sizeof more, "  (+%d)", nnext - 1);
+                snprintf(ln, sizeof ln, "%s%s%s%s", b, pn, det[i].force ? L("  (forçado)", "  (forced)") : "", more);
+                text(px + 30, ly, F_SMALL, ln, U_TEXT, pw - 90 - rw);
+                text_right(px + pw - 30, ly + 4, F_TINY, t, U_DIM);
+                ly += lh; shown++; break;
+            }
+    }
+    if (nqd) {
+        fill(px + 30, ly + 6, pw - 60, 1, U_CARD2);
+        text(px + 30, ly + 14, F_TINY, qactive || bld.active ? L("Concluídos nesta fila", "Finished in this queue") : L("Última fila", "Last queue"), U_DIM, 0);
+        ly += 50;
+        for (int k = nqd - 1, n = 0; k >= 0 && n < 3 && ly + lh <= y + qh; k--, n++) {
+            const qd_t *q = &qdl[k];
+            SDL_Color c = q->result == 1 ? U_OK : q->result == 2 ? U_DIM : U_BAD;
+            if (q->result == 1) check_mark_c(px + 30, ly + 6, 22, U_OK); else circle(px + 41, ly + 17, 7, c);
+            bld_dur(q->secs, a, sizeof a);
+            if (q->result == 1) snprintf(t, sizeof t, "%s  ·  %s", q->host_only ? L("host", "host") : L("jogo", "game"), a);
+            else snprintf(t, sizeof t, "%s", q->result == 2 ? L("cancelado", "cancelled") : L("falhou: veja em Builds", "failed: see Builds"));
+            text(px + 64, ly, F_SMALL, q->name, U_TEXT, pw - 120 - text_w(F_TINY, t));
+            text_right(px + pw - 30, ly + 4, F_TINY, t, c);
+            ly += lh;
+        }
+    }
+    // ---- the buttons: pause or continue, skip this game, finish the queue
+    int gw3 = (pw - 32) / 3;
+    const char *lb[3] = {qstopped || qpaused ? L("Continuar", "Continue") : L("Pausar", "Pause"), L("Pular este jogo", "Skip this game"), L("Finalizar fila", "Finish the queue")};
+    int ids[3] = {IP_GO, IP_SKIP, IP_STOP};
+    for (int k = 0; k < 3; k++) {
+        int on = inst_focus == 1 && inst_panel == ids[k], ok = inst_panel_ok(ids[k]), bx = px + k * (gw3 + 16);
+        rrect(bx, btn_y, gw3, bh, 36, on ? (ids[k] == IP_STOP ? U_BAD : U_SEL) : U_CARD2);
+        text_center(bx + gw3 / 2, btn_y + 20, F_SMALL, lb[k], ok ? U_TEXT : U_FAINT);
+    }
 }
 static void scr_install(void) {
     fill(0, 0, DW, DH, U_BG);
@@ -1107,7 +1276,9 @@ static void scr_install(void) {
         int th = vis * rh - 12, bh = th * vis / n, by = y + (th - bh) * top / (n - vis);
         rrect(x + w + 12, y, 6, th, 3, U_CARD); rrect(x + w + 12, by, 6, bh, 3, U_DIM);
     }
-    // right: the details
+    // right: the details (the new panel while a queue runs: inst_draw_run)
+    if (inst_ui && (bld.active || qactive)) inst_draw_run(x + w + 40, DW - 70 - (x + w + 40));
+    else {
     int px = x + w + 40, pw = DW - 70 - px, py = 124, ph = 520;
     rrect(px, py, pw, ph, 24, U_CARD);
     if (inst_cur >= 0) {
@@ -1197,6 +1368,7 @@ static void scr_install(void) {
         rrect(px + bw + 16, by, bw, bh, 36, on1 ? U_BAD : U_CARD2);
         text_center(px + bw + 16 + bw / 2, by + 18, F_ROW, L("Finalizar fila", "Finish the queue"), U_TEXT);
     }
+    }
     if (inst_focus == 0) {
         const det_t *d = inst_cur >= 0 ? &det[inst_cur] : NULL;
         const char *h[] = {"A", d && d->sel ? L("Tirar da fila", "Remove from the queue") : L("Pôr na fila", "Add to the queue"), "X", L("Fila: todos os suportados", "Queue every supported game"),
@@ -1280,6 +1452,10 @@ static void inst_handle(void) {
         case IP_UPD: if (d && !(bld.active && !strcmp(d->app, qapp))) { d->use_upd = !d->use_upd; if (det_ok(d)) d->force = 0; } break;
         case IP_FORCE: if (d) { d->force = !d->force; if (!d->force && d->sel && !det_ok(d) && !(bld.active && !strcmp(d->app, qapp))) { queue_mark(inst_cur, 0); say_warn(L("Saiu da fila: não é suportado", "Left the queue: not supported")); } } break;
         case IP_GO: inst_go(); break;
+        case IP_SKIP: if (bld.active) { char nm[256], q[500]; qapp_name(nm, sizeof nm);
+                          if (queue_left() > 1) snprintf(q, sizeof q, "%s %s? %s", L("Pular", "Skip"), nm, L("A instalação dele é cancelada e a fila continua com o próximo jogo.", "Its install is cancelled and the queue goes on with the next game."));
+                          else snprintf(q, sizeof q, "%s %s?", L("Cancelar a instalação de", "Cancel installing"), nm);
+                          ask(q, queue_skip); } break;
         case IP_STOP: ask(L("Finalizar a fila? A instalação em andamento é cancelada e a fila esvaziada.", "Finish the queue? The install running now is cancelled and the queue emptied."), inst_stop_yes); break;
     }
 }
@@ -1986,7 +2162,7 @@ static void dest_ui_handle(void) {
 // Sub-tabs (L2 / R2; L1 / R1 stay the app's sections): General, Folders, Display, Audio, Controls, System
 enum { S_LANG, S_VIEW, S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_WIN, S_FULL, S_VOL, S_HUD, S_TOOLS, S_LOG, S_WIZ, S_QUIT,
        S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, S_PADMAP, S_UPDATE,
-       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_STYLE, S_N };
+       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_STYLE, S_INSTUI, S_N };
 
 // ---------- Button mapping (Settings › Controls): which physical button presses which Switch button, the host's DM_PAD_MAP (input_linux.c map_load).
 // The physical buttons by position, with an Xbox pad's labels (as Android names them); the default puts the Switch's buttons on the same positions
@@ -2468,7 +2644,7 @@ static const int SC_ITEMS[SC_N][11] = {
     {S_WIN, S_FULL, S_HUD, -1},
     {S_VOL, -1},
     {S_PADMAP, S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, -1},
-    {S_STYLE, S_THEME, S_SCALE, S_VIEW, S_LANG, S_UPDATE, S_WIZ, S_QUIT, -1},
+    {S_STYLE, S_THEME, S_SCALE, S_INSTUI, S_VIEW, S_LANG, S_UPDATE, S_WIZ, S_QUIT, -1},
 };
 static void area_icon(int a, int cx, int cy, SDL_Color c);   // the game page's (further down)
 static int set_cat;
@@ -2495,6 +2671,7 @@ static const char *set_help(int i) {
         case S_WIZ: return L("Refaz a configuração inicial: pastas, chaves, controle.", "Runs the first-time setup again: folders, keys, controller.");
         case S_QUIT: return L("Fecha o Peanuts.", "Closes Peanuts.");
         case S_STEAMALL: return L("Põe todos os jogos na Steam como atalho. Os que já estão lá ficam como estão.", "Adds every game to Steam as a shortcut. The ones already there stay as they are.");
+        case S_INSTUI: return L("Durante a instalação, a lateral da aba Instalar mostra o jogo instalando agora, as etapas, o que vem a seguir e o que terminou. Clássico: o painel anterior.", "While installing, the Install page's side shows the game installing now, its steps, what comes next and what finished. Classic: the previous panel.");
         case S_AUTOSAVE: return L("Guarda uma cópia do save ao fechar cada jogo (as 5 últimas ficam).", "Keeps a copy of the save each time a game closes (the last 5 stay).");
         case S_GAMES: return L("Onde estão os seus .nsp / .xci. As subpastas também são lidas.", "Where your .nsp / .xci are. Subfolders are read too.");
         case S_ADDONS: return L("Updates e DLCs, se estiverem em outra pasta.", "Updates and DLC, when they are in another folder.");
@@ -2566,6 +2743,7 @@ static void scr_settings(void) {
             case S_ORDER: lab = L("Ordem da biblioteca", "Library order"); val = order_name(lib_order); break;
             case S_STEAMALL: { int have = 0, m = steam_todo(&have); lab = L("Todos os jogos na Steam", "Every game in Steam");
                 snprintf(v, sizeof v, m ? L("%d para adicionar", "%d to add") : L("Todos já estão lá", "All there already"), m); val = v; vc = m ? U_ACC : U_OK; break; }
+            case S_INSTUI: lab = L("Painel de instalação", "Install panel"); val = inst_ui ? L("Novo", "New") : L("Clássico", "Classic"); vc = U_ACC; break;
             case S_AUTOSAVE: lab = L("Cópias automáticas do save", "Automatic save copies"); val = auto_saves ? L("Sim", "On") : L("Não", "Off"); if (auto_saves) vc = U_OK; break;
             case S_SPACE: lab = L("Espaço usado", "Space used"); space_text(v, sizeof v); val = v; break;
             case S_GAMES: lab = L("Pasta dos jogos", "Games folder"); val = games_dir; break;
@@ -2642,6 +2820,7 @@ static void settings_handle(void) {
         case S_ORDER: if (d || a) { lib_order = (lib_order + (d < 0 ? 3 : 1)) % 4; save_config(); scan_library(); cache_clear(); } break;
         case S_STEAMALL: if (a) steam_all(); break;
         case S_AUTOSAVE: if (d || a) { auto_saves = !auto_saves; save_config(); } break;
+        case S_INSTUI: if (d || a) { inst_ui = !inst_ui; save_config(); } break;
         case S_VIEW: if (d || a) { if (ui_style) lib_view = (lib_view + (d < 0 ? HV_N - 1 : 1)) % HV_N; else lib_view_r = (lib_view_r + (d < 0 ? 2 : 1)) % 3; save_config(); cache_clear(); } break;
         case S_WIN: if (d || a) { def_window = (def_window + (d < 0 ? NWINDOWS - 1 : 1)) % NWINDOWS; save_config(); } break;
         case S_FULL: if (d || a) { def_fullscreen = !def_fullscreen; save_config(); } break;
@@ -3601,18 +3780,31 @@ static void r_header(int section) {
     }
     glyph(x + 6, 52, "RB");
     if (bld.active) {
-        char s[120]; snprintf(s, sizeof s, "%s %d%%", L("Instalando", "Installing"), prog.pct > 0 ? prog.pct : 0);
-        int w = text_w(F_SMALL, s) + 60;
+        // the pill: the game and its step (new panel) or "Installing 63%"; beside it, Select blanks the screen. They fit in the room the tabs leave:
+        // first the button loses its words, then the game's name shortens, then it goes
+        int room = DW - 70 - (x + 76), pct = prog.pct > 0 ? prog.pct : 0, show_bl = 1, w = 0, bw = 0;
+        const char *bl = L("Apagar tela", "Screen off");
+        char nm[256] = "", s[300]; if (inst_ui) qapp_name(nm, sizeof nm);
+        int cut = (int)strlen(nm);
+        for (;;) {
+            if (nm[0]) snprintf(s, sizeof s, "%s  ·  %s %d%%", nm, seg_label(prog.seg), pct);
+            else snprintf(s, sizeof s, "%s %d%%", inst_ui ? seg_label(prog.seg) : L("Instalando", "Installing"), pct);
+            w = text_w(F_SMALL, s) + 60;
+            bw = text_w(F_TINY, "Select") + 26 + (show_bl ? text_w(F_SMALL, bl) + 46 : 34);
+            if (w + 14 + bw <= room) break;
+            if (show_bl) { show_bl = 0; continue; }
+            if (nm[0] && cut > 10) { cut -= 3; while (cut > 0 && ((unsigned char)nm[cut] & 0xC0) == 0x80) cut--; snprintf(nm + cut, sizeof nm - cut, "…"); continue; }
+            if (nm[0]) { nm[0] = 0; continue; }
+            break;
+        }
         rrect(DW - 70 - w, 32, w, 42, 21, (SDL_Color){30, 60, 110, 255});
         circle(DW - 70 - w + 22, 53, 6, U_ACC);
         text(DW - 70 - w + 38, 40, F_SMALL, s, U_TEXT, 0);
-        fill(DW - 70 - w + 18, 70, (int)((w - 36) * (prog.pct > 0 ? prog.pct : 0) / 100.0), 3, U_ACC);
-        // beside it: blank the screen while it installs (Select)
-        const char *bl = L("Apagar tela", "Screen off");
-        int bw = text_w(F_SMALL, bl) + text_w(F_TINY, "Select") + 26 + 46, bx = DW - 70 - w - 14 - bw;
+        fill(DW - 70 - w + 18, 70, (int)((w - 36) * pct / 100.0), 3, U_ACC);
+        int bx = DW - 70 - w - 14 - bw;
         rrect(bx, 32, bw, 42, 21, U_CARD2);
         int gx = bx + 12; gx += glyph(gx, 53, "Select") + 10;
-        text(gx, 40, F_SMALL, bl, U_TEXT, 0);
+        if (show_bl) text(gx, 40, F_SMALL, bl, U_TEXT, 0);
     }
 }
 static void add_tile(int x, int y, int w, int h, int selected) {

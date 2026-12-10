@@ -398,6 +398,7 @@ static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
 static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
 static int ui_style, lib_view_r;   // Settings › App › Interface: 0 Peanuts Linux, 1 Peanuts Android; the Linux library's view (0 carousel, 1 grid, 2 list)
+static int inst_ui = 1;   // Settings: the install page's right side while a queue runs (1 the new one: the game installing now, its steps, what comes next and what is done; 0 the classic one)
 static int ui_theme, lib_order, auto_saves = 1;   // Settings: the theme (ui.c THEMES); the library order (0 name, 1 last played, 2 most played, 3 last installed); a copy of the save after each run
 static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
 
@@ -926,6 +927,7 @@ static void load_config(void) {
         else if (!strcmp(line, "order")) { lib_order = atoi(v); if (lib_order < 0 || lib_order > 3) lib_order = 0; }
         else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale >= 0 && ui_scale <= 2) ui_scale = ui_scale == 0 ? 90 : ui_scale == 2 ? 115 : 100; if (ui_scale < 80 || ui_scale > 150) ui_scale = 100; }
         else if (!strcmp(line, "auto_saves")) auto_saves = atoi(v) != 0;
+        else if (!strcmp(line, "inst_ui")) inst_ui = atoi(v) != 0;
         else if (!strcmp(line, "rumble")) ctl_rumble = atoi(v) != 0;
         else if (!strcmp(line, "rumble_gain")) { ctl_rumble_gain = atoi(v); if (ctl_rumble_gain < 25) ctl_rumble_gain = 25; if (ctl_rumble_gain > 200) ctl_rumble_gain = 200; }
         else if (!strcmp(line, "motion")) ctl_motion = atoi(v) != 0;
@@ -976,7 +978,7 @@ static void save_config(void) {
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
             keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
             ui_lang ? "en" : "pt", lib_view, wizard_done);
-    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nstyle=%d\nrview=%d\n", lib_order, ui_scale, auto_saves, ui_theme, ui_style, lib_view_r);
+    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nstyle=%d\nrview=%d\ninst_ui=%d\n", lib_order, ui_scale, auto_saves, ui_theme, ui_style, lib_view_r, inst_ui);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
     fclose(f);
@@ -2312,6 +2314,7 @@ static void shot_setup(const char *name) {
         if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % 4;
         if (getenv("NXB_IFOCUS")) inst_focus = atoi(getenv("NXB_IFOCUS"));
         if (getenv("NXB_IPANEL")) inst_panel = atoi(getenv("NXB_IPANEL"));
+        if (getenv("NXB_INSTUI")) inst_ui = atoi(getenv("NXB_INSTUI"));
         if (getenv("NXB_IQ")) { char q[200]; snprintf(q, sizeof q, "%s", getenv("NXB_IQ")); for (char *sv = NULL, *t = strtok_r(q, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) queue_mark(atoi(t), 1); }
         return;
     }
@@ -2320,6 +2323,9 @@ static void shot_setup(const char *name) {
         queue_mark(1, 1); queue_mark(3, 1); queue_mark(2, 1);
         snprintf(qapp, sizeof qapp, "%s", det[1].app);
         prog_start(sdl.GetTicks()); prog_seg(SEG_SHADERS, 0.4, "traduzindo os shaders  ·  11200 / 27984"); prog.eta_sec = 1500;
+        if (getenv("NXB_INSTUI")) inst_ui = atoi(getenv("NXB_INSTUI"));
+        if (getenv("NXB_ISEL")) inst_sel = atoi(getenv("NXB_ISEL"));
+        shot_done_demo();
         return;
     }
     if (!strcmp(name, "game") && ngames) {   // NXB_GAME: the game; NXB_AREA: the area open; NXB_ROW: its row; NXB_PLAY: the focus on Play
