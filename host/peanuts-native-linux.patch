@@ -982,7 +982,7 @@ index 00000000..fd47a60a
 +0x00010038
 +};
 diff --git a/dm/gfx/vk_android/vka.h b/dm/gfx/vk_android/vka.h
-index 52212eb6..4d898452 100644
+index 52212eb6..02e1e6e0 100644
 --- a/dm/gfx/vk_android/vka.h
 +++ b/dm/gfx/vk_android/vka.h
 @@ -5,6 +5,13 @@
@@ -1028,6 +1028,14 @@ index 52212eb6..4d898452 100644
  int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);   // a scaled copy, sRGB-encoded with enc
  int vka_dlss_ready(void);   // the stand-in's pipelines are made (vka_dlss_scale can run)
  // The control line "screenshot" (vka_ctl.c): the present copies the window texture's crop into its command buffer, then hands the texels to the PNG writer once that submission is done
+@@ -578,6 +589,7 @@ unsigned vka_shader_imgdecl_count(void);   // PEANUTS: shaders made so far that
+ unsigned vka_draw_imgdecl_fallbacks(void);   // PEANUTS: shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)
+ int vka_shader_memu_key(uint64_t key);      // key is no library entry but a task / mesh shader's compute form or vertex shader (vka_memu.h VKA_MEMU_KEY_*: a run through compute)
+ uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn);   // a task / mesh shader's words for its compute form (vka_memu.c), malloc'd
++vka_shader *vka_motion_shader(uint64_t key);   // PEANUTS: TotK motion library (DM_VK_MOTION_LIB): key's vertex shader with last frame's position, NULL = none
+ vka_shader *vka_shader_by_key(uint64_t key);   // the game library's shader of key (the library loaded first if needed); NULL = not there or refused
+ VkShaderModule vka_shader_module(vka_shader *s, int variant);
+ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map);   // a pixel shader with its inputs moved / made constant for another mesh module (vka_spv_input_remap), NULL = refused
 diff --git a/dm/gfx/vk_android/vka_capture.c b/dm/gfx/vk_android/vka_capture.c
 index b590769d..f3d44afa 100644
 --- a/dm/gfx/vk_android/vka_capture.c
@@ -1042,7 +1050,7 @@ index b590769d..f3d44afa 100644
  #include "../nvn/nvn_hmap.h"
  #include "../../host/plat/plat.h"
 diff --git a/dm/gfx/vk_android/vka_ctl.c b/dm/gfx/vk_android/vka_ctl.c
-index 10e907bb..74762fe0 100644
+index 10e907bb..8a0f7ef7 100644
 --- a/dm/gfx/vk_android/vka_ctl.c
 +++ b/dm/gfx/vk_android/vka_ctl.c
 @@ -8,7 +8,7 @@
@@ -1059,7 +1067,7 @@ index 10e907bb..74762fe0 100644
  static const char *const g_live[] = {"DM_VK_TABLE_PREMAKE", /* PEANUTS: a table's first textures made at the draw (vka_draw.c make_images) */ "DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
                                       "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_DS_PASS" /* PEANUTS(upstream-candidate) */, "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
 -                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
-+                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS_SHARP", "DM_VK_FSR4_JX", "DM_VK_FSR4_JY", "DM_VK_FSR4_MV", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
++                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS_SHARP", "DM_VK_FSR4_JX", "DM_VK_FSR4_JY", "DM_VK_FSR4_MV", "DM_VK_TOTK_MOTION_LOG", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
                                       "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
                                       "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* PEANUTS: the CRT filter (vka_present.c crt_copy) */
                                       "DM_VK_PRESENT_SGSR", /* PEANUTS: SGSR 1 as the present's scaling step (vka_present.c sgsr_copy) */ NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth)
@@ -1377,7 +1385,7 @@ index 31f7af0b..034c5242 100644
 +// PEANUTS end
  #endif
 diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
-index c861ddf0..11e6ac85 100644
+index c861ddf0..b06dbea4 100644
 --- a/dm/gfx/vk_android/vka_draw.c
 +++ b/dm/gfx/vk_android/vka_draw.c
 @@ -5,7 +5,7 @@
@@ -1414,7 +1422,7 @@ index c861ddf0..11e6ac85 100644
      g_rtl_pass = rtl_size(w, h); g_rtl_d = 0;
      if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the pass's targets
          char b[600]; size_t bn = 0;
-@@ -1008,6 +1010,154 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
+@@ -1008,6 +1010,168 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
  }
  // PEANUTS end
  int vka_cpu_read(uint64_t addr, void *out, size_t n) { return cpu_read(addr, out, n); }
@@ -1534,6 +1542,20 @@ index c861ddf0..11e6ac85 100644
 +    if (!tku_on()) return 0;
 +    tku_frame();
 +    if (TK.st == 1 && !TK.cur_ok) tku_capture(d);
++    if (TK.st == 1 && VKA_ENV("DM_VK_TOTK_MOTION_LOG", 0)) {   // phase 3 (diagnostic, live): a G-buffer draw's vertex shader and its motion variant
++        static uint64_t seen[64]; static int ns, nlog;
++        uint64_t k = key_of(d->bst[0], 0);
++        int i = 0; while (i < ns && seen[i] != k) i++;
++        if (k && i == ns && ns < 64 && nlog < 64) {
++            seen[ns++] = k; nlog++;
++            vka_shader *m = vka_motion_shader(k);
++            char b[300]; size_t o = 0; b[0] = 0;
++            for (unsigned j = 0; m && m->e && j < m->e->bind_count && o < sizeof b - 24; j++)
++                if (m->b[j].kind == DMSH_VK_KIND_DRVCB && m->b[j].reg >= 35) o += (size_t)snprintf(b + o, sizeof b - o, " c%d<-last c%d", m->b[j].reg, m->b[j].reg - 32);
++            VLOG("totk motion: vertex %016llx: variant %s, bindings %u (base %u):%s", (unsigned long long)k, m ? "found" : "none", m && m->e ? m->e->bind_count : 0,
++                 d->bst[0] && vka_shader_by_key(k) && vka_shader_by_key(k)->e ? vka_shader_by_key(k)->e->bind_count : 0, b);
++        }
++    }
 +    if (TK.st < 2 || TK.scaled || !TK.have_tex || !has_rt || !rt || rt->n < 1 || !rt->color[0] || (dw ? dw->ind : di->ind) || (dw ? dw->count : di->count) != 3 || (dw ? dw->instances : di->instances) > 1) return 0;   // (an indexed triangle in 1.4.3)
 +    const tex_t *ot = rt->color[0];
 +    if (ot->d.format != NVN_FORMAT_R11G11B10F || ot->d.width <= TK.sw || ot->d.height <= TK.sh) return 0;
@@ -1569,7 +1591,7 @@ index c861ddf0..11e6ac85 100644
  // DM_VK_TEX_STATS_TABLE (vka_nanscan.c has the format): the bindless textures a draw reads through a record table of handles in a storage buffer, added to ims / bs / ts
  // (m used of cap); returns the new count. Words are read as the CPU sees them now (the records are the CPU's). Every texture is scanned once a frame (the draw's own inputs too)
  static const vka_res *res_buf(const vka_res *r, int n, int binding) { for (int i = 0; i < n; i++) if (r[i].what == VKA_R_BUF && r[i].binding == binding) return &r[i]; return NULL; }
-@@ -2944,6 +3094,7 @@ static void rd_run(const vka_dstate *d) {
+@@ -2944,6 +3108,7 @@ static void rd_run(const vka_dstate *d) {
  static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
      if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
      if (!(dw ? dw->ind : di->ind) && (dw ? dw->count : di->count) <= 0) return;   // PEANUTS: bounded draw ranges
@@ -1577,7 +1599,7 @@ index c861ddf0..11e6ac85 100644
      if (di && (unsigned)di->itype > NVN_INDEX_TYPE_UNSIGNED_INT) SKIP("unknown index type %d: skipped", di->itype);
      if (RUN.open && RUN.fast && di && !dw && g_inst_on && inst_fast(d, rt, has_rt, sc, has_sc, di)) {   // DM_VK_INSTANCE: the run's next object, no walk
          if (VKA_ENV("DM_VK_SHADER_STATS", 0) && g_ss_last >= 0) { ss_ent *e = &g_ss[g_ss_last]; e->draws++; e->joined++; e->inst++; e->verts += di->count > 0 ? di->count : 0; ss_tick(); }
-@@ -3421,6 +3572,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
+@@ -3421,6 +3586,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
               "alpha func %u; vp %g,%g %gx%g %g-%g sc %d,%d %ux%u;%s", g_rtl_d++, mesh ? "mesh" : "vertex", (unsigned long long)(mesh ? (sh[7] ? sh[7]->key : 0) : sh[0] ? sh[0]->key : 0),
               (unsigned long long)(sh[1] ? sh[1]->key : 0), prim, cnt, ins, (unsigned long long)ind, DY.cull, d->poly.cull, DY.ff, d->poly.front, DY.dt, DY.dw, DY.dc, k.depth_clamp, DY.stt, DY.rd,
               k.alpha_func, DY.vp.x, DY.vp.y, DY.vp.width, DY.vp.height, DY.vp.minDepth, DY.vp.maxDepth, DY.sc.offset.x, DY.sc.offset.y, DY.sc.extent.width, DY.sc.extent.height, cm);
@@ -2004,7 +2026,7 @@ index 6866b1e6..0ec6d397 100644
  #include "vk_android.h"
  #include "vka_selftest_spv.h"
 diff --git a/dm/gfx/vk_android/vka_shader.c b/dm/gfx/vk_android/vka_shader.c
-index 3fbe7323..6c0ca83b 100644
+index 3fbe7323..1d227485 100644
 --- a/dm/gfx/vk_android/vka_shader.c
 +++ b/dm/gfx/vk_android/vka_shader.c
 @@ -4,7 +4,7 @@
@@ -2016,6 +2038,30 @@ index 3fbe7323..6c0ca83b 100644
  #include "vka.h"
  #include "vka_memu_spv.h"
  #include "../nvn/nvn_mtl.h"
+@@ -937,6 +937,23 @@ int vka_shader_lib_stage_keys(int stage, uint64_t *out, int max) {
+     pthread_mutex_unlock(&g_mu);
+     return ok ? n : -1;
+ }
++// PEANUTS begin: TotK temporal upscaler, phase 3 (docs/totk-upscale.md in peanuts-native-arm): the motion library, DM_VK_MOTION_LIB=<dmsh_vk.lib>. Every vertex shader of
++// the game translated again with last frame's position (the separate translator's MotionPrevious): the same key, its own bindings, last frame's banks as driver segments
++// c35..c48 (bank + 32). Made by another translator, so its versions are not this host's: opened without the version checks, the game only
++static vka_shlib g_motlib; static int g_motlib_state;
++vka_shader *vka_motion_shader(uint64_t key) {
++    if (!g_motlib_state) {
++        pthread_mutex_lock(&g_mu);
++        if (!g_motlib_state) {
++            const char *p = getenv("DM_VK_MOTION_LIB"); char err[256] = "";
++            if (p && *p && vka_shlib_open(&g_motlib, p, NULL, NULL, DM_GAME_ID, NULL, err, sizeof err)) { g_motlib_state = 1; VLOG("motion library %s: %u shaders", p, g_motlib.h->entry_count); }
++            else { g_motlib_state = -1; if (p && *p) VRED("motion library %s refused: %s", p, err); }
++        }
++        pthread_mutex_unlock(&g_mu);
++    }
++    return g_motlib_state > 0 && vka_shlib_find(&g_motlib, key) ? vka_shader_make(&g_motlib, key) : NULL;
++}
++// PEANUTS end
+ int vka_shader_lib_has(uint64_t key) { pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu); const vka_shlib *L; return ok && lib_find(key, &L) != NULL; }   // PEANUTS: lib_find
+ int vka_shader_memu_key(uint64_t key) {
+     pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu);
 diff --git a/dm/gfx/vk_android/vka_sparse.c b/dm/gfx/vk_android/vka_sparse.c
 index edeb6872..71184671 100644
 --- a/dm/gfx/vk_android/vka_sparse.c

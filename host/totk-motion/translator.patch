@@ -6,7 +6,7 @@
          public int QueryHostComputeSharedMemoryMax() => _job["shared_max"] is JsonNode sm ? (int)sm : 0;
 +        // Peanuts (TotK motion, docs/totk-upscale.md in peanuts-native-arm): a vertex job's "motion_prev": true asks for last frame's position too (Ryujinx Transforms/MotionPrevious.cs):
 +        // the user output it went to and the banks it depends on go to the res.json's "motion_prev" ({"location", "banks"}; location -1: none written)
-+        public bool QueryMotionPrevious() => _job["motion_prev"] is JsonNode mp && (bool)mp;
++        public bool QueryMotionPrevious() => (_job["motion_prev"] is JsonNode mp && (bool)mp) || (Environment.GetEnvironmentVariable("DMSH_XLATE_MOTION_ALL") == "1" && (string)_job["stage"] == "vs");   // the TotK motion library: every vertex job
 +        public (int Location, int Banks)? MotionPrev;
 +        public void ReportMotionPrevious(int location, int banks) => MotionPrev = (location, banks);
          public (int Slice, int Workgroup)? SharedSpill;   // the res.json's "shared_spill": {"bytes": a workgroup's slice, "workgroup": bytes left in workgroup memory}
