@@ -15,6 +15,8 @@ rm -rf "$STAGE/complete"; mkdir -p "$A/usr/bin" "$A/usr/lib" "$A/usr/share"
 cp "$A_SRC/builder/nxb" "$A/usr/bin/nxb"
 copy_sdl "$A/usr/lib"
 cp "$PKG" "$A/usr/share/peanuts-tools.tar.zst"
+# the Lexend font inside nxb (builder/ui_font.h) goes with its licence
+mkdir -p "$A/usr/share/doc/peanuts-native" && cp "$A_SRC/builder/LEXEND-OFL.txt" "$A/usr/share/doc/peanuts-native/"
 
 cat > "$A/AppRun" <<'EOF'
 #!/bin/sh
