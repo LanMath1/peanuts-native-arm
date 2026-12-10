@@ -1,6 +1,6 @@
 # Temporal upscaling for Tears of the Kingdom (design study)
 
-Branch `totk-upscale`. Status: **study, nothing implemented yet.**
+Branch `totk-upscale`. Status: **study; the frame checked on the Odin 2 (below). Nothing of the upscaling implemented yet.**
 
 Goal: give *The Legend of Zelda: Tears of the Kingdom* 1.4.3 (`0100F2C0115B6000`, v720896) the temporal upscalers the host
 already runs for Switch 2 games with DLSS (GSR 2, FSR 3.1, FSR 1 with the jitter taken out), and later FSR 4 on the Hexagon
@@ -45,6 +45,33 @@ Each phase ends playable and switchable off (`DM_TOTK_TAA=0`, default off until 
 2. **Camera motion and GSR 2.** Camera motion vectors from depth and c4 (this and last frame's view-projection); a motion debug view (as `dlaa_mvdebug`); build the `p_dlss` at the scene's end and run GSR 2 / FSR 3.1 / FSR 1 through `dlss_eval`'s path at `DM_RENDER_SCALE=0.5`–`0.75`. Acceptance: still and panning views are steady and sharp; Link, whom the camera follows, smears (no object motion yet) — the known limit of this phase.
 3. **Object motion.** Port translator patch 0015 into `dmsh_xlate` (pack format and build), the uniform snapshot and the previous-copy pick (`vk_mvprev.c`), and the second draw of moving objects. Acceptance: Link and enemies without trails; replay-thread cost measured on the Odin 2.
 4. **FSR 4 on the NPU** (Odin 3, Vela). Vela's provider for aarch64, fed from the same inputs, the network on the NPU. Licence decision before this phase.
+
+## The frame in Peanuts' replay (Odin 2, 2026-12-10)
+
+Checked on the Odin 2 (Turnip, Adreno 740) with update 1.4.3 at 30 fps, on the Great Sky Island (Link running in grass, the
+screenshot taken through `DM_CTL shot`). The scene is **1600x896** there (the window 1600x900). The passes of that size in one
+frame, from `DM_VK_RT_LOG=1600x896` turned on live (`DM_CTL env`, which now reaches the replay on Linux too), frame 2252:
+
+| Passes | Targets (VkFormat) | Draws | What it is (the recomp's names) |
+|---|---|---|---|
+| 0–22, 24–35 | c0 RGBA8 (37), c1 RGBA8 sRGB (43), c3 RGBA8 (37), **c5 B10G11R11 float (122)**, depth **D32 float (126)**; from pass 24 also c7 R32 float (100) | about 3,000 (the replay splits the pass every 150 draws) | the **G-buffer**, with the **light target** (c5) among its targets and the scene depth |
+| 23 | c0 R32 float (100) alone | 1 | a full-screen pass into the R32F target that joins the G-buffer as c7 |
+| 36–37 | c0 = the light target, depth **D16 (124)** | 12 | the **lighting**, with its D16 depth (`light_z`) |
+| 38–42 | c0 = the light target, the scene depth (39: no depth) | 63 | after the lighting: the transparents, fog and particles; the first of them is the recomp's **effects point** |
+| 43 | c0 another B10G11R11 target (serial 5560), the scene depth | 1 | a full-screen pass (to be identified: the copy of the scene) |
+| 44 | c0 = the light target, no depth | 1 | a full-screen pass (to be identified) |
+
+So the shape the recomp recognises is there in Peanuts' replay: the same light target format at the scene size, the D32 scene
+depth, the D16 lighting depth, the lighting then the effects into the light target. Phase 1's recognition can key on it: the
+first pass with a B10G11R11 colour target and the D32 depth at the scene size arms the frame; the first pass into the light
+target with the scene depth after a D16 pass is the effects point.
+
+Still to find in phase 1: where the game scales the scene to the window (not in passes of the scene size; with
+`DM_RENDER_SCALE` below 1 it is the pass the upscaler replaces), the c4 camera block's layout on 1.4.3, and passes 43–44.
+
+How to repeat: the TotK folder's `game.env` gets `DM_CTL='<folder>/ctl.txt'`; with the game in the world, append to that file
+`env DM_VK_RT_LOG_LINES=200000`, `env DM_VK_RT_LOG=1600x896`, then after a second `env DM_VK_RT_LOG=`; the lines are in
+`logs/last-run.log` (`rt log pass`, `rt log draw`). `shot <path>` takes a screenshot.
 
 ## Risks and open questions
 
