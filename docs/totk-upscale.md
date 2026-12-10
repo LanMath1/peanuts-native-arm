@@ -111,6 +111,25 @@ How to repeat: the TotK folder's `game.env` gets `DM_CTL='<folder>/ctl.txt'`; wi
   at 0,0), GSR2 to 1920x1080 every frame, the picture whole and in place; GPU about 22 ms a frame at 0.67 (30 fps).
 - Still to check: the GPU cost against the bilinear scaler at the same scale, and FSR 3.1 (mode 4 is not wired for TotK yet).
 
+### FSR 4 on the NPU through Vela (Odin 3, 2026-12-10)
+
+- `DM_VK_TOTK_MODE=5` (the menu's "FSR 4 (Vela, NPU)"): AMD FSR 4.1.1 through an FFX API provider loaded at run time,
+  `DM_VK_FSR4_LIB=<path>/amd_fidelityfx_upscaler_vk.so` (Vela's provider, GPL-3.0, not shipped: the user's own Vela install; only
+  the API's MIT headers are in the tree, `dm/gfx/vk_android/ffx/`). With `VELA_NPU=1` and Vela's `VK_LAYER_VELA_npu` + `fsr4npud`
+  the network runs on the Hexagon NPU; `FSR4_VK_ASSET_ROOT` names the FSR 4.1.1 assets.
+- What it took in the replay (vka_dlss.c `f4_*`, vka_dev.c):
+  - the device is made through the provider's negotiation (`ffxQuery` VK prepare device: descriptor buffers and the rest of its
+    contract); feature structures it does not know (the replay's feedback-loop dynamic state and three others) are taken out for
+    the negotiation and put back after it;
+  - inputs in SHADER_READ_ONLY_OPTIMAL (COMPUTE_READ) around the dispatch, the depth reversed in R32F, the motion in R16G16F, the
+    output into an RGBA16F work image blitted to the game's target; HDR + auto exposure; near / far / fov from the projection;
+  - the provider records with the driver's own entry points: `vka_enc_sync()` first, so the encoder thread's queued calls land
+    before it and no two threads record into the command buffer at once (without it the GPU hung on the second frame);
+  - a frame the provider refuses goes to GSR2; a context it refuses turns FSR 4 off for the run (GSR2).
+- Checked on the AYN Odin 3 (armadaOS, Adreno 830, Vela 0.23.1 provider with its NPU layer build 26): render 1072x600 to
+  1920x1080, `Vela NPU: on`, HTP about 3.9 ms a frame, 0 fallbacks, 0 timeouts over 2,400 frames, 30 fps with the GPU about
+  23 ms a frame. On the GPU alone (`VELA_NPU=0`) it runs too (800x448, GPU about 20 ms a frame).
+
 ### Phase 3 progress
 
 - The translator transform (the recomp's patch 0015, `MotionPrevious.cs`) is ported: `host/totk-motion/translator.patch`

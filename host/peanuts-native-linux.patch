@@ -127,9 +127,612 @@ index c5fed3b4..d95c1f63 100644
      if (CB(c)->tex_base || CB(c)->samp_base) ONCE_LOG("[RED] deferred-bound handles are read only at replay: the numbering base of this command buffer's bound descriptor pools is not added (pools %d / %d)", CB(c)->tex_base, CB(c)->samp_base);
  #endif
  }
+diff --git a/dm/gfx/vk_android/ffx/README.txt b/dm/gfx/vk_android/ffx/README.txt
+new file mode 100644
+index 00000000..c3af9dc6
+--- /dev/null
++++ b/dm/gfx/vk_android/ffx/README.txt
+@@ -0,0 +1,3 @@
++AMD FidelityFX SDK API headers (MIT, notice at the top of each file), unchanged, from the copy in Vela's provider
++(github.com/zrprod9-cmyk/vela provider/fsr4vk/amd-fidelityfx-sdk). Used by vka_dlss.c for FSR 4 through a provider library loaded at run time
++(DM_VK_FSR4_LIB: Vela's amd_fidelityfx_upscaler_vk.so, not shipped).
+diff --git a/dm/gfx/vk_android/ffx/api/include/ffx_api.h b/dm/gfx/vk_android/ffx/api/include/ffx_api.h
+new file mode 100644
+index 00000000..96a6213b
+--- /dev/null
++++ b/dm/gfx/vk_android/ffx/api/include/ffx_api.h
+@@ -0,0 +1,160 @@
++// This file is part of the FidelityFX SDK.
++//
++// Copyright (C) 2025 Advanced Micro Devices, Inc.
++// 
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files(the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and /or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions :
++//
++// The above copyright notice and this permission notice shall be included in
++// all copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++// THE SOFTWARE.
++
++#pragma once
++
++#if defined(__cplusplus)
++extern "C" {
++#endif  // #if defined(__cplusplus)
++
++#define FFX_API_ENTRY __declspec(dllexport)
++
++#include <stdint.h>
++
++enum FfxApiReturnCodes
++{
++    FFX_API_RETURN_OK                     = 0, ///< The oparation was successful.
++    FFX_API_RETURN_ERROR                  = 1, ///< An error occurred that is not further specified.
++    FFX_API_RETURN_ERROR_UNKNOWN_DESCTYPE = 2, ///< The structure type given was not recognized for the function or context with which it was used. This is likely a programming error.
++    FFX_API_RETURN_ERROR_RUNTIME_ERROR    = 3, ///< The underlying runtime (e.g. D3D12, Vulkan) or effect returned an error code.
++    FFX_API_RETURN_NO_PROVIDER            = 4, ///< No provider was found for the given structure type. This is likely a programming error.
++    FFX_API_RETURN_ERROR_MEMORY           = 5, ///< A memory allocation failed.
++    FFX_API_RETURN_ERROR_PARAMETER        = 6, ///< A parameter was invalid, e.g. a null pointer, empty resource or out-of-bounds enum value.
++    FFX_API_RETURN_PROVIDER_NO_SUPPORT_NEW_DESCTYPE = 7, ///< The structure type given is new and not supported in the old provider. This is likely fixed with driver upgrade or effect DLL upgrade.
++};
++
++typedef void* ffxContext;
++typedef uint32_t ffxReturnCode_t;
++
++#define FFX_API_EFFECT_MASK 0xffff0000u
++#define FFX_API_EFFECT_ID_GENERAL 0x00000000u
++
++// Base Descriptor types
++typedef uint64_t ffxStructType_t;
++typedef struct ffxApiHeader
++{
++    ffxStructType_t      type;  ///< The structure type. Must always be set to the corresponding value for any structure (found nearby with a similar name).
++    struct ffxApiHeader* pNext; ///< Pointer to next structure, used for optional parameters and extensions. Can be null.
++} ffxApiHeader;
++
++typedef ffxApiHeader ffxCreateContextDescHeader;
++typedef ffxApiHeader ffxConfigureDescHeader;
++typedef ffxApiHeader ffxQueryDescHeader;
++typedef ffxApiHeader ffxDispatchDescHeader;
++
++// Extensions for global debug
++#define FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_SILENCE  0x0000000u
++#define FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_ERRORS   0x0000001u
++#define FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_WARNINGS 0x0000002u
++#define FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE  0xfffffffu
++
++enum FfxApiMsgType
++{
++    FFX_API_MESSAGE_TYPE_ERROR   = 0,
++    FFX_API_MESSAGE_TYPE_WARNING = 1,
++    FFX_API_MESSAGE_TYPE_COUNT
++};
++
++typedef void (*ffxApiMessage)(uint32_t type, const wchar_t* message);
++
++#define FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1 0x0000001u
++struct ffxConfigureDescGlobalDebug1
++{
++    ffxConfigureDescHeader header;
++    ffxApiMessage          fpMessage;
++    uint32_t               debugLevel;
++};
++
++#define FFX_API_QUERY_DESC_TYPE_GET_VERSIONS 4u
++struct ffxQueryDescGetVersions
++{
++    ffxQueryDescHeader header;
++    uint64_t createDescType;    ///< Create description for the effect whose versions should be enumerated.
++    void* device;               ///< For DX12: pointer to ID3D12Device.
++    uint64_t *outputCount;      ///< Input capacity of id and name arrays. Output number of returned versions. If initially zero, output is number of available versions.
++    uint64_t *versionIds;       ///< Output array of version ids to be used as version overrides. If null, only names and count are returned.
++    const char** versionNames;  ///< Output array of version names for display. If null, only ids and count are returned. If both this and versionIds are null, only count is returned.
++};
++
++#define FFX_API_DESC_TYPE_OVERRIDE_VERSION 5u
++struct ffxOverrideVersion
++{
++    ffxApiHeader header;
++    uint64_t versionId;  ///< Id of version to use. Must be a value returned from a query in ffxQueryDescGetVersions.versionIds array.
++};
++
++#define FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION 6u
++struct ffxQueryGetProviderVersion
++{
++    ffxQueryDescHeader header;
++    uint64_t versionId;      ///< Id of provider being used for queried context. 0 if invalid.
++    const char* versionName; ///< Version name for display. If nullptr, the query was invalid.
++};
++
++// Memory allocation function. Must return a valid pointer to at least size bytes of memory aligned to hold any type.
++// May return null to indicate failure. Standard library malloc fulfills this requirement.
++typedef void* (*ffxAlloc)(void* pUserData, uint64_t size);
++
++// Memory deallocation function. May be called with null pointer as second argument.
++typedef void (*ffxDealloc)(void* pUserData, void* pMem);
++
++typedef struct ffxAllocationCallbacks
++{
++    void* pUserData;
++    ffxAlloc alloc;
++    ffxDealloc dealloc;
++} ffxAllocationCallbacks;
++
++// Creates a FFX object context.
++// Depending on the desc structures provided to this function, the context will be created with the desired version and attributes.
++// Non-zero return indicates error code.
++// Pointers passed in desc must remain live until ffxDestroyContext is called on the context.
++// MemCb may be null; the system allocator (malloc/free) will be used in this case.
++FFX_API_ENTRY ffxReturnCode_t ffxCreateContext(ffxContext* context, ffxCreateContextDescHeader* desc, const ffxAllocationCallbacks* memCb);
++typedef ffxReturnCode_t (*PfnFfxCreateContext)(ffxContext* context, ffxCreateContextDescHeader* desc, const ffxAllocationCallbacks* memCb);
++
++// Destroys an FFX object context.
++// Non-zero return indicates error code.
++// MemCb must be compatible with the callbacks passed into ffxCreateContext.
++FFX_API_ENTRY ffxReturnCode_t ffxDestroyContext(ffxContext* context, const ffxAllocationCallbacks* memCb);
++typedef ffxReturnCode_t (*PfnFfxDestroyContext)(ffxContext* context, const ffxAllocationCallbacks* memCb);
++
++// Configures the provided FFX object context.
++// If context is null, configure operates on any global state.
++// Non-zero return indicates error code.
++FFX_API_ENTRY ffxReturnCode_t ffxConfigure(ffxContext* context, const ffxConfigureDescHeader* desc);
++typedef ffxReturnCode_t (*PfnFfxConfigure)(ffxContext* context, const ffxConfigureDescHeader* desc);
++
++// Queries the provided FFX object context.
++// If context is null, query operates on any global state.
++// Non-zero return indicates error code.
++FFX_API_ENTRY ffxReturnCode_t ffxQuery(ffxContext* context, ffxQueryDescHeader* desc);
++typedef ffxReturnCode_t (*PfnFfxQuery)(ffxContext* context, ffxQueryDescHeader* desc);
++
++// Dispatches work on the given FFX object context defined by the dispatch descriptor.
++// Non-zero return indicates error code.
++FFX_API_ENTRY ffxReturnCode_t ffxDispatch(ffxContext* context, const ffxDispatchDescHeader* desc);
++typedef ffxReturnCode_t (*PfnFfxDispatch)(ffxContext* context, const ffxDispatchDescHeader* desc);
++
++#if defined(__cplusplus)
++}
++#endif  // #if defined(__cplusplus)
+diff --git a/dm/gfx/vk_android/ffx/api/include/ffx_api_types.h b/dm/gfx/vk_android/ffx/api/include/ffx_api_types.h
+new file mode 100644
+index 00000000..847b2a7b
+--- /dev/null
++++ b/dm/gfx/vk_android/ffx/api/include/ffx_api_types.h
+@@ -0,0 +1,198 @@
++// This file is part of the FidelityFX SDK.
++//
++// Copyright (C) 2025 Advanced Micro Devices, Inc.
++// 
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files(the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and /or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions :
++//
++// The above copyright notice and this permission notice shall be included in
++// all copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++// THE SOFTWARE.
++
++#pragma once
++
++#include <stdint.h>
++#include <stdbool.h>
++
++/// An enumeration of surface formats. Needs to match enum FfxApiSurfaceFormat
++enum FfxApiSurfaceFormat
++{
++    FFX_API_SURFACE_FORMAT_UNKNOWN,                     ///< Unknown format
++    FFX_API_SURFACE_FORMAT_R32G32B32A32_TYPELESS,       ///< 32 bit per channel, 4 channel typeless format
++    FFX_API_SURFACE_FORMAT_R32G32B32A32_UINT,           ///< 32 bit per channel, 4 channel uint format
++    FFX_API_SURFACE_FORMAT_R32G32B32A32_FLOAT,          ///< 32 bit per channel, 4 channel float format
++    FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT,          ///< 16 bit per channel, 4 channel float format
++    FFX_API_SURFACE_FORMAT_R32G32B32_FLOAT,             ///< 32 bit per channel, 3 channel float format
++    FFX_API_SURFACE_FORMAT_R32G32_FLOAT,                ///< 32 bit per channel, 2 channel float format
++    FFX_API_SURFACE_FORMAT_R8_UINT,                     ///< 8 bit per channel, 1 channel float format
++    FFX_API_SURFACE_FORMAT_R32_UINT,                    ///< 32 bit per channel, 1 channel float format
++    FFX_API_SURFACE_FORMAT_R8G8B8A8_TYPELESS,           ///<  8 bit per channel, 4 channel typeless format
++    FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM,              ///<  8 bit per channel, 4 channel unsigned normalized format
++    FFX_API_SURFACE_FORMAT_R8G8B8A8_SNORM,              ///<  8 bit per channel, 4 channel signed normalized format
++    FFX_API_SURFACE_FORMAT_R8G8B8A8_SRGB,               ///<  8 bit per channel, 4 channel srgb normalized
++    FFX_API_SURFACE_FORMAT_B8G8R8A8_TYPELESS,           ///<  8 bit per channel, 4 channel typeless format
++    FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM,              ///<  8 bit per channel, 4 channel unsigned normalized format
++    FFX_API_SURFACE_FORMAT_B8G8R8A8_SRGB,               ///<  8 bit per channel, 4 channel srgb normalized
++    FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT,             ///< 32 bit 3 channel float format
++    FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM,           ///< 10 bit per 3 channel, 2 bit for 1 channel normalized format
++    FFX_API_SURFACE_FORMAT_R16G16_FLOAT,                ///< 16 bit per channel, 2 channel float format
++    FFX_API_SURFACE_FORMAT_R16G16_UINT,                 ///< 16 bit per channel, 2 channel unsigned int format
++    FFX_API_SURFACE_FORMAT_R16G16_SINT,                 ///< 16 bit per channel, 2 channel signed int format
++    FFX_API_SURFACE_FORMAT_R16_FLOAT,                   ///< 16 bit per channel, 1 channel float format
++    FFX_API_SURFACE_FORMAT_R16_UINT,                    ///< 16 bit per channel, 1 channel unsigned int format
++    FFX_API_SURFACE_FORMAT_R16_UNORM,                   ///< 16 bit per channel, 1 channel unsigned normalized format
++    FFX_API_SURFACE_FORMAT_R16_SNORM,                   ///< 16 bit per channel, 1 channel signed normalized format
++    FFX_API_SURFACE_FORMAT_R8_UNORM,                    ///<  8 bit per channel, 1 channel unsigned normalized format
++    FFX_API_SURFACE_FORMAT_R8G8_UNORM,                  ///<  8 bit per channel, 2 channel unsigned normalized format
++    FFX_API_SURFACE_FORMAT_R8G8_UINT,                   ///<  8 bit per channel, 2 channel unsigned integer format
++    FFX_API_SURFACE_FORMAT_R32_FLOAT,                   ///< 32 bit per channel, 1 channel float format
++    FFX_API_SURFACE_FORMAT_R9G9B9E5_SHAREDEXP,          ///<  9 bit per channel, 5 bit exponent format
++
++    FFX_API_SURFACE_FORMAT_R16G16B16A16_TYPELESS,       ///< 16 bit per channel, 4 channel typeless format
++    FFX_API_SURFACE_FORMAT_R32G32_TYPELESS,             ///< 32 bit per channel, 2 channel typeless format
++    FFX_API_SURFACE_FORMAT_R10G10B10A2_TYPELESS,        ///< 10 bit per 3 channel, 2 bit for 1 channel typeless format
++    FFX_API_SURFACE_FORMAT_R16G16_TYPELESS,             ///< 16 bit per channel, 2 channel typless format
++    FFX_API_SURFACE_FORMAT_R16_TYPELESS,                ///< 16 bit per channel, 1 channel typeless format
++    FFX_API_SURFACE_FORMAT_R8_TYPELESS,                 ///<  8 bit per channel, 1 channel typeless format
++    FFX_API_SURFACE_FORMAT_R8G8_TYPELESS,               ///<  8 bit per channel, 2 channel typeless format
++    FFX_API_SURFACE_FORMAT_R32_TYPELESS,                ///< 32 bit per channel, 1 channel typeless format
++};
++
++/// An enumeration of resource usage.
++enum FfxApiResourceUsage
++{
++    FFX_API_RESOURCE_USAGE_READ_ONLY = 0,                   ///< No usage flags indicate a resource is read only.
++    FFX_API_RESOURCE_USAGE_RENDERTARGET = (1<<0),           ///< Indicates a resource will be used as render target.
++    FFX_API_RESOURCE_USAGE_UAV = (1<<1),                    ///< Indicates a resource will be used as UAV.
++    FFX_API_RESOURCE_USAGE_DEPTHTARGET = (1<<2),            ///< Indicates a resource will be used as depth target.
++    FFX_API_RESOURCE_USAGE_INDIRECT = (1<<3),               ///< Indicates a resource will be used as indirect argument buffer
++    FFX_API_RESOURCE_USAGE_ARRAYVIEW = (1<<4),              ///< Indicates a resource that will generate array views. Works on 2D and cubemap textures
++    FFX_API_RESOURCE_USAGE_STENCILTARGET = (1<<5),          ///< Indicates a resource will be used as stencil target.
++
++    FFX_API_RESOURCE_USAGE_DCC_RENDERTARGET = (1<<15),      ///< Indicates a resource that should specify optimal render target memory access flags (for console use)
++};
++
++
++/// An enumeration of resource states.
++enum FfxApiResourceState
++{
++    FFX_API_RESOURCE_STATE_COMMON               = (1 << 0),
++    FFX_API_RESOURCE_STATE_UNORDERED_ACCESS     = (1 << 1), ///< Indicates a resource is in the state to be used as UAV.
++    FFX_API_RESOURCE_STATE_COMPUTE_READ         = (1 << 2), ///< Indicates a resource is in the state to be read by compute shaders.
++    FFX_API_RESOURCE_STATE_PIXEL_READ           = (1 << 3), ///< Indicates a resource is in the state to be read by pixel shaders.
++    FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ   = (FFX_API_RESOURCE_STATE_PIXEL_READ | FFX_API_RESOURCE_STATE_COMPUTE_READ), ///< Indicates a resource is in the state to be read by pixel or compute shaders.
++    FFX_API_RESOURCE_STATE_COPY_SRC             = (1 << 4), ///< Indicates a resource is in the state to be used as source in a copy command.
++    FFX_API_RESOURCE_STATE_COPY_DEST            = (1 << 5), ///< Indicates a resource is in the state to be used as destination in a copy command.
++    FFX_API_RESOURCE_STATE_GENERIC_READ         = (FFX_API_RESOURCE_STATE_COPY_SRC | FFX_API_RESOURCE_STATE_COMPUTE_READ),  ///< Indicates a resource is in generic (slow) read state.
++    FFX_API_RESOURCE_STATE_INDIRECT_ARGUMENT    = (1 << 6), ///< Indicates a resource is in the state to be used as an indirect command argument
++    FFX_API_RESOURCE_STATE_PRESENT              = (1 << 7), ///< Indicates a resource is in the state to be used to present to the swap chain
++    FFX_API_RESOURCE_STATE_RENDER_TARGET        = (1 << 8), ///< Indicates a resource is in the state to be used as render target
++    FFX_API_RESOURCE_STATE_DEPTH_ATTACHMENT     = (1 << 9), ///< Indicates a resource is in the state to be used as depth attachment
++};
++
++/// An enumeration of surface dimensions.
++enum FfxApiResourceDimension
++{
++    FFX_API_RESOURCE_DIMENSION_TEXTURE_1D,              ///< A resource with a single dimension.
++    FFX_API_RESOURCE_DIMENSION_TEXTURE_2D,              ///< A resource with two dimensions.
++};
++
++/// An enumeration of resource flags.
++enum FfxApiResourceFlags
++{
++    FFX_API_RESOURCE_FLAGS_NONE             = 0,            ///< No flags.
++    FFX_API_RESOURCE_FLAGS_ALIASABLE        = (1 << 0),     ///< A bit indicating a resource does not need to persist across frames.
++    FFX_API_RESOURCE_FLAGS_UNDEFINED        = (1 << 1),     ///< Special case flag used internally when importing resources that require additional setup
++};
++
++// An enumeration for different resource types
++enum FfxApiResourceType
++{
++    FFX_API_RESOURCE_TYPE_BUFFER,                       ///< The resource is a buffer.
++    FFX_API_RESOURCE_TYPE_TEXTURE1D,                    ///< The resource is a 1-dimensional texture.
++    FFX_API_RESOURCE_TYPE_TEXTURE2D,                    ///< The resource is a 2-dimensional texture.
++    FFX_API_RESOURCE_TYPE_TEXTURE_CUBE,                 ///< The resource is a cube map.
++    FFX_API_RESOURCE_TYPE_TEXTURE3D,                    ///< The resource is a 3-dimensional texture.
++};
++
++enum FfxApiBackbufferTransferFunction
++{
++    FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB,
++    FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ,
++    FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SCRGB
++};
++
++/// A structure encapsulating a 2-dimensional point, using 32bit unsigned integers.
++struct FfxApiDimensions2D
++{
++    uint32_t width;  ///< The width of a 2-dimensional range.
++    uint32_t height; ///< The height of a 2-dimensional range.
++};
++
++/// A structure encapsulating a 2-dimensional set of floating point coordinates.
++struct FfxApiFloatCoords2D
++{
++    float x; ///< The x coordinate of a 2-dimensional point.
++    float y; ///< The y coordinate of a 2-dimensional point.
++};
++
++/// A structure encapsulating a 2-dimensional rect.
++struct FfxApiRect2D
++{
++    int32_t left;
++    int32_t top;
++    int32_t width;
++    int32_t height;
++};
++
++/// A structure describing a resource.
++///
++/// @ingroup SDKTypes
++struct FfxApiResourceDescription
++{
++    uint32_t     type;      ///< The type of the resource.
++    uint32_t     format;    ///< The surface format.
++    union {
++        uint32_t width;     ///< The width of the texture resource.
++        uint32_t size;      ///< The size of the buffer resource.
++    };
++
++    union {
++        uint32_t height;    ///< The height of the texture resource.
++        uint32_t stride;    ///< The stride of the buffer resource.
++    };
++
++    union {
++        uint32_t depth;     ///< The depth of the texture resource.
++        uint32_t alignment; ///< The alignment of the buffer resource.
++    };
++
++    uint32_t     mipCount;  ///< Number of mips (or 0 for full mipchain).
++    uint32_t     flags;     ///< A set of resource flags.
++    uint32_t     usage;     ///< Resource usage flags.
++};
++
++struct FfxApiResource
++{
++    void* resource;
++    struct FfxApiResourceDescription description;
++    uint32_t state;
++};
++
++//struct definition matches FfxApiEffectMemoryUsage
++typedef struct FfxApiEffectMemoryUsage
++{
++    uint64_t totalUsageInBytes;
++    uint64_t aliasableUsageInBytes;
++} FfxApiEffectMemoryUsage;
+diff --git a/dm/gfx/vk_android/ffx/upscalers/include/ffx_upscale.h b/dm/gfx/vk_android/ffx/upscalers/include/ffx_upscale.h
+new file mode 100644
+index 00000000..d0fa9053
+--- /dev/null
++++ b/dm/gfx/vk_android/ffx/upscalers/include/ffx_upscale.h
+@@ -0,0 +1,218 @@
++// This file is part of the FidelityFX SDK.
++//
++// Copyright (C) 2025 Advanced Micro Devices, Inc.
++// 
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files(the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and /or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions :
++//
++// The above copyright notice and this permission notice shall be included in
++// all copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++// THE SOFTWARE.
++
++#pragma once
++#include "../../api/include/ffx_api.h"
++#include "../../api/include/ffx_api_types.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum FfxApiUpscaleQualityMode
++{
++    FFX_UPSCALE_QUALITY_MODE_NATIVEAA          = 0, ///< Perform upscaling with a per-dimension upscaling ratio of 1.0x.
++    FFX_UPSCALE_QUALITY_MODE_QUALITY           = 1, ///< Perform upscaling with a per-dimension upscaling ratio of 1.5x.
++    FFX_UPSCALE_QUALITY_MODE_BALANCED          = 2, ///< Perform upscaling with a per-dimension upscaling ratio of 1.7x.
++    FFX_UPSCALE_QUALITY_MODE_PERFORMANCE       = 3, ///< Perform upscaling with a per-dimension upscaling ratio of 2.0x.
++    FFX_UPSCALE_QUALITY_MODE_ULTRA_PERFORMANCE = 4  ///< Perform upscaling with a per-dimension upscaling ratio of 3.0x.
++};
++
++enum FfxApiCreateContextUpscaleFlags
++{
++    FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE                 = (1<<0), ///< A bit indicating if the input color data provided is using a high-dynamic range.
++    FFX_UPSCALE_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS  = (1<<1), ///< A bit indicating if the motion vectors are rendered at display resolution.
++    FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION = (1<<2), ///< A bit indicating that the motion vectors have the jittering pattern applied to them.
++    FFX_UPSCALE_ENABLE_DEPTH_INVERTED                     = (1<<3), ///< A bit indicating that the input depth buffer data provided is inverted [1..0].
++    FFX_UPSCALE_ENABLE_DEPTH_INFINITE                     = (1<<4), ///< A bit indicating that the input depth buffer data provided is using an infinite far plane.
++    FFX_UPSCALE_ENABLE_AUTO_EXPOSURE                      = (1<<5), ///< A bit indicating if automatic exposure should be applied to input color data.
++    FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION                 = (1<<6), ///< A bit indicating that the application uses dynamic resolution scaling.
++    FFX_UPSCALE_ENABLE_DEBUG_CHECKING                     = (1<<7), ///< A bit indicating that the runtime should check some API values and report issues.
++    FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE              = (1<<8), ///< A bit indicating that the color resource contains perceptual (gamma corrected) colors
++    FFX_UPSCALE_ENABLE_DEBUG_VISUALIZATION                = (1<<9), ///< A bit indicating if debug visualization is allowed. (memory consumption could increase)
++};
++
++enum FfxApiDispatchFsrUpscaleFlags
++{
++    FFX_UPSCALE_FLAG_DRAW_DEBUG_VIEW                    = (1 << 0),  ///< A bit indicating that the output resource will contain debug views with relevant information.   
++    FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB              = (1 << 1),  ///< A bit indicating that the input color resource contains perceptual sRGB colors
++    FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_PQ                = (1 << 2),  ///< A bit indicating that the input color resource contains perceptual PQ colors
++};
++
++enum FfxApiDispatchUpscaleAutoreactiveFlags
++{
++    FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_TONEMAP        = (1<<0),
++    FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_INVERSETONEMAP = (1<<1),
++    FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_THRESHOLD      = (1<<2),
++    FFX_UPSCALE_AUTOREACTIVEFLAGS_USE_COMPONENTS_MAX   = (1<<3),
++};
++
++#define FFX_API_EFFECT_ID_UPSCALE 0x00010000u
++
++#define FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE 0x00010000u
++struct ffxCreateContextDescUpscale
++{
++    ffxCreateContextDescHeader header;
++    uint32_t                   flags;           ///< Zero or a combination of values from FfxApiCreateContextUpscaleFlags.
++    struct FfxApiDimensions2D  maxRenderSize;   ///< The maximum size that rendering will be performed at.
++    struct FfxApiDimensions2D  maxUpscaleSize;  ///< The size of the presentation resolution targeted by the upscaling process.
++    ffxApiMessage              fpMessage;       ///< A pointer to a function that can receive messages from the runtime. May be null.
++};
++
++#define FFX_API_DISPATCH_DESC_TYPE_UPSCALE 0x00010001u
++struct ffxDispatchDescUpscale
++{
++    ffxDispatchDescHeader      header;
++    void*                      commandList;                ///< Command list to record upscaling rendering commands into.
++    struct FfxApiResource      color;                      ///< Color buffer for the current frame (at render resolution).
++    struct FfxApiResource      depth;                      ///< 32bit depth values for the current frame (at render resolution).
++    struct FfxApiResource      motionVectors;              ///< 2-dimensional motion vectors (at render resolution if <c><i>FFX_FSR_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS</i></c> is not set).
++    struct FfxApiResource      exposure;                   ///< Optional resource containing a 1x1 exposure value.
++    struct FfxApiResource      reactive;                   ///< Optional resource containing alpha value of reactive objects in the scene.
++    struct FfxApiResource      transparencyAndComposition; ///< Optional resource containing alpha value of special objects in the scene.
++    struct FfxApiResource      output;                     ///< Output color buffer for the current frame (at presentation resolution).
++    struct FfxApiFloatCoords2D jitterOffset;               ///< The subpixel jitter offset applied to the camera.
++    struct FfxApiFloatCoords2D motionVectorScale;          ///< The scale factor to apply to motion vectors.
++    struct FfxApiDimensions2D  renderSize;                 ///< The resolution that was used for rendering the input resources.
++    struct FfxApiDimensions2D  upscaleSize;                ///< The resolution that the upscaler will upscale to (optional, assumed maxUpscaleSize otherwise).
++    bool                       enableSharpening;           ///< Enable an additional sharpening pass.
++    float                      sharpness;                  ///< The sharpness value between 0 and 1, where 0 is no additional sharpness and 1 is maximum additional sharpness.
++    float                      frameTimeDelta;             ///< The time elapsed since the last frame (expressed in milliseconds).
++    float                      preExposure;                ///< The pre exposure value (must be > 0.0f)
++    bool                       reset;                      ///< A boolean value which when set to true, indicates the camera has moved discontinuously.
++    float                      cameraNear;                 ///< The distance to the near plane of the camera.
++    float                      cameraFar;                  ///< The distance to the far plane of the camera.
++    float                      cameraFovAngleVertical;     ///< The camera angle field of view in the vertical direction (expressed in radians).
++    float                      viewSpaceToMetersFactor;    ///< The scale factor to convert view space units to meters
++    uint32_t                   flags;                      ///< Zero or a combination of values from FfxApiDispatchFsrUpscaleFlags.
++};
++
++#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GETUPSCALERATIOFROMQUALITYMODE 0x00010002u
++struct ffxQueryDescUpscaleGetUpscaleRatioFromQualityMode
++{
++    ffxQueryDescHeader header;
++    uint32_t           qualityMode;      ///< The desired quality mode for FSR upscaling.
++    float*             pOutUpscaleRatio; ///< A pointer to a <c>float</c> which will hold the upscaling the per-dimension upscaling ratio.
++};
++
++#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GETRENDERRESOLUTIONFROMQUALITYMODE 0x00010003u
++struct ffxQueryDescUpscaleGetRenderResolutionFromQualityMode
++{
++    ffxQueryDescHeader header;
++    uint32_t           displayWidth;     ///< The target display resolution width.
++    uint32_t           displayHeight;    ///< The target display resolution height.
++    uint32_t           qualityMode;      ///< The desired quality mode for FSR upscaling.
++    uint32_t*          pOutRenderWidth;  ///< A pointer to a <c>uint32_t</c> which will hold the calculated render resolution width.
++    uint32_t*          pOutRenderHeight; ///< A pointer to a <c>uint32_t</c> which will hold the calculated render resolution height.
++};
++
++#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GETJITTERPHASECOUNT 0x00010004u
++struct ffxQueryDescUpscaleGetJitterPhaseCount
++{
++    ffxQueryDescHeader header;
++    uint32_t           renderWidth;    ///< The render resolution width.
++    uint32_t           displayWidth;   ///< The output resolution width.
++    int32_t*           pOutPhaseCount; ///< A pointer to a <c>int32_t</c> which will hold the jitter phase count for the scaling factor between <c><i>renderWidth</i></c> and <c><i>displayWidth</i></c>.
++};
++
++#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GETJITTEROFFSET 0x00010005u
++struct ffxQueryDescUpscaleGetJitterOffset
++{
++    ffxQueryDescHeader header;
++    int32_t            index;      ///< The index within the jitter sequence.
++    int32_t            phaseCount; ///< The length of jitter phase. See <c><i>ffxQueryDescFsrGetJitterPhaseCount</i></c>.
++    float*             pOutX;      ///< A pointer to a <c>float</c> which will contain the subpixel jitter offset for the x dimension.
++    float*             pOutY;      ///< A pointer to a <c>float</c> which will contain the subpixel jitter offset for the y dimension.
++};
++
++#define FFX_API_DISPATCH_DESC_TYPE_UPSCALE_GENERATEREACTIVEMASK 0x00010006u
++struct ffxDispatchDescUpscaleGenerateReactiveMask
++{
++    ffxDispatchDescHeader     header;
++    void*                     commandList;      ///< The <c><i>FfxCommandList</i></c> to record FSRUPSCALE rendering commands into.
++    struct FfxApiResource     colorOpaqueOnly;  ///< A <c><i>FfxApiResource</i></c> containing the opaque only color buffer for the current frame (at render resolution).
++    struct FfxApiResource     colorPreUpscale;  ///< A <c><i>FfxApiResource</i></c> containing the opaque+translucent color buffer for the current frame (at render resolution).
++    struct FfxApiResource     outReactive;      ///< A <c><i>FfxApiResource</i></c> containing the surface to generate the reactive mask into.
++    struct FfxApiDimensions2D renderSize;       ///< The resolution that was used for rendering the input resources.
++    float                     scale;            ///< A value to scale the output
++    float                     cutoffThreshold;  ///< A threshold value to generate a binary reactive mask
++    float                     binaryValue;      ///< A value to set for the binary reactive mask
++    uint32_t                  flags;            ///< Flags to determine how to generate the reactive mask
++};
++
++#define FFX_API_CONFIGURE_DESC_TYPE_UPSCALE_KEYVALUE 0x00010007u
++struct ffxConfigureDescUpscaleKeyValue
++{
++    ffxConfigureDescHeader  header;
++    uint64_t                key;        ///< Configuration key, member of the FfxApiConfigureUpscaleKey enumeration.
++    uint64_t                u64;        ///< Integer value or enum value to set.
++    void*                   ptr;        ///< Pointer to set or pointer to value to set.
++};
++
++enum FfxApiConfigureUpscaleKey
++{
++    FFX_API_CONFIGURE_UPSCALE_KEY_FVELOCITYFACTOR = 0, //Override constant buffer fVelocityFactor. The float value is casted from void * ptr. Value of 0.0f can improve temporal stability of bright pixels. Default value is 1.0f. Value is clamped to [0.0f, 1.0f].
++    FFX_API_CONFIGURE_UPSCALE_KEY_FREACTIVENESSSCALE = 1, //Override constant buffer fReactivenessScale. The float value is casted from void * ptr. Meant for development purpose to test if writing a larger value to reactive mask, reduces ghosting. Default value is 1.0f. Value is clamped to [0.0f, +infinity].
++    FFX_API_CONFIGURE_UPSCALE_KEY_FSHADINGCHANGESCALE = 2, //Override fShadingChangeScale. Increasing this scales fsr3.1 computed shading change value at read to have higher reactiveness. Default value is 1.0f. Value is clamped to [0.0f, +infinity].
++    FFX_API_CONFIGURE_UPSCALE_KEY_FACCUMULATIONADDEDPERFRAME = 3, // Override constant buffer fAccumulationAddedPerFrame. Corresponds to amount of accumulation added per frame at pixel coordinate where disocclusion occured or when reactive mask value is > 0.0f. Decreasing this and drawing the ghosting object (IE no mv) to reactive mask with value close to 1.0f can decrease temporal ghosting. Decreasing this value could result in more thin feature pixels flickering. Default value is 0.333. Value is clamped to [0.0f, 1.0f].
++    FFX_API_CONFIGURE_UPSCALE_KEY_FMINDISOCCLUSIONACCUMULATION = 4, //Override constant buffer fMinDisocclusionAccumulation. Increasing this value may reduce white pixel temporal flickering around swaying thin objects that are disoccluding one another often. Too high value may increase ghosting. A sufficiently negative value means for pixel coordinate at frame N that is disoccluded, add fAccumulationAddedPerFrame starting at frame N+2. Default value is -0.333. Value is clamped to [-1.0f, 1.0f].
++};
++
++#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GPU_MEMORY_USAGE 0x00010008u
++struct ffxQueryDescUpscaleGetGPUMemoryUsage
++{
++    ffxQueryDescHeader header;
++    struct FfxApiEffectMemoryUsage* gpuMemoryUsageUpscaler;
++};
++
++#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GPU_MEMORY_USAGE_V2 0x00010009u
++struct ffxQueryDescUpscaleGetGPUMemoryUsageV2
++{
++    ffxQueryDescHeader header;
++    void* device;               ///< For DX12: pointer to ID3D12Device. For VK, pointer to VkDevice. App needs to fill out before Query() call.
++    struct FfxApiDimensions2D  maxRenderSize;   ///< App needs to fill out before Query() call.
++    struct FfxApiDimensions2D  maxUpscaleSize;  ///< App needs to fill out before Query() call.
++    uint32_t                   flags;           ///< Zero or a combination of values from FfxApiCreateContextUpscaleFlags. App needs to fill out before Query() call.
++    struct FfxApiEffectMemoryUsage* gpuMemoryUsageUpscaler; ///< Output values by Query() call.
++};
++
++enum FfxApiQueryResourceIdentifiers
++{
++    FFX_API_QUERY_RESOURCE_INPUT_COLOR                   = (1<<0), // Color buffer for the current frame (at render resolution).
++    FFX_API_QUERY_RESOURCE_INPUT_DEPTH                   = (1<<1), // 32bit depth values for the current frame (at render resolution).
++    FFX_API_QUERY_RESOURCE_INPUT_MV                      = (1<<2), // 2-dimensional motion vectors (at render resolution if FFX_FSR_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS is not set).
++    FFX_API_QUERY_RESOURCE_INPUT_EXPOSURE                = (1<<3), // A 1x1 texture containing exposure value or the FFX_UPSCALE_ENABLE_AUTO_EXPOSURE set at context creation.
++    FFX_API_QUERY_RESOURCE_INPUT_REACTIVEMASK            = (1<<4), //
++    FFX_API_QUERY_RESOURCE_INPUT_TRANSPARENCYCOMPOSITION = (1<<5), //
++};
++
++#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS 0x0001000au
++struct ffxQueryDescUpscaleGetResourceRequirements
++{
++    ffxQueryDescHeader header;
++    uint64_t required_resources; // resources 64b bitfield, that given current context state, are required for effect correctness.
++    uint64_t optional_resources; // resources 64b bitfield, that given current context state, will be consumed if provided, but are optional.
++};
++
++#ifdef __cplusplus
++}
++#endif
 diff --git a/dm/gfx/vk_android/gsr2/totk_mv.comp b/dm/gfx/vk_android/gsr2/totk_mv.comp
 new file mode 100644
-index 00000000..bda8176d
+index 00000000..d04e59ea
 --- /dev/null
 +++ b/dm/gfx/vk_android/gsr2/totk_mv.comp
 @@ -0,0 +1,28 @@
@@ -141,8 +744,8 @@ index 00000000..bda8176d
 +precision highp float;
 +layout(local_size_x = 8, local_size_y = 8) in;
 +layout(set = 0, binding = 0) uniform highp sampler2D Depth;
-+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D Motion;
-+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D RevDepth;
++layout(set = 0, binding = 4, rg16f) uniform writeonly image2D Motion;   // RG16F (FSR 4 takes R16G16_SFLOAT motion)
++layout(set = 0, binding = 5, r32f) uniform writeonly image2D RevDepth;   // R32F (FSR 4 takes 32-bit depth)
 +layout(push_constant) uniform P { vec4 m0, m1, m2, m3; vec2 size; float ysg; float zgl; ivec2 base; float dbg; } p;
 +void main()
 +{
@@ -158,224 +761,228 @@ index 00000000..bda8176d
 +        vec2 puv = vec2(pn.x * 0.5 + 0.5, p.ysg > 0.0 ? 0.5 - pn.y * 0.5 : pn.y * 0.5 + 0.5);
 +        mv = (puv - uv) * p.size;
 +    }
-+    imageStore(Motion, ip, vec4(mv, 0.0, 0.0));
++    imageStore(Motion, ip, vec4(mv, 0.0, 0.0));   // (rg16f: x, y)
 +    imageStore(RevDepth, ip, vec4(1.0 - d, 0.0, 0.0, 0.0));
 +}
 diff --git a/dm/gfx/vk_android/gsr2/vka_totk_mv_spv.h b/dm/gfx/vk_android/gsr2/vka_totk_mv_spv.h
 new file mode 100644
-index 00000000..414d80a5
+index 00000000..fd47a60a
 --- /dev/null
 +++ b/dm/gfx/vk_android/gsr2/vka_totk_mv_spv.h
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,211 @@
 +// SPIR-V of totk_mv.comp (Tears of the Kingdom camera motion, vka_dlss.c vka_dlss_totk), made with:
 +//   glslc -O --target-env=vulkan1.1 -mfmt=num dm/gfx/vk_android/gsr2/totk_mv.comp -o -
 +#pragma once
 +#include <stdint.h>
 +static const uint32_t vka_totk_mv[] = {
-+0x07230203,0x00010300,0x000d000b,0x000000d4,
-+0x00000000,0x00020011,0x00000001,0x0006000b,
-+0x00000001,0x4c534c47,0x6474732e,0x3035342e,
-+0x00000000,0x0003000e,0x00000000,0x00000001,
-+0x0006000f,0x00000005,0x00000004,0x6e69616d,
-+0x00000000,0x0000000d,0x00060010,0x00000004,
-+0x00000011,0x00000008,0x00000008,0x00000001,
-+0x00040047,0x0000000d,0x0000000b,0x0000001c,
-+0x00030047,0x00000016,0x00000002,0x00050048,
-+0x00000016,0x00000000,0x00000023,0x00000000,
-+0x00050048,0x00000016,0x00000001,0x00000023,
-+0x00000010,0x00050048,0x00000016,0x00000002,
-+0x00000023,0x00000020,0x00050048,0x00000016,
-+0x00000003,0x00000023,0x00000030,0x00050048,
-+0x00000016,0x00000004,0x00000023,0x00000040,
-+0x00050048,0x00000016,0x00000005,0x00000023,
-+0x00000048,0x00050048,0x00000016,0x00000006,
-+0x00000023,0x0000004c,0x00050048,0x00000016,
-+0x00000007,0x00000023,0x00000050,0x00050048,
-+0x00000016,0x00000008,0x00000023,0x00000058,
-+0x00040047,0x0000002a,0x00000021,0x00000000,
-+0x00040047,0x0000002a,0x00000022,0x00000000,
-+0x00030047,0x000000b0,0x00000019,0x00040047,
-+0x000000b0,0x00000021,0x00000004,0x00040047,
-+0x000000b0,0x00000022,0x00000000,0x00030047,
-+0x000000b7,0x00000019,0x00040047,0x000000b7,
-+0x00000021,0x00000005,0x00040047,0x000000b7,
-+0x00000022,0x00000000,0x00040047,0x000000be,
-+0x0000000b,0x00000019,0x00020013,0x00000002,
-+0x00030021,0x00000003,0x00000002,0x00040015,
-+0x00000006,0x00000020,0x00000001,0x00040017,
-+0x00000007,0x00000006,0x00000002,0x00040015,
-+0x0000000a,0x00000020,0x00000000,0x00040017,
-+0x0000000b,0x0000000a,0x00000003,0x00040020,
-+0x0000000c,0x00000001,0x0000000b,0x0004003b,
-+0x0000000c,0x0000000d,0x00000001,0x00040017,
-+0x0000000e,0x0000000a,0x00000002,0x00030016,
-+0x00000013,0x00000020,0x00040017,0x00000014,
-+0x00000013,0x00000004,0x00040017,0x00000015,
-+0x00000013,0x00000002,0x000b001e,0x00000016,
-+0x00000014,0x00000014,0x00000014,0x00000014,
-+0x00000015,0x00000013,0x00000013,0x00000007,
-+0x00000013,0x00040020,0x00000017,0x00000009,
-+0x00000016,0x0004003b,0x00000017,0x00000018,
-+0x00000009,0x0004002b,0x00000006,0x00000019,
-+0x00000004,0x00040020,0x0000001a,0x00000009,
-+0x00000015,0x00020014,0x0000001e,0x00040017,
-+0x0000001f,0x0000001e,0x00000002,0x00090019,
-+0x00000027,0x00000013,0x00000001,0x00000000,
-+0x00000000,0x00000000,0x00000001,0x00000000,
-+0x0003001b,0x00000028,0x00000027,0x00040020,
-+0x00000029,0x00000000,0x00000028,0x0004003b,
-+0x00000029,0x0000002a,0x00000000,0x0004002b,
-+0x00000006,0x0000002d,0x00000007,0x00040020,
-+0x0000002e,0x00000009,0x00000007,0x0004002b,
-+0x00000006,0x00000032,0x00000000,0x0004002b,
-+0x0000000a,0x00000035,0x00000000,0x0004002b,
-+0x00000013,0x0000003b,0x3f000000,0x0004002b,
-+0x00000013,0x00000045,0x40000000,0x0004002b,
-+0x00000013,0x00000047,0x3f800000,0x0004002b,
-+0x00000006,0x00000049,0x00000005,0x00040020,
-+0x0000004a,0x00000009,0x00000013,0x0004002b,
-+0x00000013,0x0000004d,0x00000000,0x0004002b,
-+0x0000000a,0x00000052,0x00000001,0x0004002b,
-+0x00000006,0x0000005d,0x00000006,0x00040020,
-+0x0000006c,0x00000009,0x00000014,0x0004002b,
-+0x00000006,0x00000071,0x00000001,0x0004002b,
-+0x00000006,0x0000007b,0x00000003,0x0005002c,
-+0x00000015,0x00000082,0x0000004d,0x0000004d,
-+0x0004002b,0x00000013,0x00000087,0x33d6bf95,
-+0x00090019,0x000000ae,0x00000013,0x00000001,
-+0x00000000,0x00000000,0x00000000,0x00000002,
-+0x00000002,0x00040020,0x000000af,0x00000000,
-+0x000000ae,0x0004003b,0x000000af,0x000000b0,
-+0x00000000,0x0004003b,0x000000af,0x000000b7,
-+0x00000000,0x0004002b,0x0000000a,0x000000bd,
-+0x00000008,0x0006002c,0x0000000b,0x000000be,
-+0x000000bd,0x000000bd,0x00000052,0x0005002c,
-+0x00000015,0x000000d1,0x0000003b,0x0000003b,
-+0x00030001,0x00000013,0x000000d3,0x00050036,
-+0x00000002,0x00000004,0x00000000,0x00000003,
-+0x000200f8,0x00000005,0x000300f7,0x000000bf,
-+0x00000000,0x000300fb,0x00000035,0x000000c0,
-+0x000200f8,0x000000c0,0x0004003d,0x0000000b,
-+0x0000000f,0x0000000d,0x0007004f,0x0000000e,
-+0x00000010,0x0000000f,0x0000000f,0x00000000,
-+0x00000001,0x0004007c,0x00000007,0x00000011,
-+0x00000010,0x00050041,0x0000001a,0x0000001b,
-+0x00000018,0x00000019,0x0004003d,0x00000015,
-+0x0000001c,0x0000001b,0x0004006e,0x00000007,
-+0x0000001d,0x0000001c,0x000500af,0x0000001f,
-+0x00000020,0x00000011,0x0000001d,0x0004009a,
-+0x0000001e,0x00000021,0x00000020,0x000300f7,
-+0x00000023,0x00000000,0x000400fa,0x00000021,
-+0x00000022,0x00000023,0x000200f8,0x00000022,
-+0x000200f9,0x000000bf,0x000200f8,0x00000023,
-+0x0004003d,0x00000028,0x0000002b,0x0000002a,
-+0x00050041,0x0000002e,0x0000002f,0x00000018,
-+0x0000002d,0x0004003d,0x00000007,0x00000030,
-+0x0000002f,0x00050080,0x00000007,0x00000031,
-+0x00000011,0x00000030,0x00040064,0x00000027,
-+0x00000033,0x0000002b,0x0007005f,0x00000014,
-+0x00000034,0x00000033,0x00000031,0x00000002,
-+0x00000032,0x00050051,0x00000013,0x00000036,
-+0x00000034,0x00000000,0x0004006f,0x00000015,
-+0x0000003a,0x00000011,0x00050081,0x00000015,
-+0x0000003d,0x0000003a,0x000000d1,0x00050088,
-+0x00000015,0x00000040,0x0000003d,0x0000001c,
-+0x00050051,0x00000013,0x00000044,0x00000040,
-+0x00000000,0x00050085,0x00000013,0x00000046,
-+0x00000044,0x00000045,0x00050083,0x00000013,
-+0x00000048,0x00000046,0x00000047,0x00050041,
-+0x0000004a,0x0000004b,0x00000018,0x00000049,
-+0x0004003d,0x00000013,0x0000004c,0x0000004b,
-+0x000500ba,0x0000001e,0x0000004e,0x0000004c,
-+0x0000004d,0x000300f7,0x00000051,0x00000000,
-+0x000400fa,0x0000004e,0x00000050,0x00000057,
-+0x000200f8,0x00000050,0x00050051,0x00000013,
-+0x00000054,0x00000040,0x00000001,0x00050085,
-+0x00000013,0x00000055,0x00000054,0x00000045,
-+0x00050083,0x00000013,0x00000056,0x00000047,
-+0x00000055,0x000200f9,0x00000051,0x000200f8,
-+0x00000057,0x00050051,0x00000013,0x00000059,
++0x07230203,0x00010300,0x000d000b,0x000000d6,
++0x00000000,0x00020011,0x00000001,0x00020011,
++0x00000031,0x0006000b,0x00000001,0x4c534c47,
++0x6474732e,0x3035342e,0x00000000,0x0003000e,
++0x00000000,0x00000001,0x0006000f,0x00000005,
++0x00000004,0x6e69616d,0x00000000,0x0000000d,
++0x00060010,0x00000004,0x00000011,0x00000008,
++0x00000008,0x00000001,0x00040047,0x0000000d,
++0x0000000b,0x0000001c,0x00030047,0x00000016,
++0x00000002,0x00050048,0x00000016,0x00000000,
++0x00000023,0x00000000,0x00050048,0x00000016,
++0x00000001,0x00000023,0x00000010,0x00050048,
++0x00000016,0x00000002,0x00000023,0x00000020,
++0x00050048,0x00000016,0x00000003,0x00000023,
++0x00000030,0x00050048,0x00000016,0x00000004,
++0x00000023,0x00000040,0x00050048,0x00000016,
++0x00000005,0x00000023,0x00000048,0x00050048,
++0x00000016,0x00000006,0x00000023,0x0000004c,
++0x00050048,0x00000016,0x00000007,0x00000023,
++0x00000050,0x00050048,0x00000016,0x00000008,
++0x00000023,0x00000058,0x00040047,0x0000002a,
++0x00000021,0x00000000,0x00040047,0x0000002a,
++0x00000022,0x00000000,0x00030047,0x000000b0,
++0x00000019,0x00040047,0x000000b0,0x00000021,
++0x00000004,0x00040047,0x000000b0,0x00000022,
++0x00000000,0x00030047,0x000000b9,0x00000019,
++0x00040047,0x000000b9,0x00000021,0x00000005,
++0x00040047,0x000000b9,0x00000022,0x00000000,
++0x00040047,0x000000c0,0x0000000b,0x00000019,
++0x00020013,0x00000002,0x00030021,0x00000003,
++0x00000002,0x00040015,0x00000006,0x00000020,
++0x00000001,0x00040017,0x00000007,0x00000006,
++0x00000002,0x00040015,0x0000000a,0x00000020,
++0x00000000,0x00040017,0x0000000b,0x0000000a,
++0x00000003,0x00040020,0x0000000c,0x00000001,
++0x0000000b,0x0004003b,0x0000000c,0x0000000d,
++0x00000001,0x00040017,0x0000000e,0x0000000a,
++0x00000002,0x00030016,0x00000013,0x00000020,
++0x00040017,0x00000014,0x00000013,0x00000004,
++0x00040017,0x00000015,0x00000013,0x00000002,
++0x000b001e,0x00000016,0x00000014,0x00000014,
++0x00000014,0x00000014,0x00000015,0x00000013,
++0x00000013,0x00000007,0x00000013,0x00040020,
++0x00000017,0x00000009,0x00000016,0x0004003b,
++0x00000017,0x00000018,0x00000009,0x0004002b,
++0x00000006,0x00000019,0x00000004,0x00040020,
++0x0000001a,0x00000009,0x00000015,0x00020014,
++0x0000001e,0x00040017,0x0000001f,0x0000001e,
++0x00000002,0x00090019,0x00000027,0x00000013,
++0x00000001,0x00000000,0x00000000,0x00000000,
++0x00000001,0x00000000,0x0003001b,0x00000028,
++0x00000027,0x00040020,0x00000029,0x00000000,
++0x00000028,0x0004003b,0x00000029,0x0000002a,
++0x00000000,0x0004002b,0x00000006,0x0000002d,
++0x00000007,0x00040020,0x0000002e,0x00000009,
++0x00000007,0x0004002b,0x00000006,0x00000032,
++0x00000000,0x0004002b,0x0000000a,0x00000035,
++0x00000000,0x0004002b,0x00000013,0x0000003b,
++0x3f000000,0x0004002b,0x00000013,0x00000045,
++0x40000000,0x0004002b,0x00000013,0x00000047,
++0x3f800000,0x0004002b,0x00000006,0x00000049,
++0x00000005,0x00040020,0x0000004a,0x00000009,
++0x00000013,0x0004002b,0x00000013,0x0000004d,
++0x00000000,0x0004002b,0x0000000a,0x00000052,
++0x00000001,0x0004002b,0x00000006,0x0000005d,
++0x00000006,0x00040020,0x0000006c,0x00000009,
++0x00000014,0x0004002b,0x00000006,0x00000071,
++0x00000001,0x0004002b,0x00000006,0x0000007b,
++0x00000003,0x0005002c,0x00000015,0x00000082,
++0x0000004d,0x0000004d,0x0004002b,0x00000013,
++0x00000087,0x33d6bf95,0x00090019,0x000000ae,
++0x00000013,0x00000001,0x00000000,0x00000000,
++0x00000000,0x00000002,0x00000007,0x00040020,
++0x000000af,0x00000000,0x000000ae,0x0004003b,
++0x000000af,0x000000b0,0x00000000,0x00090019,
++0x000000b7,0x00000013,0x00000001,0x00000000,
++0x00000000,0x00000000,0x00000002,0x00000003,
++0x00040020,0x000000b8,0x00000000,0x000000b7,
++0x0004003b,0x000000b8,0x000000b9,0x00000000,
++0x0004002b,0x0000000a,0x000000bf,0x00000008,
++0x0006002c,0x0000000b,0x000000c0,0x000000bf,
++0x000000bf,0x00000052,0x0005002c,0x00000015,
++0x000000d3,0x0000003b,0x0000003b,0x00030001,
++0x00000013,0x000000d5,0x00050036,0x00000002,
++0x00000004,0x00000000,0x00000003,0x000200f8,
++0x00000005,0x000300f7,0x000000c1,0x00000000,
++0x000300fb,0x00000035,0x000000c2,0x000200f8,
++0x000000c2,0x0004003d,0x0000000b,0x0000000f,
++0x0000000d,0x0007004f,0x0000000e,0x00000010,
++0x0000000f,0x0000000f,0x00000000,0x00000001,
++0x0004007c,0x00000007,0x00000011,0x00000010,
++0x00050041,0x0000001a,0x0000001b,0x00000018,
++0x00000019,0x0004003d,0x00000015,0x0000001c,
++0x0000001b,0x0004006e,0x00000007,0x0000001d,
++0x0000001c,0x000500af,0x0000001f,0x00000020,
++0x00000011,0x0000001d,0x0004009a,0x0000001e,
++0x00000021,0x00000020,0x000300f7,0x00000023,
++0x00000000,0x000400fa,0x00000021,0x00000022,
++0x00000023,0x000200f8,0x00000022,0x000200f9,
++0x000000c1,0x000200f8,0x00000023,0x0004003d,
++0x00000028,0x0000002b,0x0000002a,0x00050041,
++0x0000002e,0x0000002f,0x00000018,0x0000002d,
++0x0004003d,0x00000007,0x00000030,0x0000002f,
++0x00050080,0x00000007,0x00000031,0x00000011,
++0x00000030,0x00040064,0x00000027,0x00000033,
++0x0000002b,0x0007005f,0x00000014,0x00000034,
++0x00000033,0x00000031,0x00000002,0x00000032,
++0x00050051,0x00000013,0x00000036,0x00000034,
++0x00000000,0x0004006f,0x00000015,0x0000003a,
++0x00000011,0x00050081,0x00000015,0x0000003d,
++0x0000003a,0x000000d3,0x00050088,0x00000015,
++0x00000040,0x0000003d,0x0000001c,0x00050051,
++0x00000013,0x00000044,0x00000040,0x00000000,
++0x00050085,0x00000013,0x00000046,0x00000044,
++0x00000045,0x00050083,0x00000013,0x00000048,
++0x00000046,0x00000047,0x00050041,0x0000004a,
++0x0000004b,0x00000018,0x00000049,0x0004003d,
++0x00000013,0x0000004c,0x0000004b,0x000500ba,
++0x0000001e,0x0000004e,0x0000004c,0x0000004d,
++0x000300f7,0x00000051,0x00000000,0x000400fa,
++0x0000004e,0x00000050,0x00000057,0x000200f8,
++0x00000050,0x00050051,0x00000013,0x00000054,
 +0x00000040,0x00000001,0x00050085,0x00000013,
-+0x0000005a,0x00000059,0x00000045,0x00050083,
-+0x00000013,0x0000005b,0x0000005a,0x00000047,
-+0x000200f9,0x00000051,0x000200f8,0x00000051,
-+0x000700f5,0x00000013,0x000000cd,0x00000056,
-+0x00000050,0x0000005b,0x00000057,0x00050041,
-+0x0000004a,0x0000005e,0x00000018,0x0000005d,
-+0x0004003d,0x00000013,0x0000005f,0x0000005e,
-+0x000500ba,0x0000001e,0x00000060,0x0000005f,
-+0x0000003b,0x000300f7,0x00000063,0x00000000,
-+0x000400fa,0x00000060,0x00000062,0x00000067,
-+0x000200f8,0x00000062,0x00050085,0x00000013,
-+0x00000065,0x00000036,0x00000045,0x00050083,
-+0x00000013,0x00000066,0x00000065,0x00000047,
-+0x000200f9,0x00000063,0x000200f8,0x00000067,
-+0x000200f9,0x00000063,0x000200f8,0x00000063,
-+0x000700f5,0x00000013,0x000000ce,0x00000066,
-+0x00000062,0x00000036,0x00000067,0x00070050,
-+0x00000014,0x0000006a,0x00000048,0x000000cd,
-+0x000000ce,0x00000047,0x00050041,0x0000006c,
-+0x0000006d,0x00000018,0x00000032,0x0004003d,
-+0x00000014,0x0000006e,0x0000006d,0x00050094,
-+0x00000013,0x00000070,0x0000006e,0x0000006a,
-+0x00050041,0x0000006c,0x00000072,0x00000018,
-+0x00000071,0x0004003d,0x00000014,0x00000073,
-+0x00000072,0x00050094,0x00000013,0x00000075,
-+0x00000073,0x0000006a,0x00050041,0x0000006c,
-+0x0000007c,0x00000018,0x0000007b,0x0004003d,
-+0x00000014,0x0000007d,0x0000007c,0x00050094,
-+0x00000013,0x0000007f,0x0000007d,0x0000006a,
-+0x00070050,0x00000014,0x00000080,0x00000070,
-+0x00000075,0x000000d3,0x0000007f,0x0006000c,
-+0x00000013,0x00000086,0x00000001,0x00000004,
-+0x0000007f,0x000500ba,0x0000001e,0x00000088,
-+0x00000086,0x00000087,0x000300f7,0x0000008a,
-+0x00000000,0x000400fa,0x00000088,0x00000089,
-+0x0000008a,0x000200f8,0x00000089,0x0007004f,
-+0x00000015,0x0000008d,0x00000080,0x00000080,
-+0x00000000,0x00000001,0x00050050,0x00000015,
-+0x00000090,0x0000007f,0x0000007f,0x00050088,
-+0x00000015,0x00000091,0x0000008d,0x00000090,
-+0x00050051,0x00000013,0x00000094,0x00000091,
-+0x00000000,0x00050085,0x00000013,0x00000095,
-+0x00000094,0x0000003b,0x00050081,0x00000013,
-+0x00000096,0x00000095,0x0000003b,0x000300f7,
-+0x0000009c,0x00000000,0x000400fa,0x0000004e,
-+0x0000009b,0x000000a1,0x000200f8,0x0000009b,
-+0x00050051,0x00000013,0x0000009e,0x00000091,
-+0x00000001,0x00050085,0x00000013,0x0000009f,
-+0x0000009e,0x0000003b,0x00050083,0x00000013,
-+0x000000a0,0x0000003b,0x0000009f,0x000200f9,
-+0x0000009c,0x000200f8,0x000000a1,0x00050051,
-+0x00000013,0x000000a3,0x00000091,0x00000001,
-+0x00050085,0x00000013,0x000000a4,0x000000a3,
-+0x0000003b,0x00050081,0x00000013,0x000000a5,
-+0x000000a4,0x0000003b,0x000200f9,0x0000009c,
-+0x000200f8,0x0000009c,0x000700f5,0x00000013,
-+0x000000cf,0x000000a0,0x0000009b,0x000000a5,
-+0x000000a1,0x00050050,0x00000015,0x000000a7,
-+0x00000096,0x000000cf,0x00050083,0x00000015,
-+0x000000aa,0x000000a7,0x00000040,0x00050085,
-+0x00000015,0x000000ad,0x000000aa,0x0000001c,
-+0x000200f9,0x0000008a,0x000200f8,0x0000008a,
-+0x000700f5,0x00000015,0x000000d0,0x00000082,
-+0x00000063,0x000000ad,0x0000009c,0x0004003d,
-+0x000000ae,0x000000b1,0x000000b0,0x00050051,
-+0x00000013,0x000000b4,0x000000d0,0x00000000,
-+0x00050051,0x00000013,0x000000b5,0x000000d0,
-+0x00000001,0x00070050,0x00000014,0x000000b6,
-+0x000000b4,0x000000b5,0x0000004d,0x0000004d,
-+0x00040063,0x000000b1,0x00000011,0x000000b6,
-+0x0004003d,0x000000ae,0x000000b8,0x000000b7,
-+0x00050083,0x00000013,0x000000bb,0x00000047,
-+0x00000036,0x00070050,0x00000014,0x000000bc,
-+0x000000bb,0x0000004d,0x0000004d,0x0000004d,
-+0x00040063,0x000000b8,0x00000011,0x000000bc,
-+0x000200f9,0x000000bf,0x000200f8,0x000000bf,
-+0x000100fd,0x00010038
++0x00000055,0x00000054,0x00000045,0x00050083,
++0x00000013,0x00000056,0x00000047,0x00000055,
++0x000200f9,0x00000051,0x000200f8,0x00000057,
++0x00050051,0x00000013,0x00000059,0x00000040,
++0x00000001,0x00050085,0x00000013,0x0000005a,
++0x00000059,0x00000045,0x00050083,0x00000013,
++0x0000005b,0x0000005a,0x00000047,0x000200f9,
++0x00000051,0x000200f8,0x00000051,0x000700f5,
++0x00000013,0x000000cf,0x00000056,0x00000050,
++0x0000005b,0x00000057,0x00050041,0x0000004a,
++0x0000005e,0x00000018,0x0000005d,0x0004003d,
++0x00000013,0x0000005f,0x0000005e,0x000500ba,
++0x0000001e,0x00000060,0x0000005f,0x0000003b,
++0x000300f7,0x00000063,0x00000000,0x000400fa,
++0x00000060,0x00000062,0x00000067,0x000200f8,
++0x00000062,0x00050085,0x00000013,0x00000065,
++0x00000036,0x00000045,0x00050083,0x00000013,
++0x00000066,0x00000065,0x00000047,0x000200f9,
++0x00000063,0x000200f8,0x00000067,0x000200f9,
++0x00000063,0x000200f8,0x00000063,0x000700f5,
++0x00000013,0x000000d0,0x00000066,0x00000062,
++0x00000036,0x00000067,0x00070050,0x00000014,
++0x0000006a,0x00000048,0x000000cf,0x000000d0,
++0x00000047,0x00050041,0x0000006c,0x0000006d,
++0x00000018,0x00000032,0x0004003d,0x00000014,
++0x0000006e,0x0000006d,0x00050094,0x00000013,
++0x00000070,0x0000006e,0x0000006a,0x00050041,
++0x0000006c,0x00000072,0x00000018,0x00000071,
++0x0004003d,0x00000014,0x00000073,0x00000072,
++0x00050094,0x00000013,0x00000075,0x00000073,
++0x0000006a,0x00050041,0x0000006c,0x0000007c,
++0x00000018,0x0000007b,0x0004003d,0x00000014,
++0x0000007d,0x0000007c,0x00050094,0x00000013,
++0x0000007f,0x0000007d,0x0000006a,0x00070050,
++0x00000014,0x00000080,0x00000070,0x00000075,
++0x000000d5,0x0000007f,0x0006000c,0x00000013,
++0x00000086,0x00000001,0x00000004,0x0000007f,
++0x000500ba,0x0000001e,0x00000088,0x00000086,
++0x00000087,0x000300f7,0x0000008a,0x00000000,
++0x000400fa,0x00000088,0x00000089,0x0000008a,
++0x000200f8,0x00000089,0x0007004f,0x00000015,
++0x0000008d,0x00000080,0x00000080,0x00000000,
++0x00000001,0x00050050,0x00000015,0x00000090,
++0x0000007f,0x0000007f,0x00050088,0x00000015,
++0x00000091,0x0000008d,0x00000090,0x00050051,
++0x00000013,0x00000094,0x00000091,0x00000000,
++0x00050085,0x00000013,0x00000095,0x00000094,
++0x0000003b,0x00050081,0x00000013,0x00000096,
++0x00000095,0x0000003b,0x000300f7,0x0000009c,
++0x00000000,0x000400fa,0x0000004e,0x0000009b,
++0x000000a1,0x000200f8,0x0000009b,0x00050051,
++0x00000013,0x0000009e,0x00000091,0x00000001,
++0x00050085,0x00000013,0x0000009f,0x0000009e,
++0x0000003b,0x00050083,0x00000013,0x000000a0,
++0x0000003b,0x0000009f,0x000200f9,0x0000009c,
++0x000200f8,0x000000a1,0x00050051,0x00000013,
++0x000000a3,0x00000091,0x00000001,0x00050085,
++0x00000013,0x000000a4,0x000000a3,0x0000003b,
++0x00050081,0x00000013,0x000000a5,0x000000a4,
++0x0000003b,0x000200f9,0x0000009c,0x000200f8,
++0x0000009c,0x000700f5,0x00000013,0x000000d1,
++0x000000a0,0x0000009b,0x000000a5,0x000000a1,
++0x00050050,0x00000015,0x000000a7,0x00000096,
++0x000000d1,0x00050083,0x00000015,0x000000aa,
++0x000000a7,0x00000040,0x00050085,0x00000015,
++0x000000ad,0x000000aa,0x0000001c,0x000200f9,
++0x0000008a,0x000200f8,0x0000008a,0x000700f5,
++0x00000015,0x000000d2,0x00000082,0x00000063,
++0x000000ad,0x0000009c,0x0004003d,0x000000ae,
++0x000000b1,0x000000b0,0x00050051,0x00000013,
++0x000000b4,0x000000d2,0x00000000,0x00050051,
++0x00000013,0x000000b5,0x000000d2,0x00000001,
++0x00070050,0x00000014,0x000000b6,0x000000b4,
++0x000000b5,0x0000004d,0x0000004d,0x00040063,
++0x000000b1,0x00000011,0x000000b6,0x0004003d,
++0x000000b7,0x000000ba,0x000000b9,0x00050083,
++0x00000013,0x000000bd,0x00000047,0x00000036,
++0x00070050,0x00000014,0x000000be,0x000000bd,
++0x0000004d,0x0000004d,0x0000004d,0x00040063,
++0x000000ba,0x00000011,0x000000be,0x000200f9,
++0x000000c1,0x000200f8,0x000000c1,0x000100fd,
++0x00010038
 +};
 diff --git a/dm/gfx/vk_android/vka.h b/dm/gfx/vk_android/vka.h
-index 52212eb6..a174d403 100644
+index 52212eb6..4d898452 100644
 --- a/dm/gfx/vk_android/vka.h
 +++ b/dm/gfx/vk_android/vka.h
 @@ -5,6 +5,13 @@
@@ -410,12 +1017,14 @@ index 52212eb6..a174d403 100644
      int mem_budget;                                 // VK_EXT_memory_budget: the texture cache's limit reads the image heap's budget and usage (vka_tex.c, vka_texlimit.h)
      void *perf_hint;                                // vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor
      // The draw path's device facts: push descriptors (and how many a set may hold), vertex input dynamic state, robustness2's null descriptors, 8-bit indices,
-@@ -468,6 +475,8 @@ void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
+@@ -468,6 +475,10 @@ void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
  // twin), so the result is written sRGB-encoded
  int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst, int enc, vka_img *depth, vka_img *motion, const p_dlss_t2t *o);   // vka_fsr3.c: FSR 3.1 for DM_VK_DLSS=4; 0 = not done (the caller falls back to FSR 1)
  int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh);
 +int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int bx, int by, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
-+                  float jx, float jy, int reset, int mode, float ysg, int zgl);   // PEANUTS: vka_dlss.c, TotK's temporal upscaler
++                  float jx, float jy, int reset, int mode, float ysg, int zgl, const float cam[3]);   // PEANUTS: vka_dlss.c, TotK's temporal upscaler (cam: near, far, vertical fov)
++const VkDeviceCreateInfo *vka_fsr4_prepare(const VkDeviceCreateInfo *dci, uint32_t api);   // PEANUTS: vka_dlss.c, FSR 4's provider: its device contract (DM_VK_FSR4_LIB)
++void vka_fsr4_release(void);
  int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);   // a scaled copy, sRGB-encoded with enc
  int vka_dlss_ready(void);   // the stand-in's pipelines are made (vka_dlss_scale can run)
  // The control line "screenshot" (vka_ctl.c): the present copies the window texture's crop into its command buffer, then hands the texels to the PNG writer once that submission is done
@@ -433,7 +1042,7 @@ index b590769d..f3d44afa 100644
  #include "../nvn/nvn_hmap.h"
  #include "../../host/plat/plat.h"
 diff --git a/dm/gfx/vk_android/vka_ctl.c b/dm/gfx/vk_android/vka_ctl.c
-index 10e907bb..8a92b66f 100644
+index 10e907bb..74762fe0 100644
 --- a/dm/gfx/vk_android/vka_ctl.c
 +++ b/dm/gfx/vk_android/vka_ctl.c
 @@ -8,7 +8,7 @@
@@ -450,12 +1059,12 @@ index 10e907bb..8a92b66f 100644
  static const char *const g_live[] = {"DM_VK_TABLE_PREMAKE", /* PEANUTS: a table's first textures made at the draw (vka_draw.c make_images) */ "DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
                                       "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_DS_PASS" /* PEANUTS(upstream-candidate) */, "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
 -                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
-+                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS_SHARP", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
++                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS_SHARP", "DM_VK_FSR4_JX", "DM_VK_FSR4_JY", "DM_VK_FSR4_MV", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
                                       "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
                                       "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* PEANUTS: the CRT filter (vka_present.c crt_copy) */
                                       "DM_VK_PRESENT_SGSR", /* PEANUTS: SGSR 1 as the present's scaling step (vka_present.c sgsr_copy) */ NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth)
 diff --git a/dm/gfx/vk_android/vka_dev.c b/dm/gfx/vk_android/vka_dev.c
-index 6022ce39..d3030705 100644
+index 6022ce39..6f879c56 100644
 --- a/dm/gfx/vk_android/vka_dev.c
 +++ b/dm/gfx/vk_android/vka_dev.c
 @@ -1,6 +1,6 @@
@@ -476,11 +1085,23 @@ index 6022ce39..d3030705 100644
      free(ie);
      const char *layer = "VK_LAYER_KHRONOS_validation"; uint32_t nlayer = 0;
      const char *ve = getenv("DM_VK_VALIDATE");
+@@ -300,7 +303,10 @@ static int init_once(void) {
+     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = V.qf, .queueCount = 1, .pQueuePriorities = &prio};
+     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
+     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
+-    if ((r = vk.vkCreateDevice(V.pd, &dci, NULL, &V.dev))) { VRED("vkCreateDevice %d", r); return 0; }
++    const VkDeviceCreateInfo *dcp = vka_fsr4_prepare(&dci, ai.apiVersion);   // PEANUTS: FSR 4's provider (DM_VK_FSR4_LIB) adds its contract; else dci itself
++    r = vk.vkCreateDevice(V.pd, dcp, NULL, &V.dev); vka_fsr4_release();
++    if (r && dcp != &dci) { VRED("vkCreateDevice with FSR 4's contract %d: without it", r); r = vk.vkCreateDevice(V.pd, &dci, NULL, &V.dev); }
++    if (r) { VRED("vkCreateDevice %d", r); return 0; }
+ #define D(f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f);
+     VKA_DEVICE_FNS(D)
+ #undef D
 diff --git a/dm/gfx/vk_android/vka_dlss.c b/dm/gfx/vk_android/vka_dlss.c
-index 31f7af0b..8b7d53cc 100644
+index 31f7af0b..034c5242 100644
 --- a/dm/gfx/vk_android/vka_dlss.c
 +++ b/dm/gfx/vk_android/vka_dlss.c
-@@ -11,15 +11,16 @@
+@@ -11,16 +11,17 @@
  // Both end in a 1:1 blit of an RGBA16F work image into the output texture. DM_VK_DLSS_SHARP (0..100, default 15) is RCAS's strength; DM_VK_DLSS_JX / _JY and
  // DM_VK_GSR2_MV are the jitter's and the motion vectors' signs. Every switch is read at every evaluation; DM_VK_GPUPROF lists the passes.
  // 0 = not done (no push descriptors, a pipeline or work image failed, no depth or motion for GSR2, the output format cannot be blitted): the caller's bilinear blit
@@ -495,10 +1116,12 @@ index 31f7af0b..8b7d53cc 100644
  #include <string.h>
  
 -enum { P_PREP, P_EASU, P_RCAS, P_GCONV, P_GACT, P_GUP, P_COPY, NPIPE };
+-typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; uint32_t w, h; } wimg;
 +enum { P_PREP, P_EASU, P_RCAS, P_GCONV, P_GACT, P_GUP, P_COPY, P_TMV, NPIPE };
- typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; uint32_t w, h; } wimg;
++typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; uint32_t w, h; VkFormat fmt; } wimg;   // PEANUTS: fmt (0: RGBA16F)
  // GSR2's tunes: motion -> current weight, motion -> box shrink, history weight scale, 3-pass box tolerance, the motion ramp (lo, hi; hi <= lo = off), history
  // weight scale on the ramp (-1 = hscale), anti-flicker fade and box shrink on the ramp, Catmull-Rom history (1 everywhere, 2 along the ramp), the cap of the
+ // still-pixel box size (upstream 20), velocity rejection (strength, threshold and slope in pixels of a 640x360 grid), the motion of the output pixel's render
 @@ -40,9 +41,10 @@ enum { G_NT = sizeof G_TUNES / sizeof G_TUNES[0], G_CLARITY0 = 3 };
  static float ovr(float v, float o) { return isnan(o) ? v : o; }
  static struct {
@@ -522,7 +1145,42 @@ index 31f7af0b..8b7d53cc 100644
      for (int k = 0; k < NPIPE && !r; k++) {
          VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size[k], .pCode = code[k]}; VkShaderModule m = VK_NULL_HANDLE;
          r = vk.vkCreateShaderModule(V.dev, &mi, NULL, &m);
-@@ -161,10 +163,11 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
+@@ -78,11 +80,13 @@ static int dl_ready(void) {
+ static void wimg_free(void *p) { wimg *w = p; vk.vkDestroyImageView(V.dev, w->view, NULL); vk.vkDestroyImage(V.dev, w->img, NULL); vk.vkFreeMemory(V.dev, w->mem, NULL); free(p); }
+ // An RGBA16F work image of w x h (storage, sampled, blit source, clear target) in GENERAL; a new one is cleared to zeros (a history's first read has weight 0, and 0 * NaN
+ // is NaN). Returns 2 when it was made now (the history starts again), 1 when it was there, 0 on failure. The old one goes once the GPU is past it
+-static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height) {
+-    if (w->img && w->w == width && w->h == height) return 1;
++static int wimg_getf(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height, VkFormat fmt);
++static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height) { return wimg_getf(cb, w, width, height, VK_FORMAT_R16G16B16A16_SFLOAT); }
++static int wimg_getf(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height, VkFormat fmt) {   // PEANUTS: a format of its own (TotK's R32F depth)
++    if (w->img && w->w == width && w->h == height && (w->fmt ? w->fmt : VK_FORMAT_R16G16B16A16_SFLOAT) == fmt) return 1;
+     if (w->img) { wimg *o = malloc(sizeof *o); if (o) { *o = *w; vka_after(vka_fence_last(), wimg_free, o); } }
+     memset(w, 0, sizeof *w);
+-    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
++    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = fmt, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
+         .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &w->img);
+     VkMemoryRequirements mr = {0}; if (!r) vk.vkGetImageMemoryRequirements(V.dev, w->img, &mr);
+@@ -90,7 +94,7 @@ static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height
+     if (!r && ai.memoryTypeIndex == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+     if (!r) r = vk.vkAllocateMemory(V.dev, &ai, NULL, &w->mem);
+     if (!r) r = vk.vkBindImageMemory(V.dev, w->img, w->mem, 0);
+-    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = w->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
++    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = w->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+     if (!r) r = vk.vkCreateImageView(V.dev, &vi, NULL, &w->view);
+     if (r) {
+         VRED_ONCE("DLSS stand-in: work image %ux%u: %d", width, height, r);
+@@ -102,7 +106,7 @@ static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height
+     vka_img_barrier(cb, w->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+     VkClearColorValue z = {{0, 0, 0, 0}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+     vk.vkCmdClearColorImage(cb, w->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg);
+-    w->w = width; w->h = height; return 2;
++    w->w = width; w->h = height; w->fmt = fmt; return 2;
+ }
+ // One compute pass: inputs in[0..3] (sampled, GENERAL; missing ones repeat in[0]) with samplers sm, outputs out[0..1] (storage; a missing second repeats the first)
+ static void dpass(VkCommandBuffer cb, int pipe, const VkImageView in[4], const VkSampler sm[4], VkImageView o0, VkImageView o1, const void *pc, uint32_t w, uint32_t h) {
+@@ -161,10 +165,11 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
      const char *how = "";
      if (mode == 3) {
          const tex_t *dt = o->tex[DLSS_DEPTH], *mt = o->tex[DLSS_MOTION];
@@ -535,7 +1193,7 @@ index 31f7af0b..8b7d53cc 100644
          if (!dv || !mv) { VRED_ONCE("DLSS stand-in: GSR2 without a sampled depth (%s) or motion (%s) image: FSR 1 instead", dv ? "ok" : "none", mv ? "ok" : "none"); mode = 2; }
          else {
              if (o->base[DLSS_DEPTH][0] || o->base[DLSS_DEPTH][1] || o->base[DLSS_MOTION][0] || o->base[DLSS_MOTION][1]) VRED_ONCE("DLSS stand-in: depth / motion rectangles away from the origin: read from the origin");
-@@ -179,7 +182,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
+@@ -179,7 +184,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
              if (D.lmode != 3) f = 1;   // a switch back into GSR2 starts the history again
              vka_barrier(cb);
              if (D.lmode != 3) VLOG("DLSS stand-in: GSR2 depth VkFormat %d %ux%u, motion VkFormat %d %ux%u, colour VkFormat %d %ux%u, mv scale %.1f %.1f, flags %#x",
@@ -544,21 +1202,158 @@ index 31f7af0b..8b7d53cc 100644
              // The tune: DM_VK_GSR2_TUNE when set (0..7, dev A/B), else the clarity step (the launcher's Motion clarity slider, DM_VK_GSR2_CLARITY 0..4, default 2 = m2)
              int ti = VKA_ENV("DM_VK_GSR2_TUNE", -1), cl = VKA_ENV("DM_VK_GSR2_CLARITY", 2); cl = cl < 0 ? 0 : cl > 4 ? 4 : cl;
              if (ti < 0 || ti >= G_NT) ti = G_CLARITY0 + cl;
-@@ -240,4 +243,30 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
+@@ -240,4 +245,173 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
          VLOG("DLSS stand-in (%s): %dx%d → %dx%d, reset %u, jitter %.3f %.3f (%llu evaluations)", how, iw, ih, ow, oh, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)D.n);
      return mode;
  }
++// PEANUTS begin: AMD FSR 4 through an FFX API provider library loaded at run time (DM_VK_FSR4_LIB: Vela's amd_fidelityfx_upscaler_vk.so, GPL-3.0, not
++// shipped; with VELA_NPU=1 and Vela's VK_LAYER_VELA_npu + fsr4npud its network runs on the Snapdragon NPU). Only the API's MIT headers are built in (ffx/).
++// The provider negotiates the device (vka_fsr4_prepare, before vkCreateDevice: descriptor buffers and the rest of its contract), takes inverted depth,
++// render-size non-jittered motion and inputs of exactly the render size, and records into the replay's command buffer. VELANPU1 (mode 2, async) is chained to
++// the context only under VELA_NPU=1, as Vela's own bridge sends it. DM_VK_FSR4_JX / _JY / _MV (live): the jitter's and the motion's signs
++#include <dlfcn.h>
++#include <wchar.h>
++#define __declspec(x)
++#include "ffx/upscalers/include/ffx_upscale.h"
++#undef __declspec
++#define F4_VK_PREPARE 0x4656584450524550ull
++#define F4_VK_RELEASE 0x4656584452454c53ull
++typedef struct { ffxQueryDescHeader header; VkPhysicalDevice pd; const VkDeviceCreateInfo *src; uint32_t api; PFN_vkGetPhysicalDeviceFeatures2 gpf2; PFN_vkEnumerateDeviceExtensionProperties ede;
++                 const VkDeviceCreateInfo *out; void *token; const char *err; } f4_prep;
++typedef struct { ffxQueryDescHeader header; void *token; } f4_rel;
++typedef struct { ffxCreateContextDescHeader header; VkDevice dev; VkPhysicalDevice pd; PFN_vkGetDeviceProcAddr gdpa; } f4_backend;
++typedef struct { ffxApiHeader header; uint32_t mode; } f4_npu;
++static struct { void *lib; PfnFfxCreateContext create; PfnFfxDestroyContext destroy; PfnFfxDispatch dispatch; PfnFfxQuery query; void *token; ffxContext ctx;
++                uint32_t ow, oh; int failed, prepared, ctx_failed; uint64_t n, nfail; } F4;
++static int f4_load(void) {
++    if (F4.lib) return 1;
++    if (F4.failed) return 0;
++    const char *p = getenv("DM_VK_FSR4_LIB"); F4.failed = 1;
++    if (!p || !*p) return 0;
++    F4.lib = dlopen(p, RTLD_NOW | RTLD_LOCAL);
++    if (!F4.lib) { VRED("FSR 4: %s: %s", p, dlerror()); return 0; }
++    F4.create = (PfnFfxCreateContext)dlsym(F4.lib, "ffxCreateContext"); F4.destroy = (PfnFfxDestroyContext)dlsym(F4.lib, "ffxDestroyContext");
++    F4.dispatch = (PfnFfxDispatch)dlsym(F4.lib, "ffxDispatch"); F4.query = (PfnFfxQuery)dlsym(F4.lib, "ffxQuery");
++    if (!F4.create || !F4.destroy || !F4.dispatch || !F4.query) { VRED("FSR 4: %s lacks the FFX API exports", p); dlclose(F4.lib); F4.lib = NULL; return 0; }
++    F4.failed = 0; VLOG("FSR 4: provider %s loaded (VELA_NPU=%s)", p, getenv("VELA_NPU") ? getenv("VELA_NPU") : "unset"); return 1;
++}
++const VkDeviceCreateInfo *vka_fsr4_prepare(const VkDeviceCreateInfo *dci, uint32_t api) {
++    if (!f4_load()) return dci;
++    // The provider refuses a feature structure it does not know (the replay's feedback-loop dynamic state, ...): such a structure is taken out of the
++    // chain for the negotiation and put back at the end of the provider's chain (it is the replay's own request, which the provider does not need)
++    VkBaseOutStructure *removed[16]; int nr = 0; f4_prep q; ffxReturnCode_t r = 0;
++    for (int tries = 0; tries < 16; tries++) {
++        memset(&q, 0, sizeof q); q.header.type = F4_VK_PREPARE; q.pd = V.pd; q.src = dci; q.api = api;
++        q.gpf2 = vk.vkGetPhysicalDeviceFeatures2; q.ede = vk.vkEnumerateDeviceExtensionProperties;
++        r = F4.query(NULL, &q.header);
++        if (!r && q.out) break;
++        const char *e = q.err ? strstr(q.err, "unhandled device pNext sType=") : NULL; if (!e || nr == 16) break;
++        uint32_t st = (uint32_t)strtoul(e + 29, NULL, 10);
++        VkBaseOutStructure *pv = (VkBaseOutStructure *)dci, *n = pv->pNext;
++        while (n && (uint32_t)n->sType != st) { pv = n; n = n->pNext; }
++        if (!n) break;
++        pv->pNext = n->pNext; n->pNext = NULL; removed[nr++] = n;
++        VLOG("FSR 4: feature structure %u out of the provider's negotiation (put back after it)", st);
++    }
++    if (r || !q.out) {
++        VkBaseOutStructure *t = (VkBaseOutStructure *)dci; while (t->pNext) t = t->pNext;
++        for (int i = 0; i < nr; i++) { t->pNext = removed[i]; t = removed[i]; }
++        VRED("FSR 4: the provider did not prepare the device (%u: %s): FSR 4 off", r, q.err ? q.err : "no message"); F4.failed = 1; return dci;
++    }
++    VkBaseOutStructure *t = (VkBaseOutStructure *)q.out; while (t->pNext) t = t->pNext;
++    for (int i = 0; i < nr; i++) {
++        int dup = 0; for (VkBaseOutStructure *c = (VkBaseOutStructure *)q.out->pNext; c; c = c->pNext) if (c->sType == removed[i]->sType) dup = 1;
++        if (!dup) { t->pNext = removed[i]; t = removed[i]; }
++    }
++    F4.token = q.token; F4.prepared = 1; VLOG("FSR 4: the device made with the provider's contract (%u extensions, %d of the replay's structures put back)", q.out->enabledExtensionCount, nr);
++    return q.out;
++}
++void vka_fsr4_release(void) { if (F4.token && F4.query) { f4_rel r; memset(&r, 0, sizeof r); r.header.type = F4_VK_RELEASE; r.token = F4.token; F4.query(NULL, &r.header); F4.token = NULL; } }
++static void f4_msg(uint32_t type, const wchar_t *m) {
++    char b[400]; size_t i = 0; for (; m && m[i] && i < sizeof b - 1; i++) b[i] = m[i] < 128 ? (char)m[i] : '?'; b[i] = 0;
++    static _Atomic int n; if (atomic_fetch_add(&n, 1) < 200 || strstr(b, "NPU")) VLOG("FSR 4 (provider %s): %s", type == FFX_API_MESSAGE_TYPE_ERROR ? "error" : "warning", b);
++}
++static int f4_ready(void) { return F4.lib && F4.prepared && !F4.ctx_failed; }
++static uint32_t f4_fmt(VkFormat f) {
++    switch (f) {
++    case VK_FORMAT_B10G11R11_UFLOAT_PACK32: return FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT;
++    case VK_FORMAT_R16G16B16A16_SFLOAT: return FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT;
++    case VK_FORMAT_R32_SFLOAT: return FFX_API_SURFACE_FORMAT_R32_FLOAT;
++    case VK_FORMAT_R16G16_SFLOAT: return FFX_API_SURFACE_FORMAT_R16G16_FLOAT;
++    case VK_FORMAT_R8G8B8A8_UNORM: return FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
++    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM;
++    default: return FFX_API_SURFACE_FORMAT_UNKNOWN;
++    }
++}
++static struct FfxApiResource f4_res(VkImage im, VkFormat f, uint32_t w, uint32_t h, uint32_t usage) {
++    struct FfxApiResource r; memset(&r, 0, sizeof r);
++    r.resource = (void *)im; r.description.type = FFX_API_RESOURCE_TYPE_TEXTURE2D; r.description.format = f4_fmt(f);
++    r.description.width = w; r.description.height = h; r.description.depth = 1; r.description.mipCount = 1; r.description.usage = usage;
++    r.state = usage == FFX_API_RESOURCE_USAGE_UAV ? FFX_API_RESOURCE_STATE_UNORDERED_ACCESS : FFX_API_RESOURCE_STATE_COMPUTE_READ;   // inputs: SHADER_READ_ONLY_OPTIMAL (f4_run)
++    return r;
++}
++static int f4_run(VkCommandBuffer cb, vka_img *s, VkImage z, VkImage mv, int iw, int ih, vka_img *d, uint32_t dl, int ow, int oh, float jx, float jy, int reset, const float cam[3]) {
++    if (!wimg_get(cb, &D.r, (uint32_t)ow, (uint32_t)oh)) return 0;
++    if (F4.ctx && (F4.ow != (uint32_t)ow || F4.oh != (uint32_t)oh)) { vk.vkDeviceWaitIdle(V.dev); F4.destroy(&F4.ctx, NULL); F4.ctx = NULL; }
++    if (!F4.ctx) {
++        f4_backend be; memset(&be, 0, sizeof be); be.header.type = 3; be.dev = V.dev; be.pd = V.pd; be.gdpa = vk.vkGetDeviceProcAddr;
++        f4_npu npu; memset(&npu, 0, sizeof npu); npu.header.type = 0x56454C414E505531ull; npu.mode = 2;
++        const char *vn = getenv("VELA_NPU"); if (vn && !strcmp(vn, "1")) be.header.pNext = &npu.header;
++        struct ffxCreateContextDescUpscale c; memset(&c, 0, sizeof c);
++        c.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE; c.header.pNext = &be.header;
++        c.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE | FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION | FFX_UPSCALE_ENABLE_DEPTH_INVERTED;
++        c.maxRenderSize.width = (uint32_t)ow; c.maxRenderSize.height = (uint32_t)oh; c.maxUpscaleSize.width = (uint32_t)ow; c.maxUpscaleSize.height = (uint32_t)oh;
++        c.fpMessage = f4_msg;
++        ffxReturnCode_t r = F4.create(&F4.ctx, &c.header, NULL);
++        if (r || !F4.ctx) { VRED("FSR 4: context %dx%d refused (%u): GSR2 instead", ow, oh, r); F4.ctx = NULL; F4.ctx_failed = 1; return 0; }
++        F4.ow = (uint32_t)ow; F4.oh = (uint32_t)oh; reset = 1;
++        VLOG("FSR 4: context for %dx%d output (HDR, auto exposure, inverted depth, dynamic resolution%s)", ow, oh, be.header.pNext ? ", Vela NPU async" : "");
++    }
++    vka_barrier(cb);
++    struct ffxDispatchDescUpscale u; memset(&u, 0, sizeof u);
++    u.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE; u.commandList = (void *)cb;
++    u.color = f4_res(s->img, s->f.vk, s->w, s->h, FFX_API_RESOURCE_USAGE_READ_ONLY);
++    u.depth = f4_res(z, VK_FORMAT_R32_SFLOAT, (uint32_t)iw, (uint32_t)ih, FFX_API_RESOURCE_USAGE_READ_ONLY);
++    u.motionVectors = f4_res(mv, VK_FORMAT_R16G16_SFLOAT, (uint32_t)iw, (uint32_t)ih, FFX_API_RESOURCE_USAGE_READ_ONLY);
++    u.output = f4_res(D.r.img, VK_FORMAT_R16G16B16A16_SFLOAT, (uint32_t)ow, (uint32_t)oh, FFX_API_RESOURCE_USAGE_UAV);
++    u.jitterOffset.x = jx * VKA_ENVF("DM_VK_FSR4_JX", 1); u.jitterOffset.y = jy * VKA_ENVF("DM_VK_FSR4_JY", 1);
++    u.motionVectorScale.x = u.motionVectorScale.y = VKA_ENVF("DM_VK_FSR4_MV", 1);
++    u.renderSize.width = (uint32_t)iw; u.renderSize.height = (uint32_t)ih; u.upscaleSize.width = (uint32_t)ow; u.upscaleSize.height = (uint32_t)oh;
++    float sharp = VKA_ENVF("DM_VK_DLSS_SHARP", 15); u.enableSharpening = sharp > 0; u.sharpness = sharp < 0 ? 0 : sharp > 100 ? 1 : sharp / 100;
++    u.frameTimeDelta = 33.3f; u.preExposure = 1.0f; u.reset = reset != 0;
++    u.cameraNear = cam[0]; u.cameraFar = cam[1]; u.cameraFovAngleVertical = cam[2]; u.viewSpaceToMetersFactor = 1.0f;
++    // The provider reads its inputs in SHADER_READ_ONLY_OPTIMAL (COMPUTE_READ); the replay keeps its images in GENERAL: there and back around the dispatch
++    VkImage in3[3] = {s->img, z, mv}; VkImageAspectFlags as3[3] = {VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT};
++    for (int i = 0; i < 3; i++) vka_img_barrier(cb, in3[i], as3[i], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++    // The provider records with the driver's own entry points, not the replay's (vka_enc.c: the replay thread's calls into this command buffer are made by the
++    // encoder thread): everything queued before is made first, so its commands land in order and no two threads record into the buffer at once
++    vka_enc_sync();
++    ffxReturnCode_t r = F4.dispatch(&F4.ctx, &u.header);
++    vka_dyn_invalidate();   // (the provider bound pipelines and descriptor buffers of its own)
++    for (int i = 0; i < 3; i++) vka_img_barrier(cb, in3[i], as3[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
++    vka_barrier(cb);
++    if (r) { F4.nfail++; if (F4.nfail < 8 || !(F4.nfail & (F4.nfail - 1))) VRED("FSR 4: dispatch refused (%u, %llu so far): GSR2 draws the frame", r, (unsigned long long)F4.nfail); return 0; }
++    VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {ow, oh, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, dl, 0, 1}, {{0, 0, 0}, {ow, oh, 1}}};
++    vk.vkCmdBlitImage(cb, D.r.img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
++    vka_barrier(cb);
++    F4.n++; if (F4.n == 1 || !(F4.n & (F4.n - 1)) || F4.n % 1800 == 0) VLOG("FSR 4: %dx%d -> %dx%d (%llu frames, %llu refused), jitter %.3f %.3f, near %g far %g fov %.3f",
++                                                                        iw, ih, ow, oh, (unsigned long long)F4.n, (unsigned long long)F4.nfail, jx, jy, cam[0], cam[1], cam[2]);
++    D.lmode = 5;
++    return 1;
++}
++// PEANUTS end
 +// PEANUTS begin: Tears of the Kingdom's temporal upscaler (vka_draw.c tku_*, docs/totk-upscale.md). The scene colour s (iw x ih from the origin) and its D32 depth z
 +// to d's ow x oh: the camera motion and the reversed depth made from z and the reprojection matrix m (row-major, last view-projection x this frame's inverse, no jitter),
 +// then vka_dlss_run's GSR2 (mode 3) or FSR 1 (mode 2) with the frame's jitter jx, jy (render pixels). 0 = not done (the caller draws the game's own scaler)
 +int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int bx, int by, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
-+                  float jx, float jy, int reset, int mode, float ysg, int zgl) {
-+    if (!dl_ready() || (mode != 2 && mode != 3)) return 0;
-+    if (mode == 3) {
++                  float jx, float jy, int reset, int mode, float ysg, int zgl, const float cam[3]) {
++    if (!dl_ready() || (mode != 2 && mode != 3 && mode != 5)) return 0;
++    if (mode == 5 && (bx || by || iw != (int)s->w || ih != (int)s->h || !f4_ready())) mode = 3;   // FSR 4 takes inputs of exactly the render size, from the origin
++    if (mode == 3 || mode == 5) {
 +        uint32_t zl = 0; VkImageView zv = z && (z->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && vka_img_lv(z, &zl) ? src_view(z, zl, VK_IMAGE_ASPECT_DEPTH_BIT, 0) : VK_NULL_HANDLE;
 +        if (!zv) { VRED_ONCE("TotK upscaler: no sampled view of the scene depth: FSR 1 instead"); mode = 2; }
 +        else {
-+            if (!wimg_get(cb, &D.tmv, (uint32_t)iw, (uint32_t)ih) || !wimg_get(cb, &D.tz, (uint32_t)iw, (uint32_t)ih)) return 0;
++            if (!wimg_getf(cb, &D.tmv, (uint32_t)iw, (uint32_t)ih, VK_FORMAT_R16G16_SFLOAT) || !wimg_getf(cb, &D.tz, (uint32_t)iw, (uint32_t)ih, VK_FORMAT_R32_SFLOAT)) return 0;
 +            vka_barrier(cb);
 +            struct { float m[16]; float size[2], ysg, zgl; int32_t base[2]; float dbg, pad[9]; } pc = {{0}, {(float)iw, (float)ih}, ysg, (float)zgl, {bx, by}, 0, {0}};
 +            memcpy(pc.m, m, sizeof pc.m);
@@ -566,6 +1361,12 @@ index 31f7af0b..8b7d53cc 100644
 +            VkImageView in[4] = {zv}; VkSampler sm[4] = {D.ns}; dpass(cb, P_TMV, in, sm, D.tmv.view, D.tz.view, &pc, (uint32_t)iw, (uint32_t)ih);
 +            g_ov_dv = D.tz.view; g_ov_mv = D.tmv.view;
 +        }
++    }
++    if (mode == 5 && g_ov_dv) {
++        int r5 = f4_run(cb, s, D.tz.img, D.tmv.img, iw, ih, d, dl, ow, oh, jx, jy, reset, cam);
++        g_ov_dv = g_ov_mv = VK_NULL_HANDLE;
++        if (r5) return 5;
++        mode = 3; g_ov_dv = D.tz.view; g_ov_mv = D.tmv.view;   // FSR 4 refused the frame: GSR2 draws it
 +    }
 +    p_dlss o; memset(&o, 0, sizeof o);
 +    o.jitter[0] = jx; o.jitter[1] = jy; o.mv[0] = o.mv[1] = 1.0f; o.reset = reset ? 1 : 0;
@@ -576,7 +1377,7 @@ index 31f7af0b..8b7d53cc 100644
 +// PEANUTS end
  #endif
 diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
-index c861ddf0..1e4add70 100644
+index c861ddf0..11e6ac85 100644
 --- a/dm/gfx/vk_android/vka_draw.c
 +++ b/dm/gfx/vk_android/vka_draw.c
 @@ -5,7 +5,7 @@
@@ -613,7 +1414,7 @@ index c861ddf0..1e4add70 100644
      g_rtl_pass = rtl_size(w, h); g_rtl_d = 0;
      if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the pass's targets
          char b[600]; size_t bn = 0;
-@@ -1008,6 +1010,148 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
+@@ -1008,6 +1010,154 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
  }
  // PEANUTS end
  int vka_cpu_read(uint64_t addr, void *out, size_t n) { return cpu_read(addr, out, n); }
@@ -631,7 +1432,7 @@ index c861ddf0..1e4add70 100644
 +    uint32_t last_sw, last_sh, last_ow, last_oh; int last_p[4];                                     // the last whole frame's
 +    float sx, sy; int ph, nph; uint64_t nap, nkeep, nskip, nfail, nfr; int vp_logged;
 +    tex_t tl, tz; int have_tex;                                         // phase 2: the light target and the scene depth (copies: the replay finds the images by serial)
-+    double cur[16], prev[16]; int cur_ok, prev_ok; uint64_t cur_f, prev_f; float vw, vh, last_vw, last_vh, vx, vy;   // the scene camera's view-projection without jitter; its viewport
++    float cam[3]; double cur[16], prev[16]; int cur_ok, prev_ok; uint64_t cur_f, prev_f; float vw, vh, last_vw, last_vh, vx, vy;   // the scene camera's view-projection without jitter; its viewport
 +    int scaled; uint64_t nup, nupf, nreset;
 +} TK;
 +uint64_t vka_frame(void);
@@ -705,6 +1506,12 @@ index c861ddf0..1e4add70 100644
 +    for (int k = 0; k < 16; k++) TK.cur[k] = vp[k];
 +    for (int k = 0; k < 4; k++) { TK.cur[k] -= ox * vp[12 + k]; TK.cur[4 + k] -= oy * vp[12 + k]; }
 +    TK.cur_ok = 1; TK.cur_f = TK.frame;
++    {   // near, far, vertical fov for FSR 4 (GL depth: n = m11 / (m10 - 1), f = m11 / (m10 + 1); near = 0: n = m11 / m10, f = m11 / (m10 + 1))
++        float a = p[10], b = p[11]; int gl = !vka_depth_zero();
++        TK.cam[0] = gl ? b / (a - 1.f) : b / a; TK.cam[1] = a + 1.f != 0.f ? b / (a + 1.f) : 1e6f; TK.cam[2] = 2.f * atanf(1.f / p[5]);
++        if (!(TK.cam[0] > 0.f)) TK.cam[0] = 0.1f;
++        if (!(TK.cam[1] > TK.cam[0])) TK.cam[1] = 1e6f;
++    }
 +    if (d->has_vp) { TK.vw = fabsf(d->vp[0][2]); TK.vh = fabsf(d->vp[0][3]); TK.vx = d->vp[0][0]; TK.vy = d->vp[0][3] < 0 ? d->vp[0][1] + d->vp[0][3] : d->vp[0][1]; } else { TK.vw = (float)TK.sw; TK.vh = (float)TK.sh; TK.vx = TK.vy = 0; }
 +}
 +static int tku_inv(const double *a, double *o) {   // 4x4 inverse, Gauss-Jordan with partial pivoting; 0 = singular
@@ -755,14 +1562,14 @@ index c861ddf0..1e4add70 100644
 +    float ysg = VKA_ENVF("DM_VK_TOTK_YSG", 1);
 +    float jx = TK.sx * (float)iw * .5f, jy = -ysg * TK.sy * (float)ih * .5f;
 +    vka_tex_own(o, g_cb);
-+    if (vka_dlss_totk(g_cb, s, sl, sfmt, z, bx, by, iw, ih, o, ol, enc, ow, oh, mf, jx, jy, reset, mode, ysg, !vka_depth_zero())) { vka_img_written(o); TK.nup++; return 1; }
++    if (vka_dlss_totk(g_cb, s, sl, sfmt, z, bx, by, iw, ih, o, ol, enc, ow, oh, mf, jx, jy, reset, mode, ysg, !vka_depth_zero(), TK.cam)) { vka_img_written(o); TK.nup++; return 1; }
 +    TK.nupf++; return 0;
 +}
 +// PEANUTS end
  // DM_VK_TEX_STATS_TABLE (vka_nanscan.c has the format): the bindless textures a draw reads through a record table of handles in a storage buffer, added to ims / bs / ts
  // (m used of cap); returns the new count. Words are read as the CPU sees them now (the records are the CPU's). Every texture is scanned once a frame (the draw's own inputs too)
  static const vka_res *res_buf(const vka_res *r, int n, int binding) { for (int i = 0; i < n; i++) if (r[i].what == VKA_R_BUF && r[i].binding == binding) return &r[i]; return NULL; }
-@@ -2944,6 +3088,7 @@ static void rd_run(const vka_dstate *d) {
+@@ -2944,6 +3094,7 @@ static void rd_run(const vka_dstate *d) {
  static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
      if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
      if (!(dw ? dw->ind : di->ind) && (dw ? dw->count : di->count) <= 0) return;   // PEANUTS: bounded draw ranges
@@ -770,7 +1577,7 @@ index c861ddf0..1e4add70 100644
      if (di && (unsigned)di->itype > NVN_INDEX_TYPE_UNSIGNED_INT) SKIP("unknown index type %d: skipped", di->itype);
      if (RUN.open && RUN.fast && di && !dw && g_inst_on && inst_fast(d, rt, has_rt, sc, has_sc, di)) {   // DM_VK_INSTANCE: the run's next object, no walk
          if (VKA_ENV("DM_VK_SHADER_STATS", 0) && g_ss_last >= 0) { ss_ent *e = &g_ss[g_ss_last]; e->draws++; e->joined++; e->inst++; e->verts += di->count > 0 ? di->count : 0; ss_tick(); }
-@@ -3421,6 +3566,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
+@@ -3421,6 +3572,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
               "alpha func %u; vp %g,%g %gx%g %g-%g sc %d,%d %ux%u;%s", g_rtl_d++, mesh ? "mesh" : "vertex", (unsigned long long)(mesh ? (sh[7] ? sh[7]->key : 0) : sh[0] ? sh[0]->key : 0),
               (unsigned long long)(sh[1] ? sh[1]->key : 0), prim, cnt, ins, (unsigned long long)ind, DY.cull, d->poly.cull, DY.ff, d->poly.front, DY.dt, DY.dw, DY.dc, k.depth_clamp, DY.stt, DY.rd,
               k.alpha_func, DY.vp.x, DY.vp.y, DY.vp.width, DY.vp.height, DY.vp.minDepth, DY.vp.maxDepth, DY.sc.offset.x, DY.sc.offset.y, DY.sc.extent.width, DY.sc.extent.height, cm);
@@ -2885,7 +3692,7 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..4c3e7b10
+index 00000000..3a7ee1f4
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
 @@ -0,0 +1,1616 @@
@@ -4458,7 +5265,7 @@ index 00000000..4c3e7b10
 +        ROW(K_HEAD, NULL, "Upscaling temporal", "Temporal upscaling", NULL, NULL, NULL, 0, 0);
 +        ROW(K_ENV, "DM_VK_TOTK_UPSCALE", "Upscaling temporal", "Temporal upscaling", "Não|Off=;Sim|On=1",
 +            "Troca a ampliação do jogo por um upscaler temporal (jitter da câmera, vetores de movimento).", "Replaces the game's scaler with a temporal upscaler (camera jitter, motion vectors).", 1, 0);
-+        ROW(K_ENV, "DM_VK_TOTK_MODE", "Upscaler", "Upscaler", "GSR2|GSR2=;FSR 1|FSR 1=2;Bilinear do jogo|Game's bilinear=1",
++        ROW(K_ENV, "DM_VK_TOTK_MODE", "Upscaler", "Upscaler", "GSR2|GSR2=;FSR 4 (Vela, NPU)|FSR 4 (Vela, NPU)=5;FSR 1|FSR 1=2;Bilinear do jogo|Game's bilinear=1",
 +            "GSR2: temporal, mais nítido parado. FSR 1: espacial. Bilinear: o do jogo, para comparar.", "GSR2: temporal, sharper when still. FSR 1: spatial. Bilinear: the game's own, to compare.", 1, 0);
 +        ROW(K_ENV, "DM_RENDER_SCALE", "Escala de renderização", "Render scale", "100%|100%=;90%|90%=0.9;85%|85%=0.85;80%|80%=0.8;75%|75%=0.75;70%|70%=0.7;67%|67%=0.67;60%|60%=0.6;50%|50%=0.5",
 +            "A cena desenhada menor (mais desempenho); o upscaler amplia para a saída do jogo.", "The scene drawn smaller (faster); the upscaler scales it to the game's output.", 1, 0);
