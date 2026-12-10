@@ -66,8 +66,27 @@ depth, the D16 lighting depth, the lighting then the effects into the light targ
 first pass with a B10G11R11 colour target and the D32 depth at the scene size arms the frame; the first pass into the light
 target with the scene depth after a D16 pass is the effects point.
 
-Still to find in phase 1: where the game scales the scene to the window (not in passes of the scene size; with
-`DM_RENDER_SCALE` below 1 it is the pass the upscaler replaces), the c4 camera block's layout on 1.4.3, and passes 43–44.
+### Phase 1 results (Odin 2, 2026-12-10)
+
+- **The scaling pass.** There is no pass of the window's size (1600x900): the game scales the scene to **1920x1080** and Peanuts
+  presents that to the window. The first 1920x1080 pass of a frame is one draw, a full-screen triangle (fragment shader
+  `ac58fc18eda5f387`, linear filter) that samples the light target (the same texture as the G-buffer's c5) into a 1920x1080
+  B10G11R11 target; the HUD is drawn into that target in the passes after it. That draw is what the upscaler replaces, and the
+  HUD stays as the game draws it.
+- **The camera block on 1.4.3.** The scene's camera is the vertex stage's **c1**, 0x940 bytes: projection at **0x70**
+  (row-major, last row 0 0 -1 0, aspect 16:9, no offset of its own) and view-projection at **0x30**, as in the recomp. Checked
+  live: the view-projection's last row equals minus the view's row 2 (0x20). Two such blocks are jittered a frame; the other
+  0x940 blocks (shadow, reflection and off-centre cameras) fail the checks and are left alone. (The `c4` of the plan's text is
+  the recomp's numbering of the same slot.)
+- **The recognition** (`DM_VK_TOTK_UPSCALE=1`, live) finds every stage each gameplay frame: G-buffer about pass 34–38 of the
+  frame's passes, lighting 74–79, effects 112–117, scaler 157–164 (pass numbers count the replay's split passes).
+- **The jitter** (`DM_VK_TOTK_JITTER`, live, default 1 under `DM_VK_TOTK_UPSCALE`): a Halton (2, 3) phase a frame (16 phases at
+  1600 to 1920), applied by an inline uniform update of 0x30..0xaf at the camera block's bind (`vka_rp_ub_defer`); an offset
+  already in the block is taken out first. Without an upscaler the picture shimmers by a sub-pixel, seen on the Odin 2;
+  0 updates failed.
+- Diagnostic: `DM_VK_RT_LOG_CAM=1` (live) adds to each `rt log draw` the vertex stage's uniform slots, with any perspective
+  projection found in them.
+- Passes 43–44 are still to identify (they sit before the scaler and may matter for phase 2's inputs).
 
 How to repeat: the TotK folder's `game.env` gets `DM_CTL='<folder>/ctl.txt'`; with the game in the world, append to that file
 `env DM_VK_RT_LOG_LINES=200000`, `env DM_VK_RT_LOG=1600x896`, then after a second `env DM_VK_RT_LOG=`; the lines are in
@@ -76,7 +95,7 @@ How to repeat: the TotK folder's `game.env` gets `DM_CTL='<folder>/ctl.txt'`; wi
 ## Risks and open questions
 
 - The scene recognition is game-specific and was found by hand in the recomp; it must be checked against Peanuts' replay of the same frames (pass order, formats), which may differ (render passes kept or split differently).
-- The c4 layout (where the view-projection sits) and the two-copy rule are per update: 1.4.3 is the one both projects support.
+- The camera block's layout (c1: view-projection 0x30, projection 0x70, checked on 1.4.3) and the two-copy rule are per update: 1.4.3 is the one both projects support.
 - Peanuts translates shaders at install, so phase 3 changes the build and every TotK install (a pack rebuild), and the pack format gains variants.
 - Mobile cost: the object pass draws moving objects twice; the replay thread is the tighter budget on the Odin.
 - Mixed licences only in phase 4 (GPL-3.0); phases 1–3 use MIT code from the recomp (keep its notices).
