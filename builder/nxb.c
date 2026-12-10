@@ -1966,6 +1966,10 @@ static void build_pump(void) {
             else snprintf(bld.err, sizeof bld.err, "%s", bld.phase ? "O host do jogo falhou (veja o Log)" : "O build falhou (veja o Log)");
         }
         hist_record(bld.ok, bld.canceled, bld.start);   // ui.c: the Builds page's history and the time estimates
+        if (bld.ok && bld.final[0]) {   // what was just built is current now: the lists do not wait for game_status.py, which runs only once the queue is over
+            stale_t *t = (stale_t *)stale_of_dir(bld.final);
+            if (t) t->bits &= bld.host_only ? ~(ST_HOST | ST_HOST_MUST) : 0;
+        }
         scan_library();
         detect_games();   // refreshes "done" and keeps the marks
         st_again = 1;     // and what is out of date (game_status.py, once no build runs)
