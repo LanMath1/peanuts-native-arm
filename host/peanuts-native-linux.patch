@@ -732,10 +732,10 @@ index 00000000..d0fa9053
 +#endif
 diff --git a/dm/gfx/vk_android/gsr2/totk_mv.comp b/dm/gfx/vk_android/gsr2/totk_mv.comp
 new file mode 100644
-index 00000000..d04e59ea
+index 00000000..059304a5
 --- /dev/null
 +++ b/dm/gfx/vk_android/gsr2/totk_mv.comp
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,34 @@
 +#version 450
 +// Tears of the Kingdom's camera motion for the temporal upscaler (vka_dlss.c vka_dlss_totk; docs/totk-upscale.md, Peanuts Native ARM, MIT).
 +// Each render pixel's depth taken back to the clip space of the last frame through one matrix (last view-projection x this frame's inverse, both without jitter, made
@@ -744,9 +744,10 @@ index 00000000..d04e59ea
 +precision highp float;
 +layout(local_size_x = 8, local_size_y = 8) in;
 +layout(set = 0, binding = 0) uniform highp sampler2D Depth;
++layout(set = 0, binding = 1) uniform highp sampler2D Obj;   // object motion (tkm): xy last frame NDC, z = 1 where an object drew; read when useObj
 +layout(set = 0, binding = 4, rg16f) uniform writeonly image2D Motion;   // RG16F (FSR 4 takes R16G16_SFLOAT motion)
 +layout(set = 0, binding = 5, r32f) uniform writeonly image2D RevDepth;   // R32F (FSR 4 takes 32-bit depth)
-+layout(push_constant) uniform P { vec4 m0, m1, m2, m3; vec2 size; float ysg; float zgl; ivec2 base; float dbg; } p;
++layout(push_constant) uniform P { vec4 m0, m1, m2, m3; vec2 size; float ysg; float zgl; ivec2 base; float useObj; float jx; float jy; float dbg; } p;
 +void main()
 +{
 +    ivec2 ip = ivec2(gl_GlobalInvocationID.xy);
@@ -756,26 +757,43 @@ index 00000000..d04e59ea
 +    vec4 c = vec4(uv.x * 2.0 - 1.0, p.ysg > 0.0 ? 1.0 - uv.y * 2.0 : uv.y * 2.0 - 1.0, p.zgl > 0.5 ? d * 2.0 - 1.0 : d, 1.0);
 +    vec4 q = vec4(dot(p.m0, c), dot(p.m1, c), dot(p.m2, c), dot(p.m3, c));
 +    vec2 mv = vec2(0.0);
-+    if (abs(q.w) > 1.0e-7) {
++    vec4 ob = p.useObj > 0.5 ? texelFetch(Obj, ip, 0) : vec4(0.0);
++    if (ob.z > 0.5) {   // an object drew here: its own last position (the variant, last frame's camera without jitter), the pixel's jitter taken out
++        vec2 puv = vec2(ob.x * 0.5 + 0.5, p.ysg > 0.0 ? 0.5 - ob.y * 0.5 : ob.y * 0.5 + 0.5);
++        mv = (puv - uv) * p.size + vec2(p.jx, p.jy);
++    } else if (abs(q.w) > 1.0e-7) {
 +        vec2 pn = q.xy / q.w;
 +        vec2 puv = vec2(pn.x * 0.5 + 0.5, p.ysg > 0.0 ? 0.5 - pn.y * 0.5 : pn.y * 0.5 + 0.5);
 +        mv = (puv - uv) * p.size;
 +    }
++    if (p.dbg > 0.0) mv = mv * p.dbg + 0.5;   // (DM_VK_TOTK_MVDEBUG: mid grey = still, scaled)
 +    imageStore(Motion, ip, vec4(mv, 0.0, 0.0));   // (rg16f: x, y)
 +    imageStore(RevDepth, ip, vec4(1.0 - d, 0.0, 0.0, 0.0));
 +}
+diff --git a/dm/gfx/vk_android/gsr2/totk_mvfs.frag b/dm/gfx/vk_android/gsr2/totk_mvfs.frag
+new file mode 100644
+index 00000000..a9d5f66c
+--- /dev/null
++++ b/dm/gfx/vk_android/gsr2/totk_mvfs.frag
+@@ -0,0 +1,6 @@
++#version 450
++// TotK object motion (vka_draw.c tkm_*, docs/totk-upscale.md, Peanuts Native ARM, MIT): the motion variant's last-frame clip position at location 15 (patched per variant)
++// to normalized device coordinates; z = 1 marks a pixel an object drew (the camera motion pass reads it, gsr2/totk_mv.comp)
++layout(location = 15) in vec4 prevClip;
++layout(location = 0) out vec4 o;
++void main() { float w = abs(prevClip.w) > 1.0e-7 ? prevClip.w : 1.0e-7; o = vec4(prevClip.xy / w, 1.0, 0.0); }
 diff --git a/dm/gfx/vk_android/gsr2/vka_totk_mv_spv.h b/dm/gfx/vk_android/gsr2/vka_totk_mv_spv.h
 new file mode 100644
-index 00000000..fd47a60a
+index 00000000..2893cb67
 --- /dev/null
 +++ b/dm/gfx/vk_android/gsr2/vka_totk_mv_spv.h
-@@ -0,0 +1,211 @@
-+// SPIR-V of totk_mv.comp (Tears of the Kingdom camera motion, vka_dlss.c vka_dlss_totk), made with:
+@@ -0,0 +1,285 @@
++// SPIR-V of totk_mv.comp (Tears of the Kingdom camera and object motion, vka_dlss.c vka_dlss_totk), made with:
 +//   glslc -O --target-env=vulkan1.1 -mfmt=num dm/gfx/vk_android/gsr2/totk_mv.comp -o -
 +#pragma once
 +#include <stdint.h>
 +static const uint32_t vka_totk_mv[] = {
-+0x07230203,0x00010300,0x000d000b,0x000000d6,
++0x07230203,0x00010300,0x000d000b,0x00000125,
 +0x00000000,0x00020011,0x00000001,0x00020011,
 +0x00000031,0x0006000b,0x00000001,0x4c534c47,
 +0x6474732e,0x3035342e,0x00000000,0x0003000e,
@@ -795,194 +813,322 @@ index 00000000..fd47a60a
 +0x00000016,0x00000006,0x00000023,0x0000004c,
 +0x00050048,0x00000016,0x00000007,0x00000023,
 +0x00000050,0x00050048,0x00000016,0x00000008,
-+0x00000023,0x00000058,0x00040047,0x0000002a,
-+0x00000021,0x00000000,0x00040047,0x0000002a,
-+0x00000022,0x00000000,0x00030047,0x000000b0,
-+0x00000019,0x00040047,0x000000b0,0x00000021,
-+0x00000004,0x00040047,0x000000b0,0x00000022,
-+0x00000000,0x00030047,0x000000b9,0x00000019,
-+0x00040047,0x000000b9,0x00000021,0x00000005,
-+0x00040047,0x000000b9,0x00000022,0x00000000,
-+0x00040047,0x000000c0,0x0000000b,0x00000019,
-+0x00020013,0x00000002,0x00030021,0x00000003,
-+0x00000002,0x00040015,0x00000006,0x00000020,
-+0x00000001,0x00040017,0x00000007,0x00000006,
-+0x00000002,0x00040015,0x0000000a,0x00000020,
-+0x00000000,0x00040017,0x0000000b,0x0000000a,
-+0x00000003,0x00040020,0x0000000c,0x00000001,
-+0x0000000b,0x0004003b,0x0000000c,0x0000000d,
-+0x00000001,0x00040017,0x0000000e,0x0000000a,
-+0x00000002,0x00030016,0x00000013,0x00000020,
-+0x00040017,0x00000014,0x00000013,0x00000004,
-+0x00040017,0x00000015,0x00000013,0x00000002,
-+0x000b001e,0x00000016,0x00000014,0x00000014,
-+0x00000014,0x00000014,0x00000015,0x00000013,
-+0x00000013,0x00000007,0x00000013,0x00040020,
-+0x00000017,0x00000009,0x00000016,0x0004003b,
-+0x00000017,0x00000018,0x00000009,0x0004002b,
-+0x00000006,0x00000019,0x00000004,0x00040020,
-+0x0000001a,0x00000009,0x00000015,0x00020014,
-+0x0000001e,0x00040017,0x0000001f,0x0000001e,
-+0x00000002,0x00090019,0x00000027,0x00000013,
-+0x00000001,0x00000000,0x00000000,0x00000000,
-+0x00000001,0x00000000,0x0003001b,0x00000028,
-+0x00000027,0x00040020,0x00000029,0x00000000,
-+0x00000028,0x0004003b,0x00000029,0x0000002a,
-+0x00000000,0x0004002b,0x00000006,0x0000002d,
-+0x00000007,0x00040020,0x0000002e,0x00000009,
-+0x00000007,0x0004002b,0x00000006,0x00000032,
-+0x00000000,0x0004002b,0x0000000a,0x00000035,
-+0x00000000,0x0004002b,0x00000013,0x0000003b,
-+0x3f000000,0x0004002b,0x00000013,0x00000045,
-+0x40000000,0x0004002b,0x00000013,0x00000047,
-+0x3f800000,0x0004002b,0x00000006,0x00000049,
-+0x00000005,0x00040020,0x0000004a,0x00000009,
-+0x00000013,0x0004002b,0x00000013,0x0000004d,
-+0x00000000,0x0004002b,0x0000000a,0x00000052,
-+0x00000001,0x0004002b,0x00000006,0x0000005d,
-+0x00000006,0x00040020,0x0000006c,0x00000009,
-+0x00000014,0x0004002b,0x00000006,0x00000071,
-+0x00000001,0x0004002b,0x00000006,0x0000007b,
-+0x00000003,0x0005002c,0x00000015,0x00000082,
-+0x0000004d,0x0000004d,0x0004002b,0x00000013,
-+0x00000087,0x33d6bf95,0x00090019,0x000000ae,
-+0x00000013,0x00000001,0x00000000,0x00000000,
-+0x00000000,0x00000002,0x00000007,0x00040020,
-+0x000000af,0x00000000,0x000000ae,0x0004003b,
-+0x000000af,0x000000b0,0x00000000,0x00090019,
-+0x000000b7,0x00000013,0x00000001,0x00000000,
-+0x00000000,0x00000000,0x00000002,0x00000003,
-+0x00040020,0x000000b8,0x00000000,0x000000b7,
-+0x0004003b,0x000000b8,0x000000b9,0x00000000,
-+0x0004002b,0x0000000a,0x000000bf,0x00000008,
-+0x0006002c,0x0000000b,0x000000c0,0x000000bf,
-+0x000000bf,0x00000052,0x0005002c,0x00000015,
-+0x000000d3,0x0000003b,0x0000003b,0x00030001,
-+0x00000013,0x000000d5,0x00050036,0x00000002,
-+0x00000004,0x00000000,0x00000003,0x000200f8,
-+0x00000005,0x000300f7,0x000000c1,0x00000000,
-+0x000300fb,0x00000035,0x000000c2,0x000200f8,
-+0x000000c2,0x0004003d,0x0000000b,0x0000000f,
-+0x0000000d,0x0007004f,0x0000000e,0x00000010,
-+0x0000000f,0x0000000f,0x00000000,0x00000001,
-+0x0004007c,0x00000007,0x00000011,0x00000010,
-+0x00050041,0x0000001a,0x0000001b,0x00000018,
-+0x00000019,0x0004003d,0x00000015,0x0000001c,
-+0x0000001b,0x0004006e,0x00000007,0x0000001d,
-+0x0000001c,0x000500af,0x0000001f,0x00000020,
-+0x00000011,0x0000001d,0x0004009a,0x0000001e,
-+0x00000021,0x00000020,0x000300f7,0x00000023,
-+0x00000000,0x000400fa,0x00000021,0x00000022,
-+0x00000023,0x000200f8,0x00000022,0x000200f9,
-+0x000000c1,0x000200f8,0x00000023,0x0004003d,
-+0x00000028,0x0000002b,0x0000002a,0x00050041,
-+0x0000002e,0x0000002f,0x00000018,0x0000002d,
-+0x0004003d,0x00000007,0x00000030,0x0000002f,
-+0x00050080,0x00000007,0x00000031,0x00000011,
-+0x00000030,0x00040064,0x00000027,0x00000033,
-+0x0000002b,0x0007005f,0x00000014,0x00000034,
-+0x00000033,0x00000031,0x00000002,0x00000032,
-+0x00050051,0x00000013,0x00000036,0x00000034,
-+0x00000000,0x0004006f,0x00000015,0x0000003a,
-+0x00000011,0x00050081,0x00000015,0x0000003d,
-+0x0000003a,0x000000d3,0x00050088,0x00000015,
-+0x00000040,0x0000003d,0x0000001c,0x00050051,
-+0x00000013,0x00000044,0x00000040,0x00000000,
-+0x00050085,0x00000013,0x00000046,0x00000044,
-+0x00000045,0x00050083,0x00000013,0x00000048,
-+0x00000046,0x00000047,0x00050041,0x0000004a,
-+0x0000004b,0x00000018,0x00000049,0x0004003d,
-+0x00000013,0x0000004c,0x0000004b,0x000500ba,
-+0x0000001e,0x0000004e,0x0000004c,0x0000004d,
-+0x000300f7,0x00000051,0x00000000,0x000400fa,
-+0x0000004e,0x00000050,0x00000057,0x000200f8,
-+0x00000050,0x00050051,0x00000013,0x00000054,
++0x00000023,0x00000058,0x00050048,0x00000016,
++0x00000009,0x00000023,0x0000005c,0x00050048,
++0x00000016,0x0000000a,0x00000023,0x00000060,
++0x00050048,0x00000016,0x0000000b,0x00000023,
++0x00000064,0x00040047,0x0000002a,0x00000021,
++0x00000000,0x00040047,0x0000002a,0x00000022,
++0x00000000,0x00040047,0x0000008b,0x00000021,
++0x00000001,0x00040047,0x0000008b,0x00000022,
++0x00000000,0x00030047,0x000000f7,0x00000019,
++0x00040047,0x000000f7,0x00000021,0x00000004,
++0x00040047,0x000000f7,0x00000022,0x00000000,
++0x00030047,0x00000100,0x00000019,0x00040047,
++0x00000100,0x00000021,0x00000005,0x00040047,
++0x00000100,0x00000022,0x00000000,0x00040047,
++0x00000107,0x0000000b,0x00000019,0x00020013,
++0x00000002,0x00030021,0x00000003,0x00000002,
++0x00040015,0x00000006,0x00000020,0x00000001,
++0x00040017,0x00000007,0x00000006,0x00000002,
++0x00040015,0x0000000a,0x00000020,0x00000000,
++0x00040017,0x0000000b,0x0000000a,0x00000003,
++0x00040020,0x0000000c,0x00000001,0x0000000b,
++0x0004003b,0x0000000c,0x0000000d,0x00000001,
++0x00040017,0x0000000e,0x0000000a,0x00000002,
++0x00030016,0x00000013,0x00000020,0x00040017,
++0x00000014,0x00000013,0x00000004,0x00040017,
++0x00000015,0x00000013,0x00000002,0x000e001e,
++0x00000016,0x00000014,0x00000014,0x00000014,
++0x00000014,0x00000015,0x00000013,0x00000013,
++0x00000007,0x00000013,0x00000013,0x00000013,
++0x00000013,0x00040020,0x00000017,0x00000009,
++0x00000016,0x0004003b,0x00000017,0x00000018,
++0x00000009,0x0004002b,0x00000006,0x00000019,
++0x00000004,0x00040020,0x0000001a,0x00000009,
++0x00000015,0x00020014,0x0000001e,0x00040017,
++0x0000001f,0x0000001e,0x00000002,0x00090019,
++0x00000027,0x00000013,0x00000001,0x00000000,
++0x00000000,0x00000000,0x00000001,0x00000000,
++0x0003001b,0x00000028,0x00000027,0x00040020,
++0x00000029,0x00000000,0x00000028,0x0004003b,
++0x00000029,0x0000002a,0x00000000,0x0004002b,
++0x00000006,0x0000002d,0x00000007,0x00040020,
++0x0000002e,0x00000009,0x00000007,0x0004002b,
++0x00000006,0x00000032,0x00000000,0x0004002b,
++0x0000000a,0x00000035,0x00000000,0x0004002b,
++0x00000013,0x0000003b,0x3f000000,0x0004002b,
++0x00000013,0x00000045,0x40000000,0x0004002b,
++0x00000013,0x00000047,0x3f800000,0x0004002b,
++0x00000006,0x00000049,0x00000005,0x00040020,
++0x0000004a,0x00000009,0x00000013,0x0004002b,
++0x00000013,0x0000004d,0x00000000,0x0004002b,
++0x0000000a,0x00000052,0x00000001,0x0004002b,
++0x00000006,0x0000005d,0x00000006,0x00040020,
++0x0000006c,0x00000009,0x00000014,0x0004002b,
++0x00000006,0x00000071,0x00000001,0x0004002b,
++0x00000006,0x0000007b,0x00000003,0x0005002c,
++0x00000015,0x00000082,0x0000004d,0x0000004d,
++0x0004002b,0x00000006,0x00000084,0x00000008,
++0x0004003b,0x00000029,0x0000008b,0x00000000,
++0x0007002c,0x00000014,0x00000091,0x0000004d,
++0x0000004d,0x0000004d,0x0000004d,0x0004002b,
++0x00000006,0x000000b5,0x00000009,0x0004002b,
++0x00000006,0x000000b8,0x0000000a,0x0004002b,
++0x00000013,0x000000c2,0x33d6bf95,0x0004002b,
++0x00000006,0x000000e9,0x0000000b,0x00090019,
++0x000000f5,0x00000013,0x00000001,0x00000000,
++0x00000000,0x00000000,0x00000002,0x00000007,
++0x00040020,0x000000f6,0x00000000,0x000000f5,
++0x0004003b,0x000000f6,0x000000f7,0x00000000,
++0x00090019,0x000000fe,0x00000013,0x00000001,
++0x00000000,0x00000000,0x00000000,0x00000002,
++0x00000003,0x00040020,0x000000ff,0x00000000,
++0x000000fe,0x0004003b,0x000000ff,0x00000100,
++0x00000000,0x0004002b,0x0000000a,0x00000106,
++0x00000008,0x0006002c,0x0000000b,0x00000107,
++0x00000106,0x00000106,0x00000052,0x0005002c,
++0x00000015,0x00000123,0x0000003b,0x0000003b,
++0x00030001,0x00000013,0x00000124,0x00050036,
++0x00000002,0x00000004,0x00000000,0x00000003,
++0x000200f8,0x00000005,0x000300f7,0x00000108,
++0x00000000,0x000300fb,0x00000035,0x00000109,
++0x000200f8,0x00000109,0x0004003d,0x0000000b,
++0x0000000f,0x0000000d,0x0007004f,0x0000000e,
++0x00000010,0x0000000f,0x0000000f,0x00000000,
++0x00000001,0x0004007c,0x00000007,0x00000011,
++0x00000010,0x00050041,0x0000001a,0x0000001b,
++0x00000018,0x00000019,0x0004003d,0x00000015,
++0x0000001c,0x0000001b,0x0004006e,0x00000007,
++0x0000001d,0x0000001c,0x000500af,0x0000001f,
++0x00000020,0x00000011,0x0000001d,0x0004009a,
++0x0000001e,0x00000021,0x00000020,0x000300f7,
++0x00000023,0x00000000,0x000400fa,0x00000021,
++0x00000022,0x00000023,0x000200f8,0x00000022,
++0x000200f9,0x00000108,0x000200f8,0x00000023,
++0x0004003d,0x00000028,0x0000002b,0x0000002a,
++0x00050041,0x0000002e,0x0000002f,0x00000018,
++0x0000002d,0x0004003d,0x00000007,0x00000030,
++0x0000002f,0x00050080,0x00000007,0x00000031,
++0x00000011,0x00000030,0x00040064,0x00000027,
++0x00000033,0x0000002b,0x0007005f,0x00000014,
++0x00000034,0x00000033,0x00000031,0x00000002,
++0x00000032,0x00050051,0x00000013,0x00000036,
++0x00000034,0x00000000,0x0004006f,0x00000015,
++0x0000003a,0x00000011,0x00050081,0x00000015,
++0x0000003d,0x0000003a,0x00000123,0x00050088,
++0x00000015,0x00000040,0x0000003d,0x0000001c,
++0x00050051,0x00000013,0x00000044,0x00000040,
++0x00000000,0x00050085,0x00000013,0x00000046,
++0x00000044,0x00000045,0x00050083,0x00000013,
++0x00000048,0x00000046,0x00000047,0x00050041,
++0x0000004a,0x0000004b,0x00000018,0x00000049,
++0x0004003d,0x00000013,0x0000004c,0x0000004b,
++0x000500ba,0x0000001e,0x0000004e,0x0000004c,
++0x0000004d,0x000300f7,0x00000051,0x00000000,
++0x000400fa,0x0000004e,0x00000050,0x00000057,
++0x000200f8,0x00000050,0x00050051,0x00000013,
++0x00000054,0x00000040,0x00000001,0x00050085,
++0x00000013,0x00000055,0x00000054,0x00000045,
++0x00050083,0x00000013,0x00000056,0x00000047,
++0x00000055,0x000200f9,0x00000051,0x000200f8,
++0x00000057,0x00050051,0x00000013,0x00000059,
 +0x00000040,0x00000001,0x00050085,0x00000013,
-+0x00000055,0x00000054,0x00000045,0x00050083,
-+0x00000013,0x00000056,0x00000047,0x00000055,
-+0x000200f9,0x00000051,0x000200f8,0x00000057,
-+0x00050051,0x00000013,0x00000059,0x00000040,
-+0x00000001,0x00050085,0x00000013,0x0000005a,
-+0x00000059,0x00000045,0x00050083,0x00000013,
-+0x0000005b,0x0000005a,0x00000047,0x000200f9,
-+0x00000051,0x000200f8,0x00000051,0x000700f5,
-+0x00000013,0x000000cf,0x00000056,0x00000050,
-+0x0000005b,0x00000057,0x00050041,0x0000004a,
-+0x0000005e,0x00000018,0x0000005d,0x0004003d,
-+0x00000013,0x0000005f,0x0000005e,0x000500ba,
-+0x0000001e,0x00000060,0x0000005f,0x0000003b,
-+0x000300f7,0x00000063,0x00000000,0x000400fa,
-+0x00000060,0x00000062,0x00000067,0x000200f8,
-+0x00000062,0x00050085,0x00000013,0x00000065,
-+0x00000036,0x00000045,0x00050083,0x00000013,
-+0x00000066,0x00000065,0x00000047,0x000200f9,
-+0x00000063,0x000200f8,0x00000067,0x000200f9,
-+0x00000063,0x000200f8,0x00000063,0x000700f5,
-+0x00000013,0x000000d0,0x00000066,0x00000062,
-+0x00000036,0x00000067,0x00070050,0x00000014,
-+0x0000006a,0x00000048,0x000000cf,0x000000d0,
-+0x00000047,0x00050041,0x0000006c,0x0000006d,
-+0x00000018,0x00000032,0x0004003d,0x00000014,
-+0x0000006e,0x0000006d,0x00050094,0x00000013,
-+0x00000070,0x0000006e,0x0000006a,0x00050041,
-+0x0000006c,0x00000072,0x00000018,0x00000071,
-+0x0004003d,0x00000014,0x00000073,0x00000072,
-+0x00050094,0x00000013,0x00000075,0x00000073,
-+0x0000006a,0x00050041,0x0000006c,0x0000007c,
-+0x00000018,0x0000007b,0x0004003d,0x00000014,
-+0x0000007d,0x0000007c,0x00050094,0x00000013,
-+0x0000007f,0x0000007d,0x0000006a,0x00070050,
-+0x00000014,0x00000080,0x00000070,0x00000075,
-+0x000000d5,0x0000007f,0x0006000c,0x00000013,
-+0x00000086,0x00000001,0x00000004,0x0000007f,
-+0x000500ba,0x0000001e,0x00000088,0x00000086,
-+0x00000087,0x000300f7,0x0000008a,0x00000000,
-+0x000400fa,0x00000088,0x00000089,0x0000008a,
-+0x000200f8,0x00000089,0x0007004f,0x00000015,
-+0x0000008d,0x00000080,0x00000080,0x00000000,
-+0x00000001,0x00050050,0x00000015,0x00000090,
-+0x0000007f,0x0000007f,0x00050088,0x00000015,
-+0x00000091,0x0000008d,0x00000090,0x00050051,
-+0x00000013,0x00000094,0x00000091,0x00000000,
-+0x00050085,0x00000013,0x00000095,0x00000094,
-+0x0000003b,0x00050081,0x00000013,0x00000096,
-+0x00000095,0x0000003b,0x000300f7,0x0000009c,
-+0x00000000,0x000400fa,0x0000004e,0x0000009b,
-+0x000000a1,0x000200f8,0x0000009b,0x00050051,
-+0x00000013,0x0000009e,0x00000091,0x00000001,
-+0x00050085,0x00000013,0x0000009f,0x0000009e,
-+0x0000003b,0x00050083,0x00000013,0x000000a0,
-+0x0000003b,0x0000009f,0x000200f9,0x0000009c,
-+0x000200f8,0x000000a1,0x00050051,0x00000013,
-+0x000000a3,0x00000091,0x00000001,0x00050085,
-+0x00000013,0x000000a4,0x000000a3,0x0000003b,
-+0x00050081,0x00000013,0x000000a5,0x000000a4,
-+0x0000003b,0x000200f9,0x0000009c,0x000200f8,
-+0x0000009c,0x000700f5,0x00000013,0x000000d1,
-+0x000000a0,0x0000009b,0x000000a5,0x000000a1,
-+0x00050050,0x00000015,0x000000a7,0x00000096,
-+0x000000d1,0x00050083,0x00000015,0x000000aa,
-+0x000000a7,0x00000040,0x00050085,0x00000015,
-+0x000000ad,0x000000aa,0x0000001c,0x000200f9,
-+0x0000008a,0x000200f8,0x0000008a,0x000700f5,
-+0x00000015,0x000000d2,0x00000082,0x00000063,
-+0x000000ad,0x0000009c,0x0004003d,0x000000ae,
-+0x000000b1,0x000000b0,0x00050051,0x00000013,
-+0x000000b4,0x000000d2,0x00000000,0x00050051,
-+0x00000013,0x000000b5,0x000000d2,0x00000001,
-+0x00070050,0x00000014,0x000000b6,0x000000b4,
-+0x000000b5,0x0000004d,0x0000004d,0x00040063,
-+0x000000b1,0x00000011,0x000000b6,0x0004003d,
-+0x000000b7,0x000000ba,0x000000b9,0x00050083,
-+0x00000013,0x000000bd,0x00000047,0x00000036,
-+0x00070050,0x00000014,0x000000be,0x000000bd,
++0x0000005a,0x00000059,0x00000045,0x00050083,
++0x00000013,0x0000005b,0x0000005a,0x00000047,
++0x000200f9,0x00000051,0x000200f8,0x00000051,
++0x000700f5,0x00000013,0x0000011a,0x00000056,
++0x00000050,0x0000005b,0x00000057,0x00050041,
++0x0000004a,0x0000005e,0x00000018,0x0000005d,
++0x0004003d,0x00000013,0x0000005f,0x0000005e,
++0x000500ba,0x0000001e,0x00000060,0x0000005f,
++0x0000003b,0x000300f7,0x00000063,0x00000000,
++0x000400fa,0x00000060,0x00000062,0x00000067,
++0x000200f8,0x00000062,0x00050085,0x00000013,
++0x00000065,0x00000036,0x00000045,0x00050083,
++0x00000013,0x00000066,0x00000065,0x00000047,
++0x000200f9,0x00000063,0x000200f8,0x00000067,
++0x000200f9,0x00000063,0x000200f8,0x00000063,
++0x000700f5,0x00000013,0x0000011b,0x00000066,
++0x00000062,0x00000036,0x00000067,0x00070050,
++0x00000014,0x0000006a,0x00000048,0x0000011a,
++0x0000011b,0x00000047,0x00050041,0x0000006c,
++0x0000006d,0x00000018,0x00000032,0x0004003d,
++0x00000014,0x0000006e,0x0000006d,0x00050094,
++0x00000013,0x00000070,0x0000006e,0x0000006a,
++0x00050041,0x0000006c,0x00000072,0x00000018,
++0x00000071,0x0004003d,0x00000014,0x00000073,
++0x00000072,0x00050094,0x00000013,0x00000075,
++0x00000073,0x0000006a,0x00050041,0x0000006c,
++0x0000007c,0x00000018,0x0000007b,0x0004003d,
++0x00000014,0x0000007d,0x0000007c,0x00050094,
++0x00000013,0x0000007f,0x0000007d,0x0000006a,
++0x00070050,0x00000014,0x00000080,0x00000070,
++0x00000075,0x00000124,0x0000007f,0x00050041,
++0x0000004a,0x00000085,0x00000018,0x00000084,
++0x0004003d,0x00000013,0x00000086,0x00000085,
++0x000500ba,0x0000001e,0x00000087,0x00000086,
++0x0000003b,0x000300f7,0x0000008a,0x00000000,
++0x000400fa,0x00000087,0x00000089,0x00000090,
++0x000200f8,0x00000089,0x0004003d,0x00000028,
++0x0000008c,0x0000008b,0x00040064,0x00000027,
++0x0000008e,0x0000008c,0x0007005f,0x00000014,
++0x0000008f,0x0000008e,0x00000011,0x00000002,
++0x00000032,0x000200f9,0x0000008a,0x000200f8,
++0x00000090,0x000200f9,0x0000008a,0x000200f8,
++0x0000008a,0x000700f5,0x00000014,0x0000011c,
++0x0000008f,0x00000089,0x00000091,0x00000090,
++0x00050051,0x00000013,0x00000095,0x0000011c,
++0x00000002,0x000500ba,0x0000001e,0x00000096,
++0x00000095,0x0000003b,0x000300f7,0x00000098,
++0x00000000,0x000400fa,0x00000096,0x00000097,
++0x000000bd,0x000200f8,0x00000097,0x00050051,
++0x00000013,0x0000009b,0x0000011c,0x00000000,
++0x00050085,0x00000013,0x0000009c,0x0000009b,
++0x0000003b,0x00050081,0x00000013,0x0000009d,
++0x0000009c,0x0000003b,0x000300f7,0x000000a3,
++0x00000000,0x000400fa,0x0000004e,0x000000a2,
++0x000000a8,0x000200f8,0x000000a2,0x00050051,
++0x00000013,0x000000a5,0x0000011c,0x00000001,
++0x00050085,0x00000013,0x000000a6,0x000000a5,
++0x0000003b,0x00050083,0x00000013,0x000000a7,
++0x0000003b,0x000000a6,0x000200f9,0x000000a3,
++0x000200f8,0x000000a8,0x00050051,0x00000013,
++0x000000aa,0x0000011c,0x00000001,0x00050085,
++0x00000013,0x000000ab,0x000000aa,0x0000003b,
++0x00050081,0x00000013,0x000000ac,0x000000ab,
++0x0000003b,0x000200f9,0x000000a3,0x000200f8,
++0x000000a3,0x000700f5,0x00000013,0x0000011e,
++0x000000a7,0x000000a2,0x000000ac,0x000000a8,
++0x00050050,0x00000015,0x000000ae,0x0000009d,
++0x0000011e,0x00050083,0x00000015,0x000000b1,
++0x000000ae,0x00000040,0x00050085,0x00000015,
++0x000000b4,0x000000b1,0x0000001c,0x00050041,
++0x0000004a,0x000000b6,0x00000018,0x000000b5,
++0x0004003d,0x00000013,0x000000b7,0x000000b6,
++0x00050041,0x0000004a,0x000000b9,0x00000018,
++0x000000b8,0x0004003d,0x00000013,0x000000ba,
++0x000000b9,0x00050050,0x00000015,0x000000bb,
++0x000000b7,0x000000ba,0x00050081,0x00000015,
++0x000000bc,0x000000b4,0x000000bb,0x000200f9,
++0x00000098,0x000200f8,0x000000bd,0x0006000c,
++0x00000013,0x000000c1,0x00000001,0x00000004,
++0x0000007f,0x000500ba,0x0000001e,0x000000c3,
++0x000000c1,0x000000c2,0x000300f7,0x000000c5,
++0x00000000,0x000400fa,0x000000c3,0x000000c4,
++0x000000c5,0x000200f8,0x000000c4,0x0007004f,
++0x00000015,0x000000c8,0x00000080,0x00000080,
++0x00000000,0x00000001,0x00050050,0x00000015,
++0x000000cb,0x0000007f,0x0000007f,0x00050088,
++0x00000015,0x000000cc,0x000000c8,0x000000cb,
++0x00050051,0x00000013,0x000000cf,0x000000cc,
++0x00000000,0x00050085,0x00000013,0x000000d0,
++0x000000cf,0x0000003b,0x00050081,0x00000013,
++0x000000d1,0x000000d0,0x0000003b,0x000300f7,
++0x000000d7,0x00000000,0x000400fa,0x0000004e,
++0x000000d6,0x000000dc,0x000200f8,0x000000d6,
++0x00050051,0x00000013,0x000000d9,0x000000cc,
++0x00000001,0x00050085,0x00000013,0x000000da,
++0x000000d9,0x0000003b,0x00050083,0x00000013,
++0x000000db,0x0000003b,0x000000da,0x000200f9,
++0x000000d7,0x000200f8,0x000000dc,0x00050051,
++0x00000013,0x000000de,0x000000cc,0x00000001,
++0x00050085,0x00000013,0x000000df,0x000000de,
++0x0000003b,0x00050081,0x00000013,0x000000e0,
++0x000000df,0x0000003b,0x000200f9,0x000000d7,
++0x000200f8,0x000000d7,0x000700f5,0x00000013,
++0x0000011d,0x000000db,0x000000d6,0x000000e0,
++0x000000dc,0x00050050,0x00000015,0x000000e2,
++0x000000d1,0x0000011d,0x00050083,0x00000015,
++0x000000e5,0x000000e2,0x00000040,0x00050085,
++0x00000015,0x000000e8,0x000000e5,0x0000001c,
++0x000200f9,0x000000c5,0x000200f8,0x000000c5,
++0x000700f5,0x00000015,0x00000120,0x00000082,
++0x000000bd,0x000000e8,0x000000d7,0x000200f9,
++0x00000098,0x000200f8,0x00000098,0x000700f5,
++0x00000015,0x0000011f,0x000000bc,0x000000a3,
++0x00000120,0x000000c5,0x00050041,0x0000004a,
++0x000000ea,0x00000018,0x000000e9,0x0004003d,
++0x00000013,0x000000eb,0x000000ea,0x000500ba,
++0x0000001e,0x000000ec,0x000000eb,0x0000004d,
++0x000300f7,0x000000ee,0x00000000,0x000400fa,
++0x000000ec,0x000000ed,0x000000ee,0x000200f8,
++0x000000ed,0x0005008e,0x00000015,0x000000f2,
++0x0000011f,0x000000eb,0x00050081,0x00000015,
++0x000000f4,0x000000f2,0x00000123,0x000200f9,
++0x000000ee,0x000200f8,0x000000ee,0x000700f5,
++0x00000015,0x00000122,0x0000011f,0x00000098,
++0x000000f4,0x000000ed,0x0004003d,0x000000f5,
++0x000000f8,0x000000f7,0x00050051,0x00000013,
++0x000000fb,0x00000122,0x00000000,0x00050051,
++0x00000013,0x000000fc,0x00000122,0x00000001,
++0x00070050,0x00000014,0x000000fd,0x000000fb,
++0x000000fc,0x0000004d,0x0000004d,0x00040063,
++0x000000f8,0x00000011,0x000000fd,0x0004003d,
++0x000000fe,0x00000101,0x00000100,0x00050083,
++0x00000013,0x00000104,0x00000047,0x00000036,
++0x00070050,0x00000014,0x00000105,0x00000104,
 +0x0000004d,0x0000004d,0x0000004d,0x00040063,
-+0x000000ba,0x00000011,0x000000be,0x000200f9,
-+0x000000c1,0x000200f8,0x000000c1,0x000100fd,
++0x00000101,0x00000011,0x00000105,0x000200f9,
++0x00000108,0x000200f8,0x00000108,0x000100fd,
 +0x00010038
 +};
+diff --git a/dm/gfx/vk_android/gsr2/vka_totk_mvfs_spv.h b/dm/gfx/vk_android/gsr2/vka_totk_mvfs_spv.h
+new file mode 100644
+index 00000000..9564929c
+--- /dev/null
++++ b/dm/gfx/vk_android/gsr2/vka_totk_mvfs_spv.h
+@@ -0,0 +1,48 @@
++// SPIR-V of totk_mvfs.frag (Tears of the Kingdom object motion, vka_draw.c tkm_fs), made with:
++//   glslc -O --target-env=vulkan1.1 -mfmt=num dm/gfx/vk_android/gsr2/totk_mvfs.frag -o -
++#pragma once
++#include <stdint.h>
++static const uint32_t vka_totk_mvfs[] = {
++0x07230203,0x00010300,0x000d000b,0x0000002b,
++0x00000000,0x00020011,0x00000001,0x0006000b,
++0x00000001,0x4c534c47,0x6474732e,0x3035342e,
++0x00000000,0x0003000e,0x00000000,0x00000001,
++0x0007000f,0x00000004,0x00000004,0x6e69616d,
++0x00000000,0x0000000b,0x0000001d,0x00030010,
++0x00000004,0x00000007,0x00040047,0x0000000b,
++0x0000001e,0x0000000f,0x00040047,0x0000001d,
++0x0000001e,0x00000000,0x00020013,0x00000002,
++0x00030021,0x00000003,0x00000002,0x00030016,
++0x00000006,0x00000020,0x00040017,0x00000009,
++0x00000006,0x00000004,0x00040020,0x0000000a,
++0x00000001,0x00000009,0x0004003b,0x0000000a,
++0x0000000b,0x00000001,0x00040015,0x0000000c,
++0x00000020,0x00000000,0x0004002b,0x0000000c,
++0x0000000d,0x00000003,0x00040020,0x0000000e,
++0x00000001,0x00000006,0x0004002b,0x00000006,
++0x00000012,0x33d6bf95,0x00020014,0x00000013,
++0x00040020,0x0000001c,0x00000003,0x00000009,
++0x0004003b,0x0000001c,0x0000001d,0x00000003,
++0x00040017,0x0000001e,0x00000006,0x00000002,
++0x0004002b,0x00000006,0x00000024,0x3f800000,
++0x0004002b,0x00000006,0x00000025,0x00000000,
++0x00050036,0x00000002,0x00000004,0x00000000,
++0x00000003,0x000200f8,0x00000005,0x00050041,
++0x0000000e,0x0000000f,0x0000000b,0x0000000d,
++0x0004003d,0x00000006,0x00000010,0x0000000f,
++0x0006000c,0x00000006,0x00000011,0x00000001,
++0x00000004,0x00000010,0x000500ba,0x00000013,
++0x00000014,0x00000011,0x00000012,0x000600a9,
++0x00000006,0x0000002a,0x00000014,0x00000010,
++0x00000012,0x0004003d,0x00000009,0x0000001f,
++0x0000000b,0x0007004f,0x0000001e,0x00000020,
++0x0000001f,0x0000001f,0x00000000,0x00000001,
++0x00050050,0x0000001e,0x00000022,0x0000002a,
++0x0000002a,0x00050088,0x0000001e,0x00000023,
++0x00000020,0x00000022,0x00050051,0x00000006,
++0x00000026,0x00000023,0x00000000,0x00050051,
++0x00000006,0x00000027,0x00000023,0x00000001,
++0x00070050,0x00000009,0x00000028,0x00000026,
++0x00000027,0x00000024,0x00000025,0x0003003e,
++0x0000001d,0x00000028,0x000100fd,0x00010038
++};
 diff --git a/dm/gfx/vk_android/vka.h b/dm/gfx/vk_android/vka.h
-index 52212eb6..02e1e6e0 100644
+index 52212eb6..2b90fce3 100644
 --- a/dm/gfx/vk_android/vka.h
 +++ b/dm/gfx/vk_android/vka.h
 @@ -5,6 +5,13 @@
@@ -1022,16 +1168,17 @@ index 52212eb6..02e1e6e0 100644
  int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst, int enc, vka_img *depth, vka_img *motion, const p_dlss_t2t *o);   // vka_fsr3.c: FSR 3.1 for DM_VK_DLSS=4; 0 = not done (the caller falls back to FSR 1)
  int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh);
 +int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int bx, int by, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
-+                  float jx, float jy, int reset, int mode, float ysg, int zgl, const float cam[3]);   // PEANUTS: vka_dlss.c, TotK's temporal upscaler (cam: near, far, vertical fov)
++                  float jx, float jy, int reset, int mode, float ysg, int zgl, const float cam[3], VkImageView obj);   // PEANUTS: vka_dlss.c, TotK's temporal upscaler (cam: near, far, vertical fov)
 +const VkDeviceCreateInfo *vka_fsr4_prepare(const VkDeviceCreateInfo *dci, uint32_t api);   // PEANUTS: vka_dlss.c, FSR 4's provider: its device contract (DM_VK_FSR4_LIB)
 +void vka_fsr4_release(void);
  int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);   // a scaled copy, sRGB-encoded with enc
  int vka_dlss_ready(void);   // the stand-in's pipelines are made (vka_dlss_scale can run)
  // The control line "screenshot" (vka_ctl.c): the present copies the window texture's crop into its command buffer, then hands the texels to the PNG writer once that submission is done
-@@ -578,6 +589,7 @@ unsigned vka_shader_imgdecl_count(void);   // PEANUTS: shaders made so far that
+@@ -578,6 +589,8 @@ unsigned vka_shader_imgdecl_count(void);   // PEANUTS: shaders made so far that
  unsigned vka_draw_imgdecl_fallbacks(void);   // PEANUTS: shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)
  int vka_shader_memu_key(uint64_t key);      // key is no library entry but a task / mesh shader's compute form or vertex shader (vka_memu.h VKA_MEMU_KEY_*: a run through compute)
  uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn);   // a task / mesh shader's words for its compute form (vka_memu.c), malloc'd
++const vka_shlib *vka_motion_lib(void);   // PEANUTS: the motion library itself (NULL = none)
 +vka_shader *vka_motion_shader(uint64_t key);   // PEANUTS: TotK motion library (DM_VK_MOTION_LIB): key's vertex shader with last frame's position, NULL = none
  vka_shader *vka_shader_by_key(uint64_t key);   // the game library's shader of key (the library loaded first if needed); NULL = not there or refused
  VkShaderModule vka_shader_module(vka_shader *s, int variant);
@@ -1050,7 +1197,7 @@ index b590769d..f3d44afa 100644
  #include "../nvn/nvn_hmap.h"
  #include "../../host/plat/plat.h"
 diff --git a/dm/gfx/vk_android/vka_ctl.c b/dm/gfx/vk_android/vka_ctl.c
-index 10e907bb..8a0f7ef7 100644
+index 10e907bb..232b6611 100644
 --- a/dm/gfx/vk_android/vka_ctl.c
 +++ b/dm/gfx/vk_android/vka_ctl.c
 @@ -8,7 +8,7 @@
@@ -1067,7 +1214,7 @@ index 10e907bb..8a0f7ef7 100644
  static const char *const g_live[] = {"DM_VK_TABLE_PREMAKE", /* PEANUTS: a table's first textures made at the draw (vka_draw.c make_images) */ "DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
                                       "DM_VK_CHUNK", "DM_VK_PASS_CLEARS", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_DS_PASS" /* PEANUTS(upstream-candidate) */, "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
 -                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
-+                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS_SHARP", "DM_VK_FSR4_JX", "DM_VK_FSR4_JY", "DM_VK_FSR4_MV", "DM_VK_TOTK_MOTION_LOG", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
++                                     "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_RT_LOG_CAM", "DM_VK_TOTK_UPSCALE", "DM_VK_TOTK_JITTER", "DM_VK_TOTK_MODE", "DM_VK_TOTK_YSG", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS_SHARP", "DM_VK_FSR4_JX", "DM_VK_FSR4_JY", "DM_VK_FSR4_MV", "DM_VK_TOTK_MOTION_LOG", "DM_VK_TOTK_MOTION", "DM_VK_TOTK_OBJMV", "DM_VK_TOTK_OBJMV_BIAS", "DM_VK_TOTK_OBJMV_BANKS", "DM_VK_TOTK_MVDEBUG", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN",
                                       "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER",
                                       "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_CRT", "DM_VK_CRT_LINES", /* PEANUTS: the CRT filter (vka_present.c crt_copy) */
                                       "DM_VK_PRESENT_SGSR", /* PEANUTS: SGSR 1 as the present's scaling step (vka_present.c sgsr_copy) */ NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth)
@@ -1106,7 +1253,7 @@ index 6022ce39..6f879c56 100644
      VKA_DEVICE_FNS(D)
  #undef D
 diff --git a/dm/gfx/vk_android/vka_dlss.c b/dm/gfx/vk_android/vka_dlss.c
-index 31f7af0b..034c5242 100644
+index 31f7af0b..1ef20c59 100644
 --- a/dm/gfx/vk_android/vka_dlss.c
 +++ b/dm/gfx/vk_android/vka_dlss.c
 @@ -11,16 +11,17 @@
@@ -1210,7 +1357,7 @@ index 31f7af0b..034c5242 100644
              // The tune: DM_VK_GSR2_TUNE when set (0..7, dev A/B), else the clarity step (the launcher's Motion clarity slider, DM_VK_GSR2_CLARITY 0..4, default 2 = m2)
              int ti = VKA_ENV("DM_VK_GSR2_TUNE", -1), cl = VKA_ENV("DM_VK_GSR2_CLARITY", 2); cl = cl < 0 ? 0 : cl > 4 ? 4 : cl;
              if (ti < 0 || ti >= G_NT) ti = G_CLARITY0 + cl;
-@@ -240,4 +245,173 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
+@@ -240,4 +245,177 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
          VLOG("DLSS stand-in (%s): %dx%d → %dx%d, reset %u, jitter %.3f %.3f (%llu evaluations)", how, iw, ih, ow, oh, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)D.n);
      return mode;
  }
@@ -1354,7 +1501,7 @@ index 31f7af0b..034c5242 100644
 +// to d's ow x oh: the camera motion and the reversed depth made from z and the reprojection matrix m (row-major, last view-projection x this frame's inverse, no jitter),
 +// then vka_dlss_run's GSR2 (mode 3) or FSR 1 (mode 2) with the frame's jitter jx, jy (render pixels). 0 = not done (the caller draws the game's own scaler)
 +int vka_dlss_totk(VkCommandBuffer cb, vka_img *s, uint32_t sl, VkFormat sfmt, vka_img *z, int bx, int by, int iw, int ih, vka_img *d, uint32_t dl, int enc, int ow, int oh, const float m[16],
-+                  float jx, float jy, int reset, int mode, float ysg, int zgl, const float cam[3]) {
++                  float jx, float jy, int reset, int mode, float ysg, int zgl, const float cam[3], VkImageView obj) {
 +    if (!dl_ready() || (mode != 2 && mode != 3 && mode != 5)) return 0;
 +    if (mode == 5 && (bx || by || iw != (int)s->w || ih != (int)s->h || !f4_ready())) mode = 3;   // FSR 4 takes inputs of exactly the render size, from the origin
 +    if (mode == 3 || mode == 5) {
@@ -1363,11 +1510,15 @@ index 31f7af0b..034c5242 100644
 +        else {
 +            if (!wimg_getf(cb, &D.tmv, (uint32_t)iw, (uint32_t)ih, VK_FORMAT_R16G16_SFLOAT) || !wimg_getf(cb, &D.tz, (uint32_t)iw, (uint32_t)ih, VK_FORMAT_R32_SFLOAT)) return 0;
 +            vka_barrier(cb);
-+            struct { float m[16]; float size[2], ysg, zgl; int32_t base[2]; float dbg, pad[9]; } pc = {{0}, {(float)iw, (float)ih}, ysg, (float)zgl, {bx, by}, 0, {0}};
++            struct { float m[16]; float size[2], ysg, zgl; int32_t base[2]; float use_obj, jx, jy, dbg, pad[6]; } pc = {{0}, {(float)iw, (float)ih}, ysg, (float)zgl, {bx, by}, obj ? 1.f : 0.f, jx, jy, VKA_ENVF("DM_VK_TOTK_MVDEBUG", 0), {0}};
 +            memcpy(pc.m, m, sizeof pc.m);
 +            _Static_assert(sizeof pc == 128, "push constants");
-+            VkImageView in[4] = {zv}; VkSampler sm[4] = {D.ns}; dpass(cb, P_TMV, in, sm, D.tmv.view, D.tz.view, &pc, (uint32_t)iw, (uint32_t)ih);
++            VkImageView in[4] = {zv, obj ? obj : zv}; VkSampler sm[4] = {D.ns, D.ns}; dpass(cb, P_TMV, in, sm, D.tmv.view, D.tz.view, &pc, (uint32_t)iw, (uint32_t)ih);   // in[1]: object motion (tkm)
 +            g_ov_dv = D.tz.view; g_ov_mv = D.tmv.view;
++            if (VKA_ENVF("DM_VK_TOTK_MVDEBUG", 0) > 0) {   // (diagnostic, live): the motion itself on screen, x red y green in render pixels (negative black), instead of the upscale
++                g_ov_dv = g_ov_mv = VK_NULL_HANDLE;
++                return vka_dlss_scale(cb, D.tmv.view, 0, 0, iw, ih, (uint32_t)iw, (uint32_t)ih, d, dl, 0, 0, ow, oh, 0) ? 3 : 0;
++            }
 +        }
 +    }
 +    if (mode == 5 && g_ov_dv) {
@@ -1385,7 +1536,7 @@ index 31f7af0b..034c5242 100644
 +// PEANUTS end
  #endif
 diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
-index c861ddf0..b06dbea4 100644
+index c861ddf0..1fe995b5 100644
 --- a/dm/gfx/vk_android/vka_draw.c
 +++ b/dm/gfx/vk_android/vka_draw.c
 @@ -5,7 +5,7 @@
@@ -1422,7 +1573,7 @@ index c861ddf0..b06dbea4 100644
      g_rtl_pass = rtl_size(w, h); g_rtl_d = 0;
      if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the pass's targets
          char b[600]; size_t bn = 0;
-@@ -1008,6 +1010,168 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
+@@ -1008,6 +1010,344 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
  }
  // PEANUTS end
  int vka_cpu_read(uint64_t addr, void *out, size_t n) { return cpu_read(addr, out, n); }
@@ -1444,6 +1595,7 @@ index c861ddf0..b06dbea4 100644
 +    int scaled; uint64_t nup, nupf, nreset;
 +} TK;
 +uint64_t vka_frame(void);
++static void tkm_log(void);   // phase 3 (below)
 +static float tku_halton(int i, int b) { float f = 1.f, r = 0.f; while (i > 0) { f /= (float)b; r += f * (float)(i % b); i /= b; } return r; }
 +static int tku_on(void) { return VKA_ENV("DM_VK_TOTK_UPSCALE", 0) != 0; }
 +static void tku_frame(void) {
@@ -1453,6 +1605,8 @@ index c861ddf0..b06dbea4 100644
 +        VLOG("totk upscale: frame %llu scene %ux%u output %ux%u passes g-buffer %d lighting %d effects %d scaler %d; jitter phase %d/%d (%g, %g) px, blocks jittered %llu kept %llu skipped %llu failed %llu",
 +             (unsigned long long)TK.frame, TK.last_sw, TK.last_sh, TK.last_ow, TK.last_oh, TK.last_p[0], TK.last_p[1], TK.last_p[2], TK.last_p[3], TK.ph, TK.nph,
 +             TK.sx * (float)TK.last_sw * .5f, -TK.sy * (float)TK.last_sh * .5f, (unsigned long long)TK.nap, (unsigned long long)TK.nkeep, (unsigned long long)TK.nskip, (unsigned long long)TK.nfail);
++    if (TK.nfr && TK.nfr % 120 == 0)
++        tkm_log();
 +    if (TK.nfr && TK.nfr % 120 == 0)
 +        VLOG("totk upscale: viewport %gx%g at %g,%g, camera %s, upscaled %llu (failed %llu, history resets %llu), mode %d",
 +             TK.vw, TK.vh, TK.vx, TK.vy, TK.cur_ok ? "found" : "not found", (unsigned long long)TK.nup, (unsigned long long)TK.nupf, (unsigned long long)TK.nreset, VKA_ENV("DM_VK_TOTK_MODE", 3));
@@ -1504,6 +1658,176 @@ index c861ddf0..b06dbea4 100644
 +    for (int k = 0; k < 4; k++) { vp[k] += dx * vp[12 + k]; vp[4 + k] += dy * vp[12 + k]; }
 +    if (vka_rp_ub_defer(addr + 0x30, sizeof m, m)) TK.nap++; else TK.nfail++;
 +}
++// Phase 3, step 2: last frame's blocks (DM_VK_TOTK_MOTION, live). The motion variants (vka_motion_shader) read last frame's banks; the game writes each object's block into
++// one of two copies that take turns (an object's block at addr this frame, at addr +- step the next, step its size rounded up to 256 bytes: the recomp's vk_mvprev.c), and the
++// copy the game does not write this frame may already hold the next frame's by the time the replay reads it. So every block a G-buffer draw binds in a bank its variant reads is
++// copied at the draw (as the GPU will read it) into a host-visible arena of the frame, by address; the next frame finds an object's last block as the recomp does: the same
++// address bound last frame (self), one neighbour bound last frame (side), both (nearer: the one with more of its first 16 words equal), or none (a new object)
++#define TKM_ARENAS 4
++#define TKM_ARENA (16u << 20)
++#define TKM_TAB 16384
++typedef struct { uint64_t addr; uint32_t off, size; int8_t moved, has_prev; uint32_t poff, psize; } tkm_ent;   // moved: differs from last frame's copy (poff, psize)
++static struct {
++    VkBuffer buf[TKM_ARENAS]; VkDeviceMemory mem[TKM_ARENAS]; uint8_t *ptr[TKM_ARENAS]; int ok, failed;
++    tkm_ent tab[TKM_ARENAS][TKM_TAB]; uint32_t used[TKM_ARENAS]; int cur; uint64_t frame;
++    struct { uint64_t key; uint16_t banks; } vk[1024];                  // vertex key -> the banks its variant reads (bit b: cb)
++    uint64_t nsnap, nbytes, nfull, nself, nside, nnear, nnone, nmoved, nstill, bnone[17], bfound[17], bmoved[17];
++} TKM;
++static uint64_t g_tkm_drawn, g_tkm_caps_n, g_tkm_over_n;   // step 3 counts (below)
++static int tkm_init(void) {
++    if (TKM.ok || TKM.failed) return TKM.ok;
++    TKM.failed = 1;
++    for (int i = 0; i < TKM_ARENAS; i++) {
++        VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = TKM_ARENA, .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
++        if (vk.vkCreateBuffer(V.dev, &bi, NULL, &TKM.buf[i])) return 0;
++        VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, TKM.buf[i], &mr);
++        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
++                                   .memoryTypeIndex = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)};
++        if (ai.memoryTypeIndex == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &TKM.mem[i]) || vk.vkBindBufferMemory(V.dev, TKM.buf[i], TKM.mem[i], 0)
++            || vk.vkMapMemory(V.dev, TKM.mem[i], 0, TKM_ARENA, 0, (void **)&TKM.ptr[i])) { VRED("totk motion: arena %d not made", i); return 0; }
++    }
++    TKM.failed = 0; TKM.ok = 1; VLOG("totk motion: %d arenas of %u MiB for last frame's blocks", TKM_ARENAS, TKM_ARENA >> 20);
++    return 1;
++}
++static tkm_ent *tkm_find(int a, uint64_t addr, int add) {
++    uint32_t h = (uint32_t)((addr >> 4) * 0x9E3779B1u) & (TKM_TAB - 1);
++    for (uint32_t k = 0; k < TKM_TAB; k++, h = (h + 1) & (TKM_TAB - 1)) {
++        tkm_ent *e = &TKM.tab[a][h];
++        if (e->addr == addr) return e;
++        if (!e->addr) { if (!add) return NULL; e->addr = addr; e->size = 0; return e; }
++    }
++    return NULL;
++}
++static void tkm_frame(uint64_t f) {   // a new frame's arena (the ring's next; its last user was TKM_ARENAS - 1 frames ago)
++    if (f == TKM.frame) return;
++    TKM.frame = f; TKM.cur = (TKM.cur + 1) % TKM_ARENAS; TKM.used[TKM.cur] = 0; memset(TKM.tab[TKM.cur], 0, sizeof TKM.tab[0]);
++}
++static uint16_t tkm_banks(uint64_t key) {   // the banks key's variant reads last frame's copy of, 0 = none (no variant)
++    uint32_t h = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 54);
++    for (int k = 0; k < 1024; k++, h = (h + 1) & 1023) {
++        if (TKM.vk[h].key == key) return TKM.vk[h].banks;
++        if (!TKM.vk[h].key) {
++            vka_shader *m = vka_motion_shader(key); uint16_t b = 0;
++            for (unsigned j = 0; m && m->e && j < m->e->bind_count; j++) if (m->b[j].kind == DMSH_VK_KIND_DRVCB && m->b[j].reg >= 35 && m->b[j].reg <= 48) b |= (uint16_t)(1u << (m->b[j].reg - 32));
++            TKM.vk[h].key = key; TKM.vk[h].banks = b; return b;
++        }
++    }
++    return 0;
++}
++// Last frame's copy of the block at addr (size bytes) this frame: the arena entry, NULL = none (a new object). how: 0 self, 1 side, 2 nearer
++static const tkm_ent *tkm_prev(uint64_t addr, uint32_t size, const uint8_t *cur, int *how) {
++    int pa = (TKM.cur + TKM_ARENAS - 1) % TKM_ARENAS; uint64_t step = ((uint64_t)size + 255) & ~255ull;
++    const tkm_ent *s = tkm_find(pa, addr, 0); if (s && s->size) { *how = 0; return s; }
++    const tkm_ent *lo = addr >= step ? tkm_find(pa, addr - step, 0) : NULL, *hi = tkm_find(pa, addr + step, 0);
++    if (lo && !lo->size) lo = NULL;
++    if (hi && !hi->size) hi = NULL;
++    if (lo && hi && cur) {
++        int nl = 0, nh = 0; const uint32_t *c = (const uint32_t *)cur, *l = (const uint32_t *)(TKM.ptr[pa] + lo->off), *u = (const uint32_t *)(TKM.ptr[pa] + hi->off);
++        for (int i = 0; i < 16 && (uint32_t)(4 * i) < size; i++) { nl += l[i] == c[i]; nh += u[i] == c[i]; }
++        *how = 2; return nh > nl ? hi : lo;
++    }
++    *how = 1; return lo ? lo : hi;
++}
++static void tkm_log(void) {
++    if (TKM.ok) { char b[400]; size_t o = 0; b[0] = 0;
++        for (int k = 3; k <= 16; k++) if (TKM.bnone[k] + TKM.bfound[k]) o += (size_t)snprintf(b + o, sizeof b - o, " c%d %llu/%llu/%llu", k, (unsigned long long)TKM.bfound[k], (unsigned long long)TKM.bmoved[k], (unsigned long long)TKM.bnone[k]);
++        VLOG("totk motion: by bank (found / moved / none):%s; objects drawn again %llu (kept %llu, past the cap %llu)", b, (unsigned long long)g_tkm_drawn, (unsigned long long)g_tkm_caps_n, (unsigned long long)g_tkm_over_n); }
++    if (TKM.ok) VLOG("totk motion: blocks copied %llu (%.1f MB, arena full %llu); last frame's: self %llu, side %llu, nearer %llu, none %llu; moved %llu, still %llu",
++                         (unsigned long long)TKM.nsnap, TKM.nbytes / 1e6, (unsigned long long)TKM.nfull, (unsigned long long)TKM.nself, (unsigned long long)TKM.nside,
++                         (unsigned long long)TKM.nnear, (unsigned long long)TKM.nnone, (unsigned long long)TKM.nmoved, (unsigned long long)TKM.nstill);
++}
++// A G-buffer draw: its variant's banks copied into this frame's arena (once per address), and last frame's found (counted)
++// Step 3: the G-buffer draws whose object moved (a bank but the camera's differs from last frame), kept with their state to be drawn again before the upscaler (tkm_replay)
++#define TKM_CAP 128
++typedef struct { VkBuffer buf; VkDeviceSize off, size; } tkm_bind;
++typedef struct { vka_dstate d; p_scissor sc; int has_sc; p_draw dw; p_draw_idx di; int idx; vka_shader *vs; tkm_bind prev[17]; } tkm_cap;
++static tkm_cap *g_tkm_caps; static int g_tkm_ncap, g_tkm_over; static uint64_t g_tkm_capf; static const tkm_cap *g_tkm;   // g_tkm: the capture being drawn again (draw_body, drv_seg)
++
++static void tkm_draw(const vka_dstate *d, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
++    if (!VKA_ENV("DM_VK_TOTK_MOTION", 0) || !tkm_init()) return;
++    tkm_frame(TK.frame);
++    uint64_t vkey = key_of(d->bst[0], 0); uint16_t banks = tkm_banks(vkey); int moved = 0; const tkm_ent *ents[17] = {0};
++    uint32_t mb = (uint32_t)VKA_ENV("DM_VK_TOTK_OBJMV_BANKS", 0xa0);   // the banks whose change makes an object one that moved (live; default c5 bones, c7 place: c10 and the wind banks change for every draw)
++    for (int b = 3; b <= 16; b++) if (banks >> b & 1) {
++        vka_range u = d->b.ubo[0][b - 3]; if (!u.addr || !u.size || u.size > 65536) continue;
++        tkm_ent *e = tkm_find(TKM.cur, u.addr, 1); if (!e) { TKM.nfull++; continue; }
++        if (e->size) { ents[b] = e; moved |= (mb >> b & 1) && e->moved; continue; }   // (copied already this frame)
++        uint32_t sz = (uint32_t)u.size, off = (TKM.used[TKM.cur] + 255u) & ~255u;
++        if (off + sz > TKM_ARENA) { TKM.nfull++; e->addr = 0; continue; }
++        uint8_t *dst = TKM.ptr[TKM.cur] + off;
++        if (!cpu_read(u.addr, dst, sz)) { e->addr = 0; continue; }
++        e->off = off; e->size = sz; TKM.used[TKM.cur] = off + sz; TKM.nsnap++; TKM.nbytes += sz;
++        int how; const tkm_ent *p = tkm_prev(u.addr, sz, dst, &how);
++        if (!p) { TKM.nnone++; TKM.bnone[b]++; }
++        else {
++            if (how == 0) TKM.nself++; else if (how == 1) TKM.nside++; else TKM.nnear++;
++            int pa = (TKM.cur + TKM_ARENAS - 1) % TKM_ARENAS;
++            e->has_prev = 1; e->poff = p->off; e->psize = p->size;
++            TKM.bfound[b]++; if (p->size == sz && !memcmp(TKM.ptr[pa] + p->off, dst, sz)) TKM.nstill++; else { TKM.nmoved++; TKM.bmoved[b]++; e->moved = 1; }
++        }
++        ents[b] = e; moved |= (mb >> b & 1) && e->moved;
++    }
++    if (!moved || !VKA_ENV("DM_VK_TOTK_OBJMV", 1)) return;
++    if (g_tkm_capf != TK.frame) { g_tkm_capf = TK.frame; g_tkm_ncap = 0; }
++    if (key_of(d->bst[2], 2) || key_of(d->bst[3], 3) || key_of(d->bst[4], 4) || (dw && dw->prim == NVN_PRIM_MESH)) return;   // (a program bound at those stage bits may have no shader there)   // (tessellation / geometry / mesh: not drawn again)
++    if (!g_tkm_caps && !(g_tkm_caps = malloc(sizeof *g_tkm_caps * TKM_CAP))) return;
++    if (g_tkm_ncap >= TKM_CAP) { g_tkm_over_n++; return; }
++    vka_shader *vs = vka_motion_shader(vkey); if (!vs) return;
++    tkm_cap *c = &g_tkm_caps[g_tkm_ncap++]; g_tkm_caps_n++;
++    c->d = *d; c->has_sc = has_sc && sc; if (c->has_sc) c->sc = *sc;
++    c->idx = di != NULL; if (dw) c->dw = *dw; if (di) c->di = *di;
++    c->vs = vs; memset(c->prev, 0, sizeof c->prev);
++    int pa = (TKM.cur + TKM_ARENAS - 1) % TKM_ARENAS;
++    for (int b = 3; b <= 16; b++) if (ents[b] && ents[b]->has_prev) c->prev[b] = (tkm_bind){TKM.buf[pa], ents[b]->poff, ents[b]->psize};
++}
++// The pixel shader of those draws (gsr2/totk_mvfs.frag): the variant's last-frame clip position (location 15) as NDC, z = 1. A shader of the replay's own, not a library one
++#include "gsr2/vka_totk_mvfs_spv.h"
++static vka_shader *tkm_fs(void) {
++    static vka_shader *s; static dmsh_vk_entry e; static int failed;
++    if (s || failed) return s;
++    VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_totk_mvfs, .pCode = vka_totk_mvfs}; VkShaderModule m;
++    if (!vka_motion_lib() || vk.vkCreateShaderModule(V.dev, &ci, NULL, &m)) { failed = 1; VRED("totk motion: the motion pixel shader was not made"); return NULL; }
++    e.key = 0x544B4D5646533135ull; e.stage = DMSH_VK_STAGE_FS; e.mod_count = 1; e.fout_mask = 1;
++    vka_shader *n = calloc(1, sizeof *n); n->key = e.key; n->e = &e; n->lib = vka_motion_lib(); n->mods[0] = m; memset(n->fcomp, 0xf, sizeof n->fcomp);
++    return s = n;
++}
++// The object motion target: RGBA32F at the scene's size, an image of the replay's own through a texture record no game texture has (its serial)
++static tex_t g_tkm_tex;
++static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
++// Before the upscaler: the moved objects drawn again with their motion variants (last frame's banks: drv_seg) and tkm_fs into the motion target, against the scene depth
++// (LEQUAL, pulled a little nearer, no depth write). 1 = drawn (obj: the target's view)
++static int tkm_replay(const tex_t *depth, uint32_t w, uint32_t h, VkImageView *obj) {
++    *obj = VK_NULL_HANDLE;
++    if (g_tkm_capf != TK.frame || !g_tkm_ncap || !tkm_fs()) return 0;
++    if (g_tkm_tex.d.width != w || g_tkm_tex.d.height != h) {
++        static uint64_t gen; memset(&g_tkm_tex, 0, sizeof g_tkm_tex);
++        g_tkm_tex.d.target = NVN_TEXTURE_TARGET_2D; g_tkm_tex.d.format = NVN_FORMAT_RGBA32F; g_tkm_tex.d.width = w; g_tkm_tex.d.height = h; g_tkm_tex.d.depth = 1; g_tkm_tex.d.levels = 1;
++        g_tkm_tex.serial = 0x7E4D560000000000ull + ++gen;
++    }
++    vka_img *im = vka_tex_get(&g_tkm_tex, g_cb); if (!im) return 0;
++    vka_barrier(g_cb);
++    VkClearColorValue z = {{0, 0, 0, 0}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
++    vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg);
++    vka_barrier(g_cb);
++    // last frame's camera block as the variants read it: its view-projection and projection without jitter (TK.prev; the jitter terms of the projection 0)
++    int pa = (TKM.cur + TKM_ARENAS - 1) % TKM_ARENAS;
++    for (int i = 0; i < g_tkm_ncap && TK.prev_ok; i++) { const tkm_bind *c4 = &g_tkm_caps[i].prev[4];
++        if (c4->buf && c4->size >= 0xb0) { float *m = (float *)(TKM.ptr[pa] + c4->off); for (int k = 0; k < 16; k++) m[12 + k] = (float)TK.prev[k]; m[28 + 2] = 0.f; m[28 + 6] = 0.f; } }
++    p_set_rt mrt; memset(&mrt, 0, sizeof mrt); mrt.n = 1; mrt.color[0] = &g_tkm_tex; mrt.depth = depth;
++    int inst = g_inst_on; g_inst_on = 0; inst_close();
++    for (int i = 0; i < g_tkm_ncap; i++) {
++        tkm_cap *c = &g_tkm_caps[i]; static vka_dstate d2; d2 = c->d;
++        d2.chmask.mask = 0xF; d2.color.blend_en = 0; d2.color.alpha_func = 0; d2.color.logic_op = 0;
++        d2.ds.dt = 1; d2.ds.dw = 0; d2.ds.df = NVN_DEPTH_FUNC_LEQUAL; d2.ds.st = 0;
++        d2.poly.offset_en = 7; d2.po.factor = -1.0f; d2.po.units = -VKA_ENVF("DM_VK_TOTK_OBJMV_BIAS", 8); d2.po.clamp = 0;
++        d2.rast_discard = 0; d2.tf_on = 0;
++        g_tkm = c; draw_body(&d2, &mrt, 1, c->has_sc ? &c->sc : NULL, c->has_sc, c->idx ? NULL : &c->dw, c->idx ? &c->di : NULL); g_tkm = NULL;
++        g_tkm_drawn++;
++    }
++    inst_close(); vka_rp_end(); g_inst_on = inst;
++    *obj = vka_view(im, VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, NULL);
++    return *obj != VK_NULL_HANDLE;
++}
 +// Phase 2. The scene camera's view-projection without its jitter (the block may hold it: taken out), from a G-buffer draw's vertex c1, and the draw's viewport
 +static void tku_capture(const vka_dstate *d) {
 +    vka_range u = d->b.ubo[0][1]; if (!u.addr || u.size != 0x940) return;
@@ -1538,10 +1862,11 @@ index c861ddf0..b06dbea4 100644
 +// The game's scaler (one full-screen triangle from the light target into a larger B10G11R11 target): the replay's temporal upscaler writes that target instead
 +// (vka_dlss.c vka_dlss_totk) and the draw is skipped; the HUD that follows is drawn over it as before. DM_VK_TOTK_MODE (live): 3 GSR2 (default), 2 FSR 1, 1 the game's
 +// bilinear scaler. DM_VK_TOTK_YSG (live, default 1): render row 0 at the top. 1 = done (the draw is skipped)
-+static int tku_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_draw *dw, const p_draw_idx *di) {
++static int tku_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
 +    if (!tku_on()) return 0;
 +    tku_frame();
 +    if (TK.st == 1 && !TK.cur_ok) tku_capture(d);
++    if (TK.st == 1) tkm_draw(d, sc, has_sc, dw, di);   // phase 3: last frame's blocks, the moved objects kept
 +    if (TK.st == 1 && VKA_ENV("DM_VK_TOTK_MOTION_LOG", 0)) {   // phase 3 (diagnostic, live): a G-buffer draw's vertex shader and its motion variant
 +        static uint64_t seen[64]; static int ns, nlog;
 +        uint64_t k = key_of(d->bst[0], 0);
@@ -1583,23 +1908,47 @@ index c861ddf0..b06dbea4 100644
 +    if (reset) TK.nreset++;
 +    float ysg = VKA_ENVF("DM_VK_TOTK_YSG", 1);
 +    float jx = TK.sx * (float)iw * .5f, jy = -ysg * TK.sy * (float)ih * .5f;
++    VkImageView objv = VK_NULL_HANDLE;
++    if (VKA_ENV("DM_VK_TOTK_MOTION", 0) && VKA_ENV("DM_VK_TOTK_OBJMV", 1) && !bx && !by) tkm_replay(&TK.tz, (uint32_t)iw, (uint32_t)ih, &objv);   // phase 3: the objects' own motion
 +    vka_tex_own(o, g_cb);
-+    if (vka_dlss_totk(g_cb, s, sl, sfmt, z, bx, by, iw, ih, o, ol, enc, ow, oh, mf, jx, jy, reset, mode, ysg, !vka_depth_zero(), TK.cam)) { vka_img_written(o); TK.nup++; return 1; }
++    if (vka_dlss_totk(g_cb, s, sl, sfmt, z, bx, by, iw, ih, o, ol, enc, ow, oh, mf, jx, jy, reset, mode, ysg, !vka_depth_zero(), TK.cam, objv)) { vka_img_written(o); TK.nup++; return 1; }
 +    TK.nupf++; return 0;
 +}
 +// PEANUTS end
  // DM_VK_TEX_STATS_TABLE (vka_nanscan.c has the format): the bindless textures a draw reads through a record table of handles in a storage buffer, added to ims / bs / ts
  // (m used of cap); returns the new count. Words are read as the CPU sees them now (the records are the CPU's). Every texture is scanned once a frame (the draw's own inputs too)
  static const vka_res *res_buf(const vka_res *r, int n, int binding) { for (int i = 0; i < n; i++) if (r[i].what == VKA_R_BUF && r[i].binding == binding) return &r[i]; return NULL; }
-@@ -2944,6 +3108,7 @@ static void rd_run(const vka_dstate *d) {
+@@ -1373,6 +1713,13 @@ static void drv_key(const vka_dstate *d, int st, int bi_, int pool, uint64_t k[3
+     else { k[0] = d->s_push; k[1] = k[2] = 0; }
+ }
+ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptorBufferInfo *bi, c0_at *c0) {
++    if (g_tkm && st == 0 && bank >= 35 && bank <= 48) {   // PEANUTS: TotK object motion: last frame's copy of bank - 32 (tkm_draw), else this frame's block (no motion of its own)
++        const tkm_bind *x = &g_tkm->prev[bank - 32];
++        if (x->buf) { *bi = (VkDescriptorBufferInfo){x->buf, x->off, x->size}; return 1; }
++        vka_range u = d->b.ubo[0][bank - 35]; VkBuffer b; VkDeviceSize o;
++        if (u.addr && vka_gpu_addr(u.addr, u.size, &b, &o)) { *bi = (VkDescriptorBufferInfo){b, o, u.size}; return 1; }
++        return 0;
++    }
+     size_t sz = vka_drv_size(bank); vka_span s;
+     // One memo slot per segment kind: c0, c2 and the push bank. Any other driver bank (an all-zero c17-style read of DMSH_DRV_SIZE bytes) takes the fill below: sharing
+     // the push bank's slot, an all-zero push block matched it and the 0x100-byte span was bound with a 0xA00-byte range (other draws' scratch, or past the buffer)
+@@ -2944,6 +3291,7 @@ static void rd_run(const vka_dstate *d) {
  static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
      if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
      if (!(dw ? dw->ind : di->ind) && (dw ? dw->count : di->count) <= 0) return;   // PEANUTS: bounded draw ranges
-+    if (tku_draw(d, rt, has_rt, dw, di)) return;   // PEANUTS: TotK's temporal upscaler in place of the game's scaler
++    if (!g_tkm && tku_draw(d, rt, has_rt, sc, has_sc, dw, di)) return;   // PEANUTS: TotK's temporal upscaler in place of the game's scaler (not while its moved objects are drawn again)
      if (di && (unsigned)di->itype > NVN_INDEX_TYPE_UNSIGNED_INT) SKIP("unknown index type %d: skipped", di->itype);
      if (RUN.open && RUN.fast && di && !dw && g_inst_on && inst_fast(d, rt, has_rt, sc, has_sc, di)) {   // DM_VK_INSTANCE: the run's next object, no walk
          if (VKA_ENV("DM_VK_SHADER_STATS", 0) && g_ss_last >= 0) { ss_ent *e = &g_ss[g_ss_last]; e->draws++; e->joined++; e->inst++; e->verts += di->count > 0 ? di->count : 0; ss_tick(); }
-@@ -3421,6 +3586,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
+@@ -3014,6 +3362,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
+         for (int st = 0; st < 5; st++) if (!resolve(d->bst[st], st, &sh[st], &bad)) SKIP("draw skipped: no shader library");
+         if (bad) { g_skipped++; g_skip_dev[VKS_SHADER]++; return; }   // a refused or missing shader (logged when it was made)
+         if (!sh[0]) SKIP("draw with no vertex shader bound: skipped");
++        if (g_tkm) { sh[0] = g_tkm->vs; sh[1] = tkm_fs(); sh[2] = sh[3] = sh[4] = NULL; if (!sh[1]) return; }   // PEANUTS: TotK object motion (tkm_replay): the variant and the motion pixel shader
+         if (sh[1] && (sh[1]->e->flags & DMSH_VK_F_MESH_PRIM)) SKIP("pixel shader %016llx reads per-primitive mesh outputs and is drawn with a vertex shader: skipped", (unsigned long long)sh[1]->key);
+         // PEANUTS: transform feedback is captured where it can be (vka_tf.c): the draw then takes the vertex shader's capture variant. Where it cannot (the reason is
+         // logged once there), the draw is made as before: skipped under rasterizer discard, else drawn without capture
+@@ -3421,6 +3770,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
               "alpha func %u; vp %g,%g %gx%g %g-%g sc %d,%d %ux%u;%s", g_rtl_d++, mesh ? "mesh" : "vertex", (unsigned long long)(mesh ? (sh[7] ? sh[7]->key : 0) : sh[0] ? sh[0]->key : 0),
               (unsigned long long)(sh[1] ? sh[1]->key : 0), prim, cnt, ins, (unsigned long long)ind, DY.cull, d->poly.cull, DY.ff, d->poly.front, DY.dt, DY.dw, DY.dc, k.depth_clamp, DY.stt, DY.rd,
               k.alpha_func, DY.vp.x, DY.vp.y, DY.vp.width, DY.vp.height, DY.vp.minDepth, DY.vp.maxDepth, DY.sc.offset.x, DY.sc.offset.y, DY.sc.extent.width, DY.sc.extent.height, cm);
@@ -2026,7 +2375,7 @@ index 6866b1e6..0ec6d397 100644
  #include "vk_android.h"
  #include "vka_selftest_spv.h"
 diff --git a/dm/gfx/vk_android/vka_shader.c b/dm/gfx/vk_android/vka_shader.c
-index 3fbe7323..1d227485 100644
+index 3fbe7323..48aaa20f 100644
 --- a/dm/gfx/vk_android/vka_shader.c
 +++ b/dm/gfx/vk_android/vka_shader.c
 @@ -4,7 +4,7 @@
@@ -2038,7 +2387,7 @@ index 3fbe7323..1d227485 100644
  #include "vka.h"
  #include "vka_memu_spv.h"
  #include "../nvn/nvn_mtl.h"
-@@ -937,6 +937,23 @@ int vka_shader_lib_stage_keys(int stage, uint64_t *out, int max) {
+@@ -937,6 +937,24 @@ int vka_shader_lib_stage_keys(int stage, uint64_t *out, int max) {
      pthread_mutex_unlock(&g_mu);
      return ok ? n : -1;
  }
@@ -2058,6 +2407,7 @@ index 3fbe7323..1d227485 100644
 +    }
 +    return g_motlib_state > 0 && vka_shlib_find(&g_motlib, key) ? vka_shader_make(&g_motlib, key) : NULL;
 +}
++const vka_shlib *vka_motion_lib(void) { return g_motlib_state > 0 ? &g_motlib : NULL; }
 +// PEANUTS end
  int vka_shader_lib_has(uint64_t key) { pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu); const vka_shlib *L; return ok && lib_find(key, &L) != NULL; }   // PEANUTS: lib_find
  int vka_shader_memu_key(uint64_t key) {
