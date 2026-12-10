@@ -24,12 +24,14 @@ either one; **Text size** makes the letters larger.
 
 | Where | What |
 |---|---|
-| **Install** / **Builds** | Pick games with **A**, with or without the update, and start the queue. It shows the size and the time a build takes here; a failed build says why in plain words, with *Try again*. **Select** turns the screen off while building. |
+| **Install** / **Builds** | Four filters: *Supported* and *Not supported* (games not installed yet), *Updates* (installed games that can be updated, each saying which kind: new version, new profile, required or optional host) and *Uninstall* (every installed game; **A** asks first whether to back up the save). Pick games with **A**, with or without the update, and start the queue. While it runs, the side shows the game installing, its steps and counts, what comes next with estimates and what finished; *Skip this game* moves on. A failed build says why in plain words, with *Try again*. **Select** turns the screen off while building. |
 | **Library** / **Home** | **A** play, **X** / **Y** the game's page. The list shows play time and last played. |
 | **Game page** | Settings with presets (Balanced, Performance, Battery), **Mods & cheats**, saves (copy now, automatic copies, restore), Steam shortcut, copy / move, update or remove. |
 | **Mods & cheats** | Import an Atmosphère cheat `.txt` (named after the game's build) or a mod folder with `romfs/`; turn each one on or off. Mod code (`exefs`) does not run. |
 | **In game** | **Start + Select** opens the menu: *Quick* (back to the game, screenshot to `Pictures/Peanuts`, FPS counter, cheats on/off live, restart, quit), then the graphics, display, controls and game options. *General → Menu* has the menu size and the text size. |
-| **Settings** | Folders, keys, button mapping (with a drawn controller), every game to Steam, app updates, build tools, last log. |
+| **Settings** | A list with the option picked beside it (its whole explanation and control). Folders, keys, *New games* (window, fullscreen, FPS counter, volume), button mapping (with a drawn controller), every game to Steam, app updates, build tools, last log. *Settings layout* and *Install panel* bring back the classic ones. |
+
+The builder and the in-game menu use the Lexend font (SIL Open Font License, `builder/LEXEND-OFL.txt`); games keep their own.
 
 A game's host is rebuilt on its own only when it can no longer run; otherwise the game page offers the update.
 
@@ -71,12 +73,14 @@ Android). **Cores** mudam as duas; **Tamanho do texto** aumenta as letras.
 
 | Onde | O quê |
 |---|---|
-| **Instalar** / **Builds** | Escolha os jogos com **A**, com ou sem o update, e inicie a fila. Mostra o tamanho e o tempo que o build leva aqui; um build que falha diz o motivo em palavras simples, com *Tentar de novo*. **Select** apaga a tela durante a compilação. |
+| **Instalar** / **Builds** | Quatro filtros: *Suportados* e *Não suportados* (jogos ainda não instalados), *Atualizações* (jogos instalados que podem ser atualizados, cada um dizendo o tipo: versão nova, perfil novo, host obrigatório ou opcional) e *Desinstalar* (todos os jogos instalados; **A** pergunta antes se quer fazer backup do save). Escolha os jogos com **A**, com ou sem o update, e inicie a fila. Durante a fila, a lateral mostra o jogo instalando, as etapas e contagens, o que vem a seguir com estimativas e o que terminou; *Pular este jogo* passa ao próximo. Um build que falha diz o motivo em palavras simples, com *Tentar de novo*. **Select** apaga a tela durante a compilação. |
 | **Biblioteca** / **Início** | **A** joga, **X** / **Y** abre a página do jogo. A lista mostra o tempo jogado e a última vez. |
 | **Página do jogo** | Ajustes com perfis (Equilíbrio, Desempenho, Bateria), **Mods e cheats**, saves (cópia agora, cópias automáticas, restaurar), atalho na Steam, copiar / mover, atualizar ou remover. |
 | **Mods e cheats** | Importe um `.txt` de cheats do Atmosphère (com o nome do build do jogo) ou a pasta de um mod com `romfs/`; ligue ou desligue cada um. Código de mod (`exefs`) não roda. |
 | **No jogo** | **Start + Select** abre o menu: *Rápido* (voltar ao jogo, captura de tela em `Imagens/Peanuts`, contador de FPS, cheats na hora, reiniciar, sair), depois gráficos, tela, controles e opções do jogo. *Geral → Menu* tem o tamanho do menu e o tamanho da letra. |
-| **Configurações** | Pastas, chaves, mapeamento de botões (com o controle desenhado), todos os jogos na Steam, atualizações do app, ferramentas de build, último log. |
+| **Configurações** | Uma lista com a opção escolhida ao lado (a explicação inteira e o controle dela). Pastas, chaves, *Jogos novos* (janela, tela cheia, contador de FPS, volume), mapeamento de botões (com o controle desenhado), todos os jogos na Steam, atualizações do app, ferramentas de build, último log. *Layout das configurações* e *Painel de instalação* trazem de volta os clássicos. |
+
+O builder e o menu dentro do jogo usam a fonte Lexend (SIL Open Font License, `builder/LEXEND-OFL.txt`); os jogos mantêm a deles.
 
 O host de um jogo só é recompilado sozinho quando não roda mais; fora isso, a página do jogo oferece a atualização.
 
