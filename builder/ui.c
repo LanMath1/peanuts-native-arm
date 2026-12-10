@@ -58,6 +58,9 @@ static SDL_Color alpha(SDL_Color c, uint8_t a) { c.a = a; return c; }
 static void ui_blend(int on) { if (sdl.SetRenderDrawBlendMode) sdl.SetRenderDrawBlendMode(ren, on ? 1 : 0); }
 static void rframe(int x, int y, int w, int h, int r, int t, SDL_Color c);
 static void ell_end(int fi, const char *s, int maxw, char *o, size_t n);   // text cut with an ellipsis (settings, further down)
+static void ell_mid(int fi, const char *s, int maxw, char *o, size_t n);
+static int text_wrap(int x, int y, int fi, const char *s, SDL_Color c, int maxw, int lh, int maxl);
+static int wrap_count(int fi, const char *s, int maxw, int maxl);
 static void rrect(int x, int y, int w, int h, int r, SDL_Color c) {   // a rounded rectangle, filled; U_SEL: the focused card, tint and banana frame
     if (w <= 0 || h <= 0) return;
     if (c.a == 254 && c.r == U_SEL.r && c.g == U_SEL.g && c.b == U_SEL.b) {
@@ -318,8 +321,14 @@ static int mc_sel;   // Mods & cheats (the Linux interface's page): the row
 static int scr = SCR_LIB;
 static int lib_sel, inst_sel, set_sel, game_sel, gs_sel, wiz_step, wiz_sel, saves_sel, dest_ui_sel;
 static int cur_game = -1;   // the game of the game page (index in games[])
-static int confirm_on, confirm_sel; static char confirm_text[300]; static void (*confirm_yes)(void);
-static void ask(const char *t, void (*yes)(void)) { snprintf(confirm_text, sizeof confirm_text, "%s", t); confirm_yes = yes; confirm_on = 1; confirm_sel = 1; }
+static int confirm_on, confirm_sel, confirm_n = 2; static char confirm_text[300]; static void (*confirm_yes)(void);
+static const char *confirm_lab[3]; static void (*confirm_cb[3])(void);   // ask3: three answers, the last one Cancel
+static void ask(const char *t, void (*yes)(void)) { snprintf(confirm_text, sizeof confirm_text, "%s", t); confirm_yes = yes; confirm_n = 2; confirm_cb[0] = yes; confirm_cb[1] = confirm_cb[2] = NULL; confirm_on = 1; confirm_sel = 1; }
+static void ask3(const char *t, const char *l0, void (*c0)(void), const char *l1, void (*c1)(void)) {
+    snprintf(confirm_text, sizeof confirm_text, "%s", t); confirm_yes = NULL; confirm_n = 3;
+    confirm_lab[0] = l0; confirm_lab[1] = l1; confirm_lab[2] = L("Cancelar", "Cancel"); confirm_cb[0] = c0; confirm_cb[1] = c1; confirm_cb[2] = NULL;
+    confirm_on = 1; confirm_sel = 2;
+}
 
 // quitting: always asked first; an installation in progress is cancelled (its process group stopped) before the app exits
 static void build_cancel(void);
@@ -932,7 +941,8 @@ static void qapp_name(char *o, size_t n) {   // the game building now: its dump'
     for (int j = 0; j < ngames; j++) if (qapp[0] && !strncmp(games[j].tid, qapp, 13)) { pretty_name(games[j].name, o, n); return; }
     snprintf(o, n, "%s", qapp);
 }
-static const char *inst_filter_name(int f) { return f == 0 ? L("Todos", "All") : f == 1 ? L("Suportados", "Supported") : f == 2 ? L("Não suportados", "Not supported") : L("Atualizações", "Updates"); }
+enum { IF_SUP, IF_UNSUP, IF_UPD, IF_UNINST };   // an installed game leaves the first two: it is in Updates when it can be, and always in Uninstall
+static const char *inst_filter_name(int f) { return f == IF_SUP ? L("Suportados", "Supported") : f == IF_UNSUP ? L("Não suportados", "Not supported") : f == IF_UPD ? L("Atualizações", "Updates") : L("Desinstalar", "Uninstall"); }
 // what an installed game can be brought up to: 1 a newer version of the game in the games folder (an update the profile builds),
 // 2 the game behind the profile (code or shaders), 3 its host behind the sources; 0 nothing (or not installed)
 static int inst_update(const det_t *d) {
@@ -951,8 +961,10 @@ static int inst_update(const det_t *d) {
     }
     return 0;
 }
-static int inst_pass(const det_t *d, int f) { return f == 0 || (f == 1 ? det_any(d) : f == 2 ? !det_any(d) : inst_update(d) > 0); }
-static int inst_rows(int *rows) { int n = 0; for (int i = 0; i < ndet; i++) if (inst_pass(&det[i], inst_filter)) rows[n++] = i; return n; }
+static int inst_pass(const det_t *d, int f) { return f == IF_SUP ? !d->done && det_any(d) : f == IF_UNSUP ? !d->done && !det_any(d) : f == IF_UPD ? inst_update(d) > 0 : 0; }
+static int un_rows(int *rows) { int n = 0; for (int j = 0; j < ngames; j++) if (games[j].dir[0]) { if (rows) rows[n] = j; n++; } return n; }   // Uninstall: the installed games (their folders), dump or not
+static int un_cur = -1;   // Uninstall: the game shown (games[] index)
+static int inst_rows(int *rows) { if (inst_filter == IF_UNINST) return un_rows(rows); int n = 0; for (int i = 0; i < ndet; i++) if (inst_pass(&det[i], inst_filter)) rows[n++] = i; return n; }
 static int inst_current(void);
 static void ver_text(const det_t *d, int v, char *out, size_t n) {   // "v458752 (1.1.2)" when the profile names it
     for (int k = 0; k < d->nbuild; k++) if (d->bver[k] == v) { snprintf(out, n, "v%d (%s)", v, d->bdisp[k]); return; }
@@ -1236,18 +1248,115 @@ static void inst_draw_run(int px, int pw) {
         text_center(bx + gw3 / 2, btn_y + 20, F_SMALL, lb[k], ok ? U_TEXT : U_FAINT);
     }
 }
+
+// ---------- Uninstall (the Install page's last filter): the installed games, their size on disk, and A to remove one, asked first
+// whether to keep a copy of its save (in ~/peanuts-saves/<title id>, beside the Saves page's copies: it comes back when the game is installed again)
+static long long un_bytes[MAXG]; static int un_bytes_ng = -1;   // each game folder's size, measured one per frame (-1 not yet)
+static void un_sizes_tick(void) {
+    if (un_bytes_ng != ngames) { for (int k = 0; k < MAXG; k++) un_bytes[k] = -1; un_bytes_ng = ngames; }
+    for (int k = 0; k < ngames && k < MAXG; k++) if (un_bytes[k] < 0 && games[k].dir[0]) { un_bytes[k] = dir_bytes(games[k].dir, 0); break; }
+}
+static int un_copies(const game_t *g) {
+    char d[1300]; snprintf(d, sizeof d, "%s/peanuts-saves/%.16s", g_home, g->tid);
+    int n = 0; DIR *dd = opendir(d); if (!dd) return 0;
+    struct dirent *e; while ((e = readdir(dd))) { size_t l = strlen(e->d_name); if (l > 7 && !strcmp(e->d_name + l - 7, ".tar.gz")) n++; }
+    closedir(dd); return n;
+}
+static int un_gi = -1;   // the game being asked about
+static int un_backup(const game_t *g) {   // <date>_uninstall.tar.gz, made before the folder goes; 1 when it is there
+    char d[1300]; snprintf(d, sizeof d, "%s/peanuts-saves/%.16s", g_home, g->tid); mkdir_p(d);
+    time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
+    char out[1500]; snprintf(out, sizeof out, "%s/%04d-%02d-%02d_%02d-%02d-%02d_uninstall.tar.gz", d, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    pid_t p = fork();
+    if (p == 0) { int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execlp("tar", "tar", "-czf", out, "-C", g->dir, "save", (char *)NULL); _exit(127); }
+    if (p < 0) return 0;
+    int st = 0; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+    if (!WIFEXITED(st) || WEXITSTATUS(st) || !is_file(out)) { unlink(out); return 0; }
+    return 1;
+}
+static void un_do(int backup) {
+    if (un_gi < 0 || un_gi >= ngames) return;
+    game_t *g = &games[un_gi]; if (!g->dir[0]) return;
+    char nm[256], s2[400]; pretty_name(g->name, nm, sizeof nm);
+    if (backup && !un_backup(g)) { say_err(L("A cópia do save falhou: o jogo não foi desinstalado", "The save copy failed: the game was not uninstalled")); return; }
+    rm_rf(g->dir);
+    snprintf(s2, sizeof s2, "%s %s%s", nm, L("desinstalado", "uninstalled"), backup ? L(" · save guardado em Saves", " · save kept in Saves") : "");
+    say_ok(s2);
+    un_gi = -1; cur_game = -1; un_bytes_ng = -1;
+    scan_library(); detect_games(); st_again = 1;
+}
+static void un_yes_backup(void) { un_do(1); }
+static void un_yes_plain(void) { un_do(0); }
+static void un_ask(int gi) {
+    if (gi < 0 || gi >= ngames) return;
+    game_t *g = &games[gi];
+    if (bld.active && qapp[0] && !strncmp(g->tid, qapp, 13)) { say_warn(L("Este jogo está sendo instalado agora", "This game is installing now")); return; }
+    un_gi = gi;
+    char nm[256], q[300]; pretty_name(g->name, nm, sizeof nm);
+    if (is_dir(g->save) && dir_bytes(g->save, 0) > 0) {
+        snprintf(q, sizeof q, L("Desinstalar %s? Quer fazer um backup do save antes?", "Uninstall %s? Back up its save first?"), nm);
+        ask3(q, L("Fazer backup e desinstalar", "Back up and uninstall"), un_yes_backup, L("Desinstalar sem backup", "Uninstall without a backup"), un_yes_plain);
+    } else {
+        snprintf(q, sizeof q, L("Desinstalar %s? A pasta dele é apagada (não há save para guardar).", "Uninstall %s? Its folder is deleted (there is no save to keep)."), nm);
+        ask(q, un_yes_plain);
+    }
+}
+static void inst_row_uninst(int gi, int x, int ry, int w, int ch, int on) {
+    const game_t *g = &games[gi];
+    rrect(x, ry, w, ch, 18, on ? U_SEL : U_CARD);
+    draw_cover(g->tid, g->dir, g->name, x + 8, ry + 6, ch - 12, ch - 12, 255);
+    char a[60]; long long by = gi < MAXG ? un_bytes[gi] : -1;
+    if (by >= 0) size_text(by, a, sizeof a); else snprintf(a, sizeof a, "…");
+    int bw = text_w(F_SMALL, a);
+    char t[256], te[300]; pretty_name(g->name, t, sizeof t); ell_end(F_ROW, t, w - (ch + 12) - bw - 60, te, sizeof te);
+    textt(x + ch + 12, text_mid(ry, ch, F_ROW), F_ROW, te, U_TEXT, 0);
+    textt(x + w - 24 - bw, text_mid(ry, ch, F_SMALL), F_SMALL, a, U_DIM, 0);
+}
+static void inst_draw_uninst(int px, int pw) {
+    int py = 124, ph = 976 - py;
+    rrect(px, py, pw, ph, 24, U_CARD);
+    if (un_cur < 0 || un_cur >= ngames) { textt(px + 30, py + 30, F_SMALL, L("Nenhum jogo instalado.", "No game installed."), U_DIM, pw - 60); return; }
+    const game_t *g = &games[un_cur]; char t[300], a[80], b[80];
+    int cs = 180; draw_cover(g->tid, g->dir, g->name, px + 30, py + 30, cs, cs, 255);
+    pretty_name(g->name, t, sizeof t);
+    int tx = px + 30 + cs + 24, tw = pw - (tx - px) - 30, cy = py + 34;
+    cy += text_wrap(tx, cy + font_shift[F_ROW], F_ROW, t, U_TEXT, tw, lh(F_ROW), 3) + 6;
+    snprintf(a, sizeof a, "%.16s", g->tid); textt(tx, cy, F_TINY, a, U_FAINT, tw);
+    // its size, the time played, the save copies already kept
+    int fy = py + 30 + cs + 24, fx = px + 30;
+    long long by = un_cur < MAXG ? un_bytes[un_cur] : -1;
+    if (by >= 0) size_text(by, a, sizeof a); else snprintf(a, sizeof a, "…");
+    fx += fact_chip(fx, fy, L("No disco", "On disk"), a, U_TEXT) + 10;
+    const playt_t *pt = play_time(g->dir);
+    if (pt && pt->runs) fmt_dur(pt->total, b, sizeof b); else snprintf(b, sizeof b, "—");
+    fx += fact_chip(fx, fy, L("Tempo jogado", "Played"), b, U_TEXT) + 10;
+    int nc = un_copies(g); snprintf(b, sizeof b, "%d", nc);
+    fact_chip(fx, fy, L("Cópias do save", "Save copies"), b, nc ? U_OK : U_DIM);
+    fy += lh(F_TINY) + lh(F_SMALL) + 14 + 22;
+    textt(px + 30, fy, F_TINY, L("Pasta", "Folder"), U_FAINT, 0); fy += lh(F_TINY);
+    char pth[1400]; ell_mid(F_SMALL, g->dir, pw - 60, pth, sizeof pth); textt(px + 30, fy, F_SMALL, pth, U_DIM, 0); fy += lh(F_SMALL) + 20;
+    text_wrap(px + 30, fy + font_shift[F_SMALL], F_SMALL, L("Desinstalar apaga a pasta do jogo, com o save. Antes, o Peanuts pergunta se quer guardar uma cópia do save: ela fica em Saves e volta se o jogo for instalado de novo.",
+                                                          "Uninstalling deletes the game's folder, with its save. First Peanuts asks whether to keep a copy of the save: it stays in Saves and comes back when the game is installed again."), U_DIM, pw - 60, lh(F_SMALL), 5);
+    // the action
+    int bh = 72, bby = py + ph - 30 - bh;
+    rrect(px + 30, bby, pw - 60, bh, 36, U_DTINT);
+    const char *lb = L("Desinstalar", "Uninstall"); int lw = text_w(F_ROW, lb) + 60, lx = px + 30 + (pw - 60 - lw) / 2;
+    glyph(lx + 18, bby + bh / 2, "A");
+    textt(lx + 60, text_mid(bby, bh, F_ROW), F_ROW, lb, U_BAD, 0);
+}
 static void scr_install(void) {
     fill(0, 0, DW, DH, U_BG);
     header(1);
-    static int rows[MAXG]; int n = inst_rows(rows);
+    static int rows[MAXG]; int n = inst_rows(rows), un = inst_filter == IF_UNINST;
     if (inst_sel >= n) inst_sel = n - 1; if (inst_sel < 0) inst_sel = 0;
-    inst_cur = n ? rows[inst_sel] : -1;
+    inst_cur = n && !un ? rows[inst_sel] : -1; un_cur = n && un ? rows[inst_sel] : -1;
+    if (un) un_sizes_tick();
     // the filters, spread across the list's width: the row's size when the four fit, else the small one
     {
         int ty = 124, fx0 = 70 + 60, fw = 1060 - 120, fi = F_ROW, tws[INST_NF];
         char nm[INST_NF][80];
         for (int f = 0; f < INST_NF; f++) {
-            int cnt = 0; for (int i = 0; i < ndet; i++) if (inst_pass(&det[i], f)) cnt++;
+            int cnt = 0; if (f == IF_UNINST) cnt = un_rows(NULL); else for (int i = 0; i < ndet; i++) if (inst_pass(&det[i], f)) cnt++;
             snprintf(nm[f], sizeof nm[f], "%s (%d)", inst_filter_name(f), cnt);
         }
         const int fonts_try[3] = {F_ROW, F_SMALL, F_TINY};
@@ -1272,7 +1381,8 @@ static void scr_install(void) {
     int x = 70, y = 184, w = 1060, rh = 84, vis = (904 + 72 - 184) / 84;
     if (!n) {
         rrect(x, y, w, 220, 24, U_CARD);
-        if (!ndet) {
+        if (un) text(x + 40, y + 40, F_ROW, L("Nenhum jogo instalado.", "No game installed."), U_TEXT, w - 80);
+        else if (!ndet) {
             text(x + 40, y + 40, F_ROW, L("Nenhum jogo encontrado na pasta dos jogos.", "No games found in the games folder."), U_TEXT, w - 80);
             text_wrap(x + 40, y + 96, F_SMALL, L("Os arquivos (.nsp, .xci, .nsz, .xcz) precisam ter o title id entre colchetes, como [0100000000010000]. Mude a pasta em Configurações.",
                                                  "The files (.nsp, .xci, .nsz, .xcz) need the title id in brackets, like [0100000000010000]. Change the folder in Settings."), U_DIM, w - 80, 38, 3);
@@ -1280,8 +1390,9 @@ static void scr_install(void) {
     }
     int top = inst_sel - vis + 1; if (top < 0) top = 0;
     for (int r = top; r < n && r < top + vis; r++) {
-        const det_t *d = &det[rows[r]];
         int ry = y + (r - top) * rh, on = r == inst_sel;
+        if (un) { inst_row_uninst(rows[r], x, ry, w, rh - 12, on); continue; }
+        const det_t *d = &det[rows[r]];
         int ch = rh - 12;
         rrect(x, ry, w, ch, 18, on ? (inst_focus == 0 ? U_SEL : U_CARD2) : U_CARD);
         draw_cover(d->tid, NULL, d->name, x + 8, ry + 6, ch - 12, ch - 12, d->done && !d->sel ? 150 : 255);
@@ -1306,7 +1417,8 @@ static void scr_install(void) {
         rrect(x + w + 12, y, 6, th, 3, U_CARD); rrect(x + w + 12, by, 6, bh, 3, U_DIM);
     }
     // right: the details (the new panel while a queue runs: inst_draw_run)
-    if (inst_ui && (bld.active || qactive)) inst_draw_run(x + w + 40, DW - 70 - (x + w + 40));
+    if (un) inst_draw_uninst(x + w + 40, DW - 70 - (x + w + 40));
+    else if (inst_ui && (bld.active || qactive)) inst_draw_run(x + w + 40, DW - 70 - (x + w + 40));
     else {
     int px = x + w + 40, pw = DW - 70 - px, py = 124;
     int lT = lh(F_TINY), lS = lh(F_SMALL), lR = lh(F_ROW), chip_h = lT + lS + 14, opt_h = lS + 18;
@@ -1417,10 +1529,12 @@ static void scr_install(void) {
         text_center(px + bw + 16 + bw / 2, by + 18, F_ROW, L("Finalizar fila", "Finish the queue"), U_TEXT);
     }
     }
-    if (inst_focus == 0) {
+    if (un) { const char *h[] = {"A", L("Desinstalar", "Uninstall"), "Y", L("Procurar de novo", "Rescan"), "LT RT", L("Filtro", "Filter"), "B", L("Início", "Home"), ""}; hints(h); }
+    else if (inst_focus == 0) {
         const det_t *d = inst_cur >= 0 ? &det[inst_cur] : NULL;
-        const char *h[] = {"A", d && d->sel ? L("Tirar da fila", "Remove from the queue") : L("Pôr na fila", "Add to the queue"), "X", L("Fila: todos os suportados", "Queue every supported game"),
-                           "Y", L("Procurar de novo", "Rescan"), "LT RT", L("Filtro", "Filter"), "›", L("Detalhes e fila", "Details and queue"), "B", L("Início", "Home"), ""};
+        const char *xa = inst_filter == IF_SUP ? L("Fila: todos os suportados", "Queue every supported game") : inst_filter == IF_UPD ? L("Fila: todas as atualizações", "Queue every update") : NULL;
+        const char *h[] = {"A", d && d->sel ? L("Tirar da fila", "Remove from the queue") : L("Pôr na fila", "Add to the queue"), xa ? "X" : "Y", xa ? xa : L("Procurar de novo", "Rescan"),
+                           xa ? "Y" : "LT RT", xa ? L("Procurar de novo", "Rescan") : L("Filtro", "Filter"), xa ? "LT RT" : "B", xa ? L("Filtro", "Filter") : L("Início", "Home"), ""};
         hints(h);
     } else { const char *h[] = {"A", L("Escolher", "Choose"), "‹", L("Lista", "List"), "B", L("Início", "Home"), ""}; hints(h); }
 }
@@ -1433,9 +1547,9 @@ static int inst_current(void) {
 // X: every supported game (but the one building) into the queue, or, when they all are, out of it
 static void queue_all_toggle(void) {
     int cur = inst_current(), all = 1, any = 0;
-    for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force)) { any = 1; if (!det[i].sel) all = 0; }
+    for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force) && inst_pass(&det[i], inst_filter)) { any = 1; if (!det[i].sel) all = 0; }
     if (!any) { say_warn(L("Nenhum jogo suportado para pôr na fila", "No supported game to queue")); return; }
-    for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force)) queue_mark(i, !all);
+    for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force) && inst_pass(&det[i], inst_filter)) queue_mark(i, !all);
     say(all ? L("Fila esvaziada", "Queue cleared") : L("Todos os jogos suportados na fila", "Every supported game queued"));
 }
 static int inst_ask_i = -1;   // the game the compatibility question is about
@@ -1482,11 +1596,18 @@ static void inst_handle(void) {
     if (press_rt()) { inst_filter = (inst_filter + 1) % INST_NF; inst_sel = 0; return; }
     if (press_b()) { go(SCR_LIB); return; }
     if (press_y()) { detect_games(); autohost_done = 0; char s[120]; snprintf(s, sizeof s, "%d %s", ndet, L("jogo(s) encontrado(s)", "game(s) found")); say(s); return; }
+    if (inst_filter == IF_UNINST) {   // the installed games: A uninstalls (asked first)
+        inst_focus = 0;
+        if (edge_up() && inst_sel > 0) inst_sel--;
+        if (edge_down() && inst_sel < n - 1) inst_sel++;
+        if (press_a() && n) un_ask(rows[inst_sel]);
+        return;
+    }
     if (inst_focus == 0) {
         if (edge_up() && inst_sel > 0) inst_sel--;
         if (edge_down() && inst_sel < n - 1) inst_sel++;
         if (edge_right()) { inst_focus = 1; inst_panel = IP_GO; for (int r = IP_UPD; r < IP_N; r++) if (inst_panel_ok(r)) { inst_panel = r; break; } return; }
-        if (press_x() && ndet) queue_all_toggle();
+        if (press_x() && ndet && (inst_filter == IF_SUP || inst_filter == IF_UPD)) queue_all_toggle();
         if (press_a() && n) inst_toggle(rows[inst_sel]);
         return;
     }
@@ -3184,21 +3305,32 @@ static void wizard_handle(void) {
 static void confirm_draw(void) {
     ui_blend(1);
     fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 170});
-    int w = 1100, h = 330, x = (DW - w) / 2, y = (DH - h) / 2;
+    int w = 1100, nl = wrap_count(F_ROW, confirm_text, w - 100, 3), th = nl * lh(F_ROW);
+    int bh = confirm_n == 3 ? (lh(F_ROW) + 22 > 72 ? lh(F_ROW) + 22 : 72) : 84;
+    int h = 50 + th + 40 + (confirm_n == 3 ? 3 * bh + 2 * 14 : bh) + 46, x = (DW - w) / 2, y = (DH - h) / 2;
     rrect(x, y, w, h, 30, U_CARD);
-    text(x + 50, y + 50, F_ROW, confirm_text, U_TEXT, w - 100);
+    text_wrap(x + 50, y + 50 + font_shift[F_ROW], F_ROW, confirm_text, U_TEXT, w - 100, lh(F_ROW), 3);
+    if (confirm_n == 3) {   // three answers, one under the other: the first two act, the last cancels
+        for (int i = 0; i < 3; i++) {
+            int by = y + 50 + th + 40 + i * (bh + 14);
+            rrect(x + 50, by, w - 100, bh, bh / 2, i == confirm_sel ? (i == 2 ? U_SEL : i == 1 ? U_BAD : U_OK) : U_CARD2);
+            char o[200]; ell_end(F_ROW, confirm_lab[i], w - 160, o, sizeof o);
+            textt(x + 50 + (w - 100 - text_w(F_ROW, o)) / 2, text_mid(by, bh, F_ROW), F_ROW, o, i == confirm_sel && i < 2 ? U_BG : U_TEXT, 0);
+        }
+        return;
+    }
     const char *o[2] = {L("Sim", "Yes"), L("Não", "No")};
     for (int i = 0; i < 2; i++) {
-        int bx = x + 50 + i * 520, by = y + h - 130;
-        rrect(bx, by, 480, 84, 42, i == confirm_sel ? (i ? U_SEL : U_BAD) : U_CARD2);
-        text_center(bx + 240, by + 22, F_ROW, o[i], U_TEXT);
+        int bx = x + 50 + i * 520, by = y + h - 46 - bh;
+        rrect(bx, by, 480, bh, 42, i == confirm_sel ? (i ? U_SEL : U_BAD) : U_CARD2);
+        textt(bx + (480 - text_w(F_ROW, o[i])) / 2, text_mid(by, bh, F_ROW), F_ROW, o[i], U_TEXT, 0);
     }
 }
 static void confirm_handle(void) {
-    if (edge_left()) confirm_sel = 0;
-    if (edge_right()) confirm_sel = 1;
+    if (confirm_n == 3) { if ((edge_up() || edge_left()) && confirm_sel > 0) confirm_sel--; if ((edge_down() || edge_right()) && confirm_sel < 2) confirm_sel++; }
+    else { if (edge_left()) confirm_sel = 0; if (edge_right()) confirm_sel = 1; }
     if (press_b()) { confirm_on = 0; cache_clear(); return; }
-    if (press_a()) { confirm_on = 0; cache_clear(); if (confirm_sel == 0 && confirm_yes) confirm_yes(); }
+    if (press_a()) { confirm_on = 0; cache_clear(); void (*cb)(void) = confirm_cb[confirm_sel]; if (cb) cb(); }
 }
 // ---------- folder / file picker, laid out like Steam's file browser: the places on the left (Home, the SD card, Downloads,
 // ROMS, the installed games, the whole system), the path on top, the folder's contents on the right; ‹ › moves between
