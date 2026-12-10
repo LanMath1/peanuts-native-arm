@@ -2974,6 +2974,7 @@ int main(int argc, char **argv) {
         if (getenv("NXB_STALE")) {   // or a made-up one: "Folder=bits" (1 host, 2 code, 4 shaders)
             char v[400]; snprintf(v, sizeof v, "%s", getenv("NXB_STALE")); char *eq = strrchr(v, '=');
             if (eq && nstale < MAXG) { *eq = 0; stale_t *e = (stale_t *)stale_of_dir(v); if (!e) { e = &stale[nstale++]; memset(e, 0, sizeof *e); snprintf(e->folder, sizeof e->folder, "%s", v); } e->bits = atoi(eq + 1); }
+            detect_games();   // the made-up bits reach what each dump needs (need_host, host_old)
         }
         if (getenv("NXB_UPDTEST")) { upd_check(0); for (int t = 0; upd.pid > 0 && t < 600; t++) { upd_pump(); usleep(50000); } }   // the real release check
         shot_setup(argv[2]);

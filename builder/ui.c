@@ -1125,6 +1125,32 @@ static void shot_done_demo(void) {   // --shot install_busy: two games this queu
     if (ngames > 0) { qd_t *q = &qdl[nqd++]; pretty_name(games[0].name, q->name, sizeof q->name); q->result = 1; q->secs = 131; q->host_only = 1; }
     if (ndet > 0) { qd_t *q = &qdl[nqd++]; pretty_name(det[0].name, q->name, sizeof q->name); q->result = 0; q->secs = 48; q->host_only = 0; }
 }
+
+// Updates: what kind of update an installed game has, for the note on the panel: its title, a few words, its colours; 0 none
+static int upd_note(const det_t *d, const char **title, char *desc, size_t n, SDL_Color *c, SDL_Color *bg) {
+    int u = inst_update(d); if (!u) return 0;
+    char v[80], et[40]; int est = build_estimate(d, u == 3);
+    if (est > 0) fmt_eta(est, et, sizeof et); else snprintf(et, sizeof et, "%s", u == 3 ? "~2 min" : L("15 a 40 min", "15 to 40 min"));
+    if (u == 1) {
+        ver_text(d, d->upd_ver >= 0 ? d->upd_ver : d->base_ver, v, sizeof v);
+        *title = L("Nova versão do jogo", "New version of the game"); *c = U_ACC; *bg = U_CARD2;
+        snprintf(desc, n, L("A pasta dos jogos tem uma versão mais nova (%s). Atualizar instala o jogo de novo com ela (%s); o save continua.",
+                            "The games folder has a newer version (%s). Updating installs the game again with it (%s); the save stays."), v, et);
+    } else if (u == 2) {
+        *title = L("Atualização de perfil", "Profile update"); *c = U_WARN; *bg = U_WTINT;
+        snprintf(desc, n, L("O perfil deste jogo mudou (código ou shaders). Recomendada: o jogo é recompilado com o perfil novo (%s); o save continua.",
+                            "This game's profile changed (code or shaders). Recommended: the game is built again with the new profile (%s); the save stays."), et);
+    } else if (d->need_host) {
+        *title = L("Atualização obrigatória do host", "Required host update"); *c = U_BAD; *bg = U_DTINT;
+        snprintf(desc, n, L("O host atual não roda esta versão do jogo: precisa ser refeito antes de jogar. Só o host é refeito (%s).",
+                            "The current host cannot run this version of the game: it must be built again before playing. Only the host is built (%s)."), et);
+    } else {
+        *title = L("Atualização opcional do host", "Optional host update"); *c = U_DIM; *bg = U_CARD2;
+        snprintf(desc, n, L("Há melhorias no host, o programa que roda o jogo (inclui o menu dentro do jogo). O jogo continua rodando sem ela. Só o host é refeito (%s).",
+                            "The host, the program that runs the game (with the in-game menu), has improvements. The game keeps running without them. Only the host is built (%s)."), et);
+    }
+    return u;
+}
 static void inst_draw_run(int px, int pw) {
     int cur = inst_current();
     const det_t *cd = cur >= 0 ? &det[cur] : NULL;
@@ -1400,7 +1426,8 @@ static void scr_install(void) {
         if (d->done) {   // installed: that, or what it can be updated to
             int u = inst_update(d);
             bc = u ? U_WARN : U_OK;
-            bd = u == 1 ? L("Update disponível", "Update available") : u == 2 ? L("Atualizar o jogo", "Update the game") : u == 3 ? L("Atualizar o host", "Update the host") : L("Instalado", "Installed");
+            bd = u == 1 ? L("Versão nova", "New version") : u == 2 ? L("Perfil novo", "New profile") : u == 3 ? (d->need_host ? L("Host (obrigatório)", "Host (required)") : L("Host (opcional)", "Host (optional)")) : L("Instalado", "Installed");
+            bc = u == 1 ? U_ACC : u == 2 ? U_WARN : u == 3 ? (d->need_host ? U_BAD : U_DIM) : U_OK;
         }
         char st[80]; snprintf(st, sizeof st, "%s", bd);
         if (bld.active && !strcmp(d->app, qapp)) { snprintf(st, sizeof st, "%s", qstopped ? L("Pausado", "Paused") : L("Instalando…", "Installing…")); bc = U_ACC; }
@@ -1425,11 +1452,16 @@ static void scr_install(void) {
     const det_t *dd = inst_cur >= 0 ? &det[inst_cur] : NULL;
     char t[600], v[120], sup[300] = ""; SDL_Color sc = U_DIM;
     int ph = 120;
+    const char *nt_title = NULL; char nt_desc[400] = ""; SDL_Color nt_c = U_DIM, nt_bg = U_CARD2; int nt_h = 0;
+    if (dd && inst_filter == IF_UPD && dd->done && upd_note(dd, &nt_title, nt_desc, sizeof nt_desc, &nt_c, &nt_bg))
+        nt_h = 12 + lS + 4 + wrap_count(F_TINY, nt_desc, pw - 100, 4) * lT + 12 + 12;
     if (dd) {
         sup_text(dd, sup, sizeof sup, &sc);
-        ph = 22 + lR + 10 + chip_h + 16 + lS + 8 + wrap_count(F_SMALL, sup, pw - 60, 2) * lS + 10 + lT + (dd->bringup && det_ok(dd) ? lT : 0) + 14 + 2 * (opt_h + 10) + 12;
+        int nopt = inst_panel_ok(IP_UPD) + inst_panel_ok(IP_FORCE);
+        ph = nt_h + 22 + lR + 10 + chip_h + 16 + lS + 8 + wrap_count(F_SMALL, sup, pw - 60, 2) * lS + 10 + lT + (dd->bringup && det_ok(dd) ? lT : 0) + 14 + nopt * (opt_h + 10) + 12;
     }
-    { int qmin = lS + 34 + (bld.active ? 28 : 0) + 3 * (lS + 6); if (ph > 904 - 14 - 16 - qmin - py) ph = 904 - 14 - 16 - qmin - py; }   // the queue keeps room for three games
+    { int nql = queue_left(); if (nql > 3) nql = 3; if (nql < 1) nql = 1;   // the queue keeps room for its games (three at most), or its one line when empty
+      int qmin = lS + 34 + (bld.active ? 28 : 0) + nql * (lS + 6); if (ph > 904 - 14 - 16 - qmin - py) ph = 904 - 14 - 16 - qmin - py; }
     rrect(px, py, pw, ph, 24, U_CARD);
     if (dd) {
         const det_t *d = dd; int cy = py + 22;
@@ -1451,6 +1483,14 @@ static void scr_install(void) {
         textt(px + 30, cy, F_SMALL, t, fr > need * 2 ? U_TEXT : U_BAD, pw - 60); cy += lS + 8;
         // can it be built
         cy += text_wrap(px + 30, cy + font_shift[F_SMALL], F_SMALL, sup, sc, pw - 60, lS, 2) + 10;
+        if (nt_h) {   // Updates: which kind, in a few words
+            int bh = nt_h - 12;
+            rrect(px + 20, cy, pw - 40, bh, 14, nt_bg);
+            fill(px + 20, cy + 14, 5, bh - 28, nt_c);
+            textt(px + 42, cy + 12, F_SMALL, nt_title, nt_c.r == U_DIM.r && nt_c.g == U_DIM.g && nt_c.b == U_DIM.b ? U_TEXT : nt_c, pw - 84);
+            text_wrap(px + 42, cy + 12 + lS + 4 + font_shift[F_TINY], F_TINY, nt_desc, U_DIM, pw - 100, lT, 4);
+            cy += nt_h;
+        }
         // what the profile builds, and the title id, on one quiet line
         size_t o;
         if (!d->prof) o = (size_t)snprintf(t, sizeof t, "%s", L("Sem perfil no repositório", "No profile in the repository"));
@@ -1463,6 +1503,7 @@ static void scr_install(void) {
         // the options
         for (int r = IP_UPD; r <= IP_FORCE; r++) {
             int ok = inst_panel_ok(r), on = inst_focus == 1 && inst_panel == r;
+            if (!ok) continue;   // one that does not apply here is not drawn
             if (cy + opt_h > py + ph - 8) break;
             rrect(px + 20, cy, pw - 40, opt_h, 14, on ? U_SEL : U_CARD2);
             const char *lab = r == IP_UPD ? L("Instalar com o update", "Install with the update") : L("Ignorar o aviso de compatibilidade", "Ignore the compatibility warning");
