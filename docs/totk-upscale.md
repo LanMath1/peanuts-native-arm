@@ -92,6 +92,33 @@ How to repeat: the TotK folder's `game.env` gets `DM_CTL='<folder>/ctl.txt'`; wi
 `env DM_VK_RT_LOG_LINES=200000`, `env DM_VK_RT_LOG=1600x896`, then after a second `env DM_VK_RT_LOG=`; the lines are in
 `logs/last-run.log` (`rt log pass`, `rt log draw`). `shot <path>` takes a screenshot.
 
+### Phase 2 results (Odin 2, 2026-12-10)
+
+- `DM_VK_TOTK_UPSCALE=1` with `DM_VK_TOTK_MODE` (live): **3 GSR2** (default), 2 FSR 1, 1 the game's own bilinear scaler.
+- The game's scaler is an indexed full-screen triangle into the 1920x1080 B10G11R11 target. In its place the replay ends the
+  pass, runs `vka_dlss_totk` (vka_dlss.c) into that target and skips the draw; the HUD that follows is drawn over it as before.
+- Camera motion: `gsr2/totk_mv.comp` takes each render pixel's depth (GL depth, NVN near = -w: z = 2d - 1) back to last
+  frame's clip space through one matrix, last view-projection x this frame's inverse, both without jitter (made on the CPU in
+  double from the c1 block of a G-buffer draw, the jitter taken out). Motion in render pixels (last minus this, DLSS's
+  convention), the depth reversed for GSR2 (which reads reversed depth). History resets on a missing camera or a skipped frame.
+- Jitter handed to GSR2 in render pixels: x = sx * w / 2, y = -sy * h / 2 (`DM_VK_TOTK_YSG`, live, flips the y convention).
+- Checked on the Odin 2 at render scale 1.0 (1600x896 to 1920x1080): GSR2 every frame, 0 failures; edges, grass and hair
+  resolved where the bilinear scaler stair-steps; no trail seen on the scenery or on Link when turning the camera and running.
+- Still to check: `DM_RENDER_SCALE` below 1 (the viewport is taken from the G-buffer draws, the input read from the origin),
+  the GPU cost on the Odin 2, and FSR 3.1 (mode 4 is not wired for TotK yet).
+
+### Phase 3 progress
+
+- The translator transform (the recomp's patch 0015, `MotionPrevious.cs`) is ported: `host/totk-motion/translator.patch`
+  (not applied by default: it changes the translator, so the shader chain version, and every game's library). Peanuts' changes:
+  last frame's banks at slot bank + 32 (35..48; 26 and 27 are the host's own banks) and the operand's slot field widened to
+  6 bits; `dmsh_xlate` answers a job's `"motion_prev": true` and writes `"motion_prev": {"location", "banks"}` to the res.json.
+  Checked on three of TotK's busiest G-buffer vertex shaders: last frame's position at output 15, banks c4 + c7 (camera,
+  object place) or c4 + c14..c16.
+- Still to do: the variant modules in the library (vk_android_build.py, the library format, the replay's reader), last
+  frame's block for each bank at each draw (the game's two alternating copies), and the second draw of moved objects with the
+  variant and a motion fragment shader over the camera motion.
+
 ## Risks and open questions
 
 - The scene recognition is game-specific and was found by hand in the recomp; it must be checked against Peanuts' replay of the same frames (pass order, formats), which may differ (render passes kept or split differently).
