@@ -1707,7 +1707,7 @@ static void kv_save(const char *path, kv_t *kv, int n, int quote, const char *he
 }
 
 // The game page's options. "" = the default (unset). The host's own (settings.ini) first, then the Android app's per-game Game settings
-// (docs/advanced_settings.tsv, tiers friendly and advanced) as environment switches, then the Linux ones
+// (peanuts-docs/reference/advanced_settings.tsv, tiers friendly and advanced) as environment switches, then the Linux ones
 typedef struct { const char *key, *pt, *en, *choices, *help_pt, *help_en; int ini; } opt_t;
 // choices: "label_pt|label_en=value;..." ("" value = the default)
 static const opt_t OPTS[] = {

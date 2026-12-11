@@ -41,6 +41,7 @@ A game's host is rebuilt on its own only when it can no longer run; otherwise th
 `appimage/` makes the release files (`make_appimage.sh`, `make_tools.sh`, `make_complete.sh`).
 To release: raise `NXB_VERSION` in `builder/nxb.c` and attach `peanuts-native-complete.AppImage` and
 `peanuts-tools.tar.zst` to a new release here.
+The patch (`host/peanuts-native-linux.patch`) applies on igawa6/peanuts-native `0aa7a8db` (Peanuts Native 0.2.0).
 
 Credits: the port, the game profiles and the host are from [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native).
 This repository adds the ARM Linux app, the Linux host changes and the packaging.
@@ -90,6 +91,7 @@ O host de um jogo só é recompilado sozinho quando não roda mais; fora isso, a
 `appimage/` gera os arquivos da release (`make_appimage.sh`, `make_tools.sh`, `make_complete.sh`).
 Para lançar: aumente `NXB_VERSION` em `builder/nxb.c` e anexe `peanuts-native-complete.AppImage` e
 `peanuts-tools.tar.zst` a uma release nova aqui.
+O patch (`host/peanuts-native-linux.patch`) se aplica sobre o igawa6/peanuts-native `0aa7a8db` (Peanuts Native 0.2.0).
 
 Créditos: o port, os perfis dos jogos e o host são do [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native).
 Este repositório acrescenta o app para ARM Linux, as mudanças do host para Linux e o empacotamento.
