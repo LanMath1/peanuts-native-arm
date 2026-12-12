@@ -396,6 +396,9 @@ static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
 // Settings › Controls, for every game (~/.config/peanuts/controls.env, which run.sh reads before the game's own game.env): rumble on,
 // its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), Xbox button labels (DM_XBOX_LABELS)
 static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
+// Settings › App: the language every game starts in ("" = the interface's: pt-BR or en-US) and the one a game gets when it lacks that one (controls.env
+// DM_LANG and DM_LANG_FALLBACK; the host picks among the game's own languages, hle_oe.c dm_lang; a game's page or in-game menu can choose its own)
+static char game_lang[12], game_lang2[12] = "en-US";
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
 static int ui_style, lib_view_r;   // Settings › App › Interface: 0 Peanuts Linux, 1 Peanuts Android; the Linux library's view (0 carousel, 1 grid, 2 list)
 static int set_ui = 1;    // Settings: its own layout (1 the list and a panel with the row picked; 0 the classic rows with their words)
@@ -932,6 +935,8 @@ static void load_config(void) {
         else if (!strcmp(line, "volume")) { def_volume = atoi(v); if (def_volume < 0) def_volume = 0; if (def_volume > 100) def_volume = 100; }
         else if (!strcmp(line, "hud")) def_hud = atoi(v) != 0;
         else if (!strcmp(line, "lang")) ui_lang = !strcmp(v, "en");
+        else if (!strcmp(line, "game_lang")) snprintf(game_lang, sizeof game_lang, "%s", v);
+        else if (!strcmp(line, "game_lang2")) snprintf(game_lang2, sizeof game_lang2, "%s", v);
         else if (!strcmp(line, "view")) { lib_view = atoi(v); if (lib_view < 0 || lib_view > 4) lib_view = 0; }
         else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
         else if (!strcmp(line, "theme")) ui_theme = atoi(v);
@@ -975,13 +980,15 @@ static void write_controls(void) {
     char d[1100], p[1200], t[1300]; snprintf(d, sizeof d, "%s/.config/peanuts", g_home); mkdir_p(d);
     snprintf(p, sizeof p, "%s/controls.env", d); snprintf(t, sizeof t, "%s.tmp", p);
     FILE *f = fopen(t, "w"); if (!f) return;
-    fprintf(f, "# Peanuts Native: Settings > Controls, for every game (the builder writes it; each game's run.sh reads it before game.env)\n");
+    fprintf(f, "# Peanuts Native: Settings > Controls and the games' language, for every game (the builder writes it; each game's run.sh reads it before game.env)\n");
     if (!ctl_rumble) fprintf(f, "DM_RUMBLE=0\n");
     if (ctl_rumble_gain != 100) fprintf(f, "DM_RUMBLE_GAIN=%d.%02d\n", ctl_rumble_gain / 100, ctl_rumble_gain % 100);
     if (!ctl_motion) fprintf(f, "DM_MOTION=0\n");
     if (ctl_inv_h || ctl_inv_v) fprintf(f, "DM_MOTION_INVERT=%s%s\n", ctl_inv_h ? "h" : "", ctl_inv_v ? "v" : "");
     if (ctl_xbox) fprintf(f, "DM_XBOX_LABELS=1\n");
     if (ctl_padmap[0]) fprintf(f, "DM_PAD_MAP='%s'\n", ctl_padmap);
+    fprintf(f, "DM_LANG=%s\n", game_lang[0] ? game_lang : ui_lang ? "en-US" : "pt-BR");   // Settings › App, the games' language
+    if (game_lang2[0]) fprintf(f, "DM_LANG_FALLBACK=%s\n", game_lang2);
     fclose(f); rename(t, p);
 }
 static int g_shot;   // --shot: nothing is written back
@@ -995,6 +1002,7 @@ static void save_config(void) {
     fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nstyle=%d\nrview=%d\ninst_ui=%d\nset_ui=%d\n", lib_order, ui_scale, auto_saves, ui_theme, ui_style, lib_view_r, inst_ui, set_ui);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
+    fprintf(f, "game_lang=%s\ngame_lang2=%s\n", game_lang, game_lang2);
     fclose(f);
     write_lang();
     write_controls();
@@ -1363,7 +1371,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 10"
+#define LAUNCHER_TAG "# nxb-launcher 11"   // 11: TMPDIR = cache/ (the RAM saver)
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1428,6 +1436,8 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "export DM_SAVE=\"$D/save\"\n"
             "export DM_TEMP=\"$D/cache\"\n"
             "mkdir -p \"$DM_SAVE\" \"$DM_TEMP\"\n"
+            "# the RAM saver's files (DM_MEM_FILEBACK: unlinked, gone when the game ends) on this folder's disk, not in /tmp, which is often RAM itself\n"
+            "export TMPDIR=\"$DM_TEMP\"\n"
             "# only this folder's own libraries: a start from Steam brings Steam's runtime folders, whose FFmpeg (another build of the\n"
             "# same version) crashed the movies\n"
             "unset LD_LIBRARY_PATH\n"

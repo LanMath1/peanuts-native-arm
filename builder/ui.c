@@ -1723,8 +1723,8 @@ static const opt_t OPTS[] = {
     {"DM_VK_STRETCH", "Esticar a imagem", "Stretch picture", "Padrão|Default=;Não|Off=0;Sim|On=1", "Estica a imagem na tela inteira em vez de manter a proporção.", "Stretches the picture over the whole screen instead of keeping its shape.", 0},
     {"DM_VK_PICTURE_SIZE", "Tamanho da imagem", "Picture size", "Padrão|Default=;100%|100%=100;90%|90%=90;80%|80%=80;70%|70%=70;60%|60%=60;50%|50%=50",
      "A imagem menor, com bordas pretas.", "A smaller picture, with black borders.", 0},
-    {"DM_LANG", "Idioma do jogo", "Game language", "Padrão|Default=;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;English (US)|English (US)=en-US;English (UK)|English (UK)=en-GB;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Deutsch|German=de;Italiano|Italian=it;日本語|Japanese=ja",
-     "O idioma que o jogo vê (se o jogo tiver esse idioma).", "The language the game sees (when the game has it).", 0},
+    {"DM_LANG", "Idioma do jogo", "Game language", "Padrão|Default=;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;English (US)|English (US)=en-US;English (UK)|English (UK)=en-GB;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Français (CA)|French (CA)=fr-CA;Deutsch|German=de;Italiano|Italian=it;Nederlands|Dutch=nl;Russo|Russian=ru;Japonês|Japanese=ja;Coreano|Korean=ko;Chinês simplificado|Chinese (Simplified)=zh-Hans;Chinês tradicional|Chinese (Traditional)=zh-Hant;Polski|Polish=pl;Tailandês|Thai=th",
+     "O idioma deste jogo. Padrão: o de Configurações › Aplicativo. Se o jogo não tiver, vale a alternativa de lá.", "This game's language. Default: Settings › App's. When the game lacks it, the alternative there applies.", 0},
     {"DM_RUMBLE", "Vibração", "Rumble", "Padrão|Default=;Não|Off=0;Sim|On=1", "A vibração do controle neste jogo (Padrão: a de Configurações › Controles).", "The controller's rumble in this game (Default: Settings › Controls).", 0},
     {"DM_RUMBLE_GAIN", "Intensidade da vibração", "Rumble strength", "Padrão|Default=;25%|25%=0.25;50%|50%=0.50;75%|75%=0.75;100%|100%=1.00;125%|125%=1.25;150%|150%=1.50;200%|200%=2.00",
      "A força da vibração neste jogo.", "How strong the rumble is in this game.", 0},
@@ -1745,7 +1745,7 @@ static const opt_t OPTS[] = {
     {"DM_VK_IMG_LIMIT_MB", "Limite do cache de texturas", "Texture cache limit", "Padrão|Default=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096",
      "Quanto de memória as texturas podem usar.", "How much memory the textures may use.", 0},
     {"DM_VK_IMG_PSI", "Proteção de memória", "Memory pressure guard", "Padrão|Default=;Não|Off=0;Sim|On=1", "Libera texturas quando a memória aperta.", "Frees textures when memory runs short.", 0},
-    {"DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", "Padrão|Default=;Não|Off=0;Sim|On=1", "Usa o armazenamento para poupar RAM.", "Uses storage to save RAM.", 0},
+    {"DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", "Padrão|Default=;Não|Off=0;Sim|On=1", "Guarda o código de shaders num arquivo na pasta do jogo em vez da RAM. Para quando falta memória.", "Keeps shader code in a file in the game's folder instead of RAM. For when memory runs short.", 0},
     {"DM_NVN_GPU_TS", "Tempo da GPU", "GPU timing", "Padrão|Default=;Por segmento|Per segment=segment;Por envio|Per submission=submission", "Como o jogo mede o tempo da GPU.", "How the game measures GPU time.", 0},
     {"DM_VK_MESH_PREPASS_SKIP", "Contorno do mesh prepass", "Mesh prepass workaround", "Padrão|Default=;Não|Off=0;Sim|On=1", "Contorno de um problema de alguns drivers.", "A workaround for some drivers.", 0},
     {"VKDRIVER", "Driver Vulkan", "Vulkan driver", "", "O driver da GPU para este jogo (os que o sistema tem).", "The GPU driver for this game (the ones the system has).", 0},
@@ -2372,7 +2372,7 @@ static void dest_ui_handle(void) {
 // Sub-tabs (L2 / R2; L1 / R1 stay the app's sections): General, Folders, Display, Audio, Controls, System
 enum { S_LANG, S_VIEW, S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_WIN, S_FULL, S_VOL, S_HUD, S_TOOLS, S_LOG, S_WIZ, S_QUIT,
        S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, S_PADMAP, S_UPDATE,
-       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_STYLE, S_INSTUI, S_SETUI, S_N };
+       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_STYLE, S_INSTUI, S_SETUI, S_GLANG, S_GLANG2, S_N };
 
 // ---------- Button mapping (Settings › Controls): which physical button presses which Switch button, the host's DM_PAD_MAP (input_linux.c map_load).
 // The physical buttons by position, with an Xbox pad's labels (as Android names them); the default puts the Switch's buttons on the same positions
@@ -2851,16 +2851,32 @@ static void upd_action(void) {
 }
 // the sections, as Peanuts Android's (SettingsSections): Library, Console, Graphics, Sound, Controls, App
 enum { SC_LIBRARY, SC_CONSOLE, SC_NEWGAMES, SC_CONTROLS, SC_APP, SC_N };   // New games: the defaults a game gets when it is installed (window, fullscreen, FPS counter, volume)
-static const int SC_ITEMS[SC_N][11] = {
+static const int SC_ITEMS[SC_N][13] = {
     {S_GAMES, S_ADDONS, S_DEST, S_SPACE, S_ORDER, S_STEAMALL, S_AUTOSAVE, -1},
     {S_KEYS, S_TOOLS, S_LOG, -1},
     {S_WIN, S_FULL, S_HUD, S_VOL, -1},
     {S_PADMAP, S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, -1},
-    {S_STYLE, S_THEME, S_SCALE, S_SETUI, S_INSTUI, S_VIEW, S_LANG, S_UPDATE, S_WIZ, S_QUIT, -1},
+    {S_STYLE, S_THEME, S_SCALE, S_SETUI, S_INSTUI, S_VIEW, S_LANG, S_GLANG, S_GLANG2, S_UPDATE, S_WIZ, S_QUIT, -1},
 };
 static void area_icon(int a, int cx, int cy, SDL_Color c);   // the game page's (further down)
 static int set_cat;
-static int sc_n(int c) { int n = 0; while (n < 11 && SC_ITEMS[c][n] >= 0) n++; return n; }
+static int sc_n(int c) { int n = 0; while (n < 13 && SC_ITEMS[c][n] >= 0) n++; return n; }
+// The games' languages (Settings › App): console codes and their names. The fonts have no Cyrillic, Korean or Thai, so those are named in Portuguese / English
+static const char *const GLANG[][3] = {{"pt-BR", "Português (BR)", "Portuguese (BR)"}, {"pt", "Português", "Portuguese"}, {"en-US", "English (US)", "English (US)"},
+    {"en-GB", "English (UK)", "English (UK)"}, {"es-419", "Español (LA)", "Spanish (LA)"}, {"es", "Español", "Spanish"}, {"fr", "Français", "French"},
+    {"fr-CA", "Français (CA)", "French (CA)"}, {"de", "Deutsch", "German"}, {"it", "Italiano", "Italian"}, {"nl", "Nederlands", "Dutch"}, {"ru", "Russo", "Russian"},
+    {"ja", "Japonês", "Japanese"}, {"ko", "Coreano", "Korean"}, {"zh-Hans", "Chinês simplificado", "Chinese (Simplified)"},
+    {"zh-Hant", "Chinês tradicional", "Chinese (Traditional)"}, {"pl", "Polski", "Polish"}, {"th", "Tailandês", "Thai"}};
+#define NGLANG (int)(sizeof GLANG / sizeof *GLANG)
+static int glang_idx(const char *c) { for (int i = 0; i < NGLANG; i++) if (!strcmp(GLANG[i][0], c)) return i; return -1; }
+static const char *glang_name(const char *c) { int i = glang_idx(c); return i < 0 ? c : ui_lang ? GLANG[i][2] : GLANG[i][1]; }
+// the next one, d = ±1; first: "" (the interface's) comes before the list
+static void glang_step(char *v, size_t n, int d, int with_same) {
+    int k = with_same ? NGLANG + 1 : NGLANG, i = v[0] ? glang_idx(v) + with_same : 0;
+    if (i < 0) i = 0;
+    i = (i + (d < 0 ? k - 1 : 1)) % k;
+    snprintf(v, n, "%s", with_same && !i ? "" : GLANG[i - with_same][0]);
+}
 static const char *sc_name(int c) {
     switch (c) {
         case SC_LIBRARY: return L("Biblioteca", "Library");
@@ -2874,6 +2890,10 @@ static const char *sc_name(int c) {
 static const char *set_help(int i) {
     switch (i) {
         case S_LANG: return L("O idioma do Peanuts e do menu dentro do jogo.", "The language of Peanuts and of the in-game menu.");
+        case S_GLANG: return L("O idioma em que todos os jogos começam (a página de cada jogo pode trocar). Igual ao do Peanuts: Português (BR) ou English (US).",
+                               "The language every game starts in (each game's page can change it). Same as Peanuts: Portuguese (BR) or English (US).");
+        case S_GLANG2: return L("Se o jogo não tem o idioma escolhido, ele usa este. Sem nenhum dos dois: o mesmo idioma de outra região (Português no lugar de Português (BR)), senão o do jogo.",
+                                "When the game lacks the chosen language, it gets this one. Without either: the same language for another region (Portuguese for Portuguese (BR)), else the game's own.");
         case S_THEME: return L("As cores, em qualquer interface. Mudam na hora.", "The colours, in either interface. They change at once.");
         case S_STYLE: return L("Peanuts Linux: a deste builder. Peanuts Android: a do app Android (início com todos os jogos, páginas por áreas).", "Peanuts Linux: this builder's. Peanuts Android: the Android app's (one Home with every game, pages by areas).");
         case S_SCALE: return L("‹ › muda o tamanho das letras, de 80% a 150%. Vale na hora.", "‹ › changes the letter size, 80% to 150%. Applies at once.");
@@ -2918,7 +2938,10 @@ static void space_text(char *o, size_t n) {
 static void set_row(int i, const char **plab, const char **pval, char *v, size_t vn, SDL_Color *pvc) {   // a settings row: its name, its value, the value's colour
     const char *lab = "", *val = ""; SDL_Color vc = U_DIM; v[0] = 0;
     switch (i) {
-        case S_LANG: lab = L("Idioma", "Language"); val = ui_lang ? "English" : "Português"; break;
+        case S_LANG: lab = L("Idioma do Peanuts", "Peanuts language"); val = ui_lang ? "English" : "Português"; break;
+        case S_GLANG: lab = L("Idioma dos jogos", "Games' language");
+            if (game_lang[0]) val = glang_name(game_lang); else { snprintf(v, vn, "%s (%s)", L("Igual ao do Peanuts", "Same as Peanuts"), glang_name(ui_lang ? "en-US" : "pt-BR")); val = v; } vc = U_ACC; break;
+        case S_GLANG2: lab = L("Se o jogo não tiver", "If the game lacks it"); val = game_lang2[0] ? glang_name(game_lang2) : L("O do próprio jogo", "The game's own"); break;
         case S_STYLE: lab = L("Interface", "Interface"); val = ui_style ? "Peanuts Android" : "Peanuts Linux"; vc = U_ACC; break;
         case S_THEME: lab = L("Cores", "Colours"); val = ui_lang ? THEMES[ui_theme].en : THEMES[ui_theme].pt; vc = U_ACC; break;
         case S_SCALE: lab = L("Tamanho do texto", "Text size"); snprintf(v, vn, "%d%%", ui_scale); val = v; break;
@@ -3005,7 +3028,7 @@ static void scr_settings(void) {
             SDL_Color sw[3] = {hexc(th->bg), hexc(th->card), hexc(th->banana)};
             for (int k2 = 0; k2 < 3; k2++) { circle(sx + k2 * 34, ry + 42, 15, alpha(U_TEXT, 120)); circle(sx + k2 * 34, ry + 42, 13, sw[k2]); }
         }
-        if (on && (i == S_THEME || i == S_STYLE || i == S_ORDER || i == S_VIEW || i == S_LANG)) { text(x + w - 86 - vw, ry + 28, F_SMALL, "‹", U_TEXT, 0); text_right(x + w - 30, ry + 28, F_SMALL, "›", U_TEXT); text_right(x + w - 56, ry + 30, F_SMALL, val, U_TEXT); }
+        if (on && (i == S_THEME || i == S_STYLE || i == S_ORDER || i == S_VIEW || i == S_LANG || i == S_GLANG || i == S_GLANG2)) { text(x + w - 86 - vw, ry + 28, F_SMALL, "‹", U_TEXT, 0); text_right(x + w - 30, ry + 28, F_SMALL, "›", U_TEXT); text_right(x + w - 56, ry + 30, F_SMALL, val, U_TEXT); }
         else text_right(x + w - 30, ry + 30, F_SMALL, val, vc);
     }
     if (n > vis) { int th = vis * rh - 12, bh = th * vis / n, by = y + (th - bh) * top / (n - vis); rrect(x + w + 12, y, 6, th, 3, U_CARD); rrect(x + w + 12, by, 6, bh, 3, U_DIM); }
@@ -3167,6 +3190,8 @@ static void settings_handle(void) {
             else if (d) { int k = pm_kind(ctl_padmap); k = k >= PRE_N ? (d > 0 ? 0 : PRE_N - 1) : (k + d + PRE_N) % PRE_N; memcpy(pm_cur, PM_PRESET[k], sizeof pm_cur); pm_store(pm_cur); }
             break;
         case S_LANG: if (d || a) { ui_lang = !ui_lang; save_config(); cache_clear(); } break;
+        case S_GLANG: if (d || a) { glang_step(game_lang, sizeof game_lang, d ? d : 1, 1); save_config(); cache_clear(); } break;
+        case S_GLANG2: if (d || a) { glang_step(game_lang2, sizeof game_lang2, d ? d : 1, 0); save_config(); cache_clear(); } break;
         case S_STYLE: if (d || a) {   // the other interface; its own colours come along when the colours were the first one's default
             int def_old = ui_style ? 7 : 0; ui_style = !ui_style;
             if (ui_theme == def_old) ui_theme = ui_style ? 7 : 0;
