@@ -1663,7 +1663,25 @@ static int host_build_start(void) {
 
 // The environment of the tools a build starts (in the child, before exec). Each piece of the bundled toolchain
 // (<root>/peanuts-port, the AppImage's) is used when it is there; what is missing comes from the system.
+// The Steam overlay (gameoverlayrenderer.so, which Steam puts in LD_PRELOAD for the builder as for any game) out of the tools' environment: it went into every
+// program an installation starts, dozens a second (spirv-val for each shader module, the translator, Python), each one joining Steam's IPC. spirv-val then waited
+// on a lock for seconds instead of 7 ms (once for minutes), the shaders went at ~10 a second instead of ~80-100, and Steam's own interface slowed down; a status
+// check was left hung on it after the builder closed. A game the builder starts keeps it (that is not this environment)
+static void env_no_overlay(void) {
+    const char *e = getenv("LD_PRELOAD"); if (!e || !strstr(e, "gameoverlayrenderer")) return;
+    char in[4096], out[4096] = ""; snprintf(in, sizeof in, "%s", e);
+    for (char *sv = NULL, *t = strtok_r(in, ": ", &sv); t; t = strtok_r(NULL, ": ", &sv))
+        if (!strstr(t, "gameoverlayrenderer")) { if (out[0]) strncat(out, ":", sizeof out - strlen(out) - 1); strncat(out, t, sizeof out - strlen(out) - 1); }
+    if (out[0]) setenv("LD_PRELOAD", out, 1); else unsetenv("LD_PRELOAD");
+}
 static void build_env(void) {
+    env_no_overlay();
+    // the shader validator in the build's own process (vk_android_build.py SPIRV_VAL naming SPIRV-Tools' shared library, ctypes): no program and no temporary file
+    // per module, half the time each. Its version string is spirv-val's, so the shader results already made stay valid. A SPIRV_VAL set outside wins
+    if (!getenv("SPIRV_VAL")) {
+        static const char *const lib[] = {"/usr/lib/libSPIRV-Tools-shared.so", "/usr/lib64/libSPIRV-Tools-shared.so", "/usr/lib/aarch64-linux-gnu/libSPIRV-Tools-shared.so", "/usr/local/lib/libSPIRV-Tools-shared.so"};
+        for (size_t i = 0; i < sizeof lib / sizeof *lib; i++) if (is_file(lib[i])) { setenv("SPIRV_VAL", lib[i], 1); break; }
+    }
     setenv("PEANUTS_ROOT", g_root, 1);   // build_host.sh / link7.sh find the same root as nxb
     const char *oldpath = getenv("PATH");
     char path[4096] = "";
@@ -1723,7 +1741,7 @@ static void status_start(void) {
     int pfd[2]; if (pipe(pfd)) return;
     pid_t p = fork();
     if (p == 0) {
-        setpgid(0, 0);
+        setpgid(0, 0); env_no_overlay();
         dup2(pfd[1], 1); close(pfd[0]); close(pfd[1]);
         int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 2); close(dn); }
         build_env();
