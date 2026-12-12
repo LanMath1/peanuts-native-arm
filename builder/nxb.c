@@ -22,6 +22,8 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -1622,6 +1624,18 @@ static void refresh_launcher(void) {
 
 // The host is per game (the profile is compiled in): <game folder>/nxhost. Built here, automatically, as the
 // last step of the game's build. Returns 1 started, 0 already there, -1 error.
+// An installation in the background without slowing the rest (the Steam interface, a game being played): the build's process group (Python, the
+// compilers, the shader tools; all inherit it) runs at the lowest CPU priority and idle-class disk priority. The kernel shares the CPU between sessions
+// first (autogroup, on in SteamOS-like systems), so a plain nice did nothing against Steam: the build gets a session of its own and that session's
+// own nice is lowered too. The process group stays the same as setpgid's (the session leader's pid), which the stop / resume / cancel use
+static void build_low_priority(void) {
+    if (setsid() < 0) setpgid(0, 0);
+    FILE *ag = fopen("/proc/self/autogroup", "w"); if (ag) { fputs("19\n", ag); fclose(ag); }
+    setpriority(PRIO_PROCESS, 0, 19);
+#ifdef __NR_ioprio_set
+    syscall(__NR_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
+#endif
+}
 static int host_build_start(void) {
     char own[1600]; snprintf(own, sizeof own, "%s/nxhost", bld.final);
     if (is_file(own) && !bld.host_only) return 0;   // host_only: missing or out of date (build_host.sh replaces it by rename)
@@ -1630,7 +1644,7 @@ static int host_build_start(void) {
     if (pipe(pfd)) return -1;
     pid_t p = fork();
     if (p == 0) {
-        setpgid(0, 0);
+        build_low_priority();
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
         build_env();
@@ -1794,7 +1808,7 @@ static int build_start(void) {
     uint64_t start = sdl.GetTicks();
     pid_t p = fork();
     if (p == 0) {
-        setpgid(0, 0);
+        build_low_priority();
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
         chdir(g_repo);
@@ -3126,7 +3140,11 @@ int main(int argc, char **argv) {
         else if (pick_active) { pick_ui_handle(); }
         else ui_handle();
         now = sdl.GetTicks();
-        if (now - last_build_render > (ui_blank ? 500 : 30)) {   // about 30 frames a second: enough for a menu, light on the software renderer (blanked: twice a second)
+        static uint32_t last_touch; if (any_input()) last_touch = now;
+        // installing and the pad left alone for 5 s: 4 frames a second (the progress still moves), so the software renderer's frames leave the CPU to
+        // the build and to Steam; a press brings back 30 at once
+        int calm = (bld.active || qactive) && now - last_touch > 5000;
+        if (now - last_build_render > (ui_blank ? 500 : calm ? 250 : 30)) {   // about 30 frames a second: enough for a menu, light on the software renderer (blanked: twice a second)
             last_build_render = now; ui_render();
             static int first;
             if (!first) {
