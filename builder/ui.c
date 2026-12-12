@@ -2718,6 +2718,7 @@ static void tools_tag(char *t, size_t n) {
     FILE *f = fopen(p, "r"); if (!f) return;
     if (!fgets(t, (int)n, f)) t[0] = 0; fclose(f); t[strcspn(t, "\r\n ")] = 0;
 }
+static void tools_offer(void);   // nxb.c, after TOOLS_TAG
 static void upd_parse(void) {
     upd.buf[upd.len] = 0;
     upd.app_url[0] = upd.tools_url[0] = 0; upd.app_size = upd.tools_size = 0;
@@ -2739,7 +2740,9 @@ static void upd_parse(void) {
     else if (upd.tools_url[0] && strcmp(tt, upd.tag) && getenv("APPIMAGE")) upd.st = UP_TOOLS;   // a checkout keeps its own tools (git)
     else upd.st = UP_LATEST;
     if (upd.st == UP_AVAIL && upd.quiet) { char s[160]; snprintf(s, sizeof s, "%s %s %s", L("Nova versão", "New version"), upd.tag, L("em Configurações › Sistema", "in Settings › System")); say(s); }
+    if (upd.st == UP_TOOLS && upd.quiet) tools_offer();   // the app was updated but not its build tools: ask, as the start does without a connection
 }
+static void upd_tools(void);
 static void upd_restart(void);
 static void upd_pump(void) {
     if (upd.pid <= 0) return;
@@ -2803,7 +2806,7 @@ static void upd_tools(void) {
     if (bld.active || qactive) { say_warn(L("Espere a instalação terminar", "Wait for the installation to finish")); return; }
     if (upd_tools_inside()) {
         cache_clear(); run_installer_ui(); if (tools_ok()) tools_heal(); cache_clear();
-        if (tools_ok()) { char p[1300]; snprintf(p, sizeof p, "%s/tools.tag", g_app); FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%s\n", upd.tag); fclose(f); } upd.st = UP_LATEST; }
+        if (tools_ok()) { char p[1300]; snprintf(p, sizeof p, "%s/tools.tag", g_app); FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%s\n", upd.tag); fclose(f); } upd.st = UP_LATEST; status_start(); }
         return;
     }
     setenv("PEANUTS_TOOLS_URL", upd.tools_url, 1); setenv("NXB_FORCE_DOWNLOAD", "1", 1);

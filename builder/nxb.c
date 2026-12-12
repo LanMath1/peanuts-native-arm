@@ -2463,6 +2463,21 @@ static void shot_setup(const char *name) {
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.2.0/peanuts-tools.tar.zst"
 #endif
 #define TOOLS_TAG "v0.2.0"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+// The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
+// (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. At the start, and once the release check says so,
+// the player is asked to install them (once a run); the games are checked again afterwards (status_start)
+static void tools_offer(void) {
+    static int asked;
+    if (asked || !getenv("APPIMAGE")) return;
+    const char *pk = getenv("NXB_TOOLS_PKG"); char tt[40]; tools_tag(tt, sizeof tt);
+    if (!pk || !is_file(pk) || !strcmp(tt, TOOLS_TAG)) return;
+    asked = 1;
+    if (!upd.tag[0] || ver_num(upd.tag) != ver_num(NXB_VERSION)) snprintf(upd.tag, sizeof upd.tag, "%s", TOOLS_TAG);
+    upd.st = UP_TOOLS;
+    static char q[240]; snprintf(q, sizeof q, "%s%s%s", L("Esta versão traz ferramentas de build novas (", "This version brings new build tools ("), TOOLS_TAG,
+                                 L("). Instalar agora? Os jogos que precisarem são atualizados depois.", "). Install them now? The games that need it are updated afterwards."));
+    ask(q, upd_tools);
+}
 
 static struct {
     int active, extracting, downloaded, failed;
@@ -2967,6 +2982,7 @@ int main(int argc, char **argv) {
     status_start();
     if (!getenv("NXB_DRY") && !getenv("NXB_NOUPD")) upd_check(1);   // quietly: the Settings row and a note when there is a new version
     ui_start();
+    if (!getenv("NXB_DRY")) tools_offer();   // the tools inside this AppImage are newer than the installed ones (an app update)
     fprintf(stderr, "nxb: font %s (games: %s), %d build(s), %d jogo(s) na pasta\n", ui_font_file[0] ? ui_font_file : font_file, font_file, ngames, ndet);
     if (argc >= 4 && !strcmp(argv[1], "--shot")) {
         g_noauto = 1; g_shot = 1;

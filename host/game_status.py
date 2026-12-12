@@ -94,11 +94,16 @@ def check(builds, fix):
             st = (folder / 'nxhost.stamp')
             have = st.read_text().strip() if st.is_file() else ''
             want_slot = (pack / 'slot_tls_neg').read_text().strip() if (pack / 'slot_tls_neg').is_file() else ''
-            if want_slot and slot_of_host(host) != want_slot: parts.append('host'); det.append('slot differs from the pack')
+            if want_slot and slot_of_host(host) != want_slot:
+                # a host built from the current tools that still differs: the pack was rewritten for another host (Peanuts Native 0.2.0 moved the thread
+                # slots from 0xe48 to 0x18): only a new rewrite fixes it (code), a host rebuild would not
+                if have == stamps[tid]: parts.append('code'); det.append('pack rewritten for another thread slot')
+                else: parts.append('host'); det.append('slot differs from the pack')
             elif have != stamps[tid]: parts.append('host'); det.append('no stamp' if not have else 'sources or profile changed')
         # code: the rewriter's files and this game's patches.py as the pack recorded them (build_src.sha256) against the tools' (a file with an equivalent
         # earlier version in dm/tools/rewriter_equiv counts as the same, as pack_android.rewrite_keys does), and the build rows the rewrite read
-        code_ok, first_ok = True, True
+        code_ok, first_ok = 'code' not in parts, True
+        if not code_ok: parts.remove('code')   # added again below, once
         rec = {}
         bs = pack / 'build_src.sha256'
         for row in (bs.read_text().splitlines() if bs.is_file() else []):
