@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What of an installed game is older than the tools it would be built with now, and the quick fixes.
 
+  game_status.py stamp-generic              the generic host's stamp: the same without a game's profile (build_host.sh compiles it again when it changes)
   game_status.py stamp <titleID>            the host stamp: what a game's nxhost is compiled from (the host sources, the profile, the scripts);
                                             build_host.sh writes it beside the binary as <out>.stamp
   game_status.py check <builds dir> [--fix] one line per game folder: <folder>\\t<titleID>\\t<parts>\\t<details>, parts a comma list of what is out of date
@@ -40,15 +41,17 @@ HOST_EXT = {'.c', '.h', '.S', '.inc', '.py'}
 
 
 def host_stamp(tid):
-    """16 hex digits over every host source file (by path and bytes), the game's profile folder, game.py and the link script"""
+    """16 hex digits over every host source file (by path and bytes), the game's profile folder, game.py and the build scripts; tid None: the generic host's
+    (build_host.sh, <port>/generic/nxhost.stamp), the same without any game's profile"""
     h = hashlib.sha256()
     files = []
     for top in HOST_SRC:
         for p in (REPO / top).rglob('*'):
             if p.is_file() and p.suffix in HOST_EXT and '/tests/' not in p.as_posix() and '__pycache__' not in p.parts: files.append(p)
-    prof = REPO / 'dm/games' / tid
-    files += [p for p in prof.rglob('*') if p.is_file() and '__pycache__' not in p.parts] if prof.is_dir() else []
-    files += [REPO / 'dm/games/game.py', HERE / 'link7.sh']
+    if tid:
+        prof = REPO / 'dm/games' / tid
+        files += [p for p in prof.rglob('*') if p.is_file() and '__pycache__' not in p.parts] if prof.is_dir() else []
+    files += [REPO / 'dm/games/game.py', HERE / 'link7.sh', HERE / 'build_host.sh']
     for p in sorted(set(files)):
         try: b = p.read_bytes()
         except OSError: continue
@@ -150,6 +153,7 @@ def check(builds, fix):
 def main():
     a = sys.argv[1:]
     if len(a) == 2 and a[0] == 'stamp': print(host_stamp(a[1].upper())); return 0
+    if a == ['stamp-generic']: print(host_stamp(None)); return 0
     if len(a) >= 2 and a[0] == 'check': check(a[1], '--fix' in a[2:]); return 0
     print(__doc__, file=sys.stderr); return 2
 

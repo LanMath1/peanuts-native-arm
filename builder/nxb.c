@@ -1373,7 +1373,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 11"   // 11: TMPDIR = cache/ (the RAM saver)
+#define LAUNCHER_TAG "# nxb-launcher 12"   // 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH)
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1461,6 +1461,8 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "[ -f \"$D/logs/last-run.log\" ] && mv -f \"$D/logs/last-run.log\" \"$D/logs/previous-run.log\"\n"
             "# the play time: one line per run in playtime.tsv (start, seconds, exit code), read by the builder's library\n"
             "S=$(date +%%s)\n"
+            "# the generic host (one binary for every game) reads the game's profile from these files (build_host.sh writes them beside it)\n"
+            "[ -f \"$D/nxhost.profile\" ] && export DM_PROFILE_PATH=\"$D/nxhost.profile\" DM_PROFILE_SEED=\"$D/nxhost.seed\"\n"
             "\"$D/nxhost\" \"$D/%s-work/android-pack\" \"$@\" > \"$D/logs/last-run.log\" 2>&1 &\n"
             "P=$!\n"
             "trap 'kill -TERM $P 2>/dev/null' TERM INT HUP\n"
@@ -1573,6 +1575,12 @@ static void build_finish_output(void) {
         if (is_file(hs)) { unlink(hd); if (rename(hs, hd)) fprintf(stderr, "nxb: move %s failed\n", hs); }
         snprintf(hs, sizeof hs, "%s/nxhost.stamp", inc); snprintf(hd, sizeof hd, "%s/nxhost.stamp", final);   // what it was built from (game_status.py)
         if (is_file(hs)) { unlink(hd); if (rename(hs, hd)) fprintf(stderr, "nxb: move %s failed\n", hs); }
+        // the generic host's game profile (build_host.sh); a per-game host has none, and one left from before would be read by nothing
+        static const char *const prof[2] = {"nxhost.profile", "nxhost.seed"};
+        for (int i = 0; i < 2; i++) {
+            snprintf(hs, sizeof hs, "%s/%s", inc, prof[i]); snprintf(hd, sizeof hd, "%s/%s", final, prof[i]);
+            unlink(hd); if (is_file(hs) && rename(hs, hd)) fprintf(stderr, "nxb: move %s failed\n", hs);
+        }
         snprintf(ks, sizeof ks, "%s/slot_tls_neg", inc); snprintf(kd, sizeof kd, "%s/android-pack/slot_tls_neg", work_dst);
         if (is_file(ks) && is_dir(work_dst)) { unlink(kd); if (rename(ks, kd)) fprintf(stderr, "nxb: move %s failed\n", ks); }
     }
@@ -2104,6 +2112,8 @@ static int play_game(game_t *g) {
         setenv("LD_LIBRARY_PATH", pjoin(g_port, "/lib"), 1);
         setenv("DM_SHARED_FONT", font_file, 1);
         setenv("DM_X11_QUIT", "1", 1);
+        char pf[1400]; snprintf(pf, sizeof pf, "%s/nxhost.profile", g->dir);   // the generic host's game profile (build_host.sh)
+        if (is_file(pf)) { setenv("DM_PROFILE_PATH", pf, 1); snprintf(pf, sizeof pf, "%s/nxhost.seed", g->dir); setenv("DM_PROFILE_SEED", pf, 1); }
     }
     fprintf(stderr, "nxb: launching %s (%s)\n", launcher[0] ? launcher : host, g->pack);
     // A build running now is frozen while the player is in the game, and resumed after it.
