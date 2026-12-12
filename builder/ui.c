@@ -3223,7 +3223,8 @@ static void scr_log(void) {
     fill(0, 0, DW, DH, U_BG);
     text(70, 36, F_TITLE, L("Log da instalação", "Installation log"), U_TEXT, 0);
     if (bld.err[0]) text(70, 104, F_SMALL, bld.err, U_BAD, DW - 140);
-    draw_log_box(70, 150, DW - 140, DH - 260, 24);
+    draw_log_box(70, 150, DW - 140, DH - 290, 24);
+    if (g_blog_path[0]) { char p[1400]; snprintf(p, sizeof p, "%s %s", L("Log completo:", "Full log:"), g_blog_path); text(70, DH - 132, F_TINY, p, U_DIM, DW - 140); }
     const char *h[] = {"X", L("Limpar", "Clear"), "B", L("Voltar", "Back"), ""}; hints(h);
 }
 static void log_handle(void) {

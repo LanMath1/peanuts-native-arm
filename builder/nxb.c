@@ -1204,7 +1204,22 @@ static struct {
 } bld;
 static int qpaused;     // the queue stopped after a game; "Retomar fila" starts the next
 
+// Each installation's whole output, beside the games: <builds>/.logs/<titleID>.log (the one before it as <titleID>.prev.log). The screen keeps only the
+// last 64 KB, and nothing after the builder closed: a failed installation could not be looked at afterwards
+static FILE *g_blog;
+static char g_blog_path[1300];
+static void blog_open(const char *tid, int append) {
+    if (g_blog) { fclose(g_blog); g_blog = NULL; }
+    if (!builds_dir[0] || !tid || !tid[0]) return;
+    char d[1250], prev[1350]; snprintf(d, sizeof d, "%s/.logs", builds_dir); mkdir_p(d);
+    snprintf(g_blog_path, sizeof g_blog_path, "%s/%s.log", d, tid);
+    if (!append) { snprintf(prev, sizeof prev, "%s/%s.prev.log", d, tid); rename(g_blog_path, prev); }
+    g_blog = fopen(g_blog_path, append ? "a" : "w");
+    if (g_blog) { time_t t = time(NULL); char ts[40]; strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&t)); fprintf(g_blog, "# nxb %s: %s\n", NXB_VERSION, ts); fflush(g_blog); }
+}
+static void blog_close(void) { if (g_blog) { fclose(g_blog); g_blog = NULL; } }
 static void build_append(const char *d, size_t n) {
+    if (g_blog) { fwrite(d, 1, n, g_blog); if (memchr(d, '\n', n)) fflush(g_blog); }
     if (n > sizeof bld.tail) { d += n - sizeof bld.tail; n = sizeof bld.tail; }
     if (bld.len + n > sizeof bld.tail) {
         size_t drop = bld.len + n - sizeof bld.tail;
@@ -1662,6 +1677,7 @@ static int host_build_start(void) {
     if (p < 0) { close(pfd[0]); close(pfd[1]); return -1; }
     close(pfd[1]);
     fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    if (!g_blog) blog_open(bld.tid, 0);   // a host on its own; after a pack the same file goes on
     bld.pid = p; bld.fd = pfd[0]; bld.active = 1; bld.phase = 1;
     // after a pack it is the last step; on its own (a folder made before hosts were per game) it is the first
     prog_seg(prog.seg >= SEG_SHADERS ? SEG_END : SEG_HOST, 0, ui_lang ? "building the game's host" : "compilando o host do jogo");
@@ -1828,6 +1844,7 @@ static int build_start(void) {
     if (!tid_of(base_file, tid)) snprintf(tid, sizeof tid, "game");
     snprintf(bld.inc, sizeof bld.inc, "%s/.incoming/%s", builds_dir, tid);
     rm_rf(bld.inc);
+    blog_open(tid, 0);
     mkdir_p(bld.inc);
     int pfd[2];
     if (pipe(pfd)) { snprintf(msg, sizeof msg, "pipe falhou"); msg_until = sdl.GetTicks() + 4000; return 0; }
@@ -2053,9 +2070,28 @@ static void build_pump(void) {
         else if (!bld.canceled) {
             bld.err[0] = 0;
             char *red = strstr(bld.tail, "[RED]");
-            if (red) { char *nl = strchr(red, '\n'); snprintf(bld.err, sizeof bld.err, "%.*s", nl ? (int)(nl - red) : 250, red); }
+            if (red) {
+                char *nl = strchr(red, '\n'); int rl = nl ? (int)(nl - red) : 250;
+                // "[RED] nup failed (exit code 1)" says only which step stopped: the reason is the tool's own last line before it (the importer's
+                // "nup: the update v131072 patches program 1's RomFS: ..."), not a progress line ("  [ 0.0s] probe ...") nor a blank one
+                char why[220] = "";
+                if (strstr(red, "failed (exit code") && strstr(red, "failed (exit code") < red + rl) {
+                    char *e = red;
+                    while (e > bld.tail && !why[0]) {
+                        char *b = e - 1; while (b > bld.tail && b[-1] != '\n') b--;
+                        int ll = (int)(e - 1 - b);
+                        if (ll > 0 && b[0] != ' ' && b[0] != '[' && b[0] != '\r' && strncmp(b, "progress", 8) && strncmp(b, "stage:", 6)) snprintf(why, sizeof why, "%.*s", ll, b);
+                        e = b;
+                        if (red - e > 4000) break;
+                    }
+                }
+                snprintf(bld.err, sizeof bld.err, "%.*s%s%s", rl, red, why[0] ? ": " : "", why);
+            }
             else snprintf(bld.err, sizeof bld.err, "%s", bld.phase ? "O host do jogo falhou (veja o Log)" : "O build falhou (veja o Log)");
+            if (g_blog) fprintf(g_blog, "# falhou: %s\n", bld.err);
         }
+        if (g_blog) fprintf(g_blog, "# %s\n", bld.ok ? "ok" : bld.canceled ? "cancelado" : "falhou");
+        blog_close();
         hist_record(bld.ok, bld.canceled, bld.start);   // ui.c: the Builds page's history and the time estimates
         if (bld.ok && bld.final[0]) {   // what was just built is current now: the lists do not wait for game_status.py, which runs only once the queue is over
             stale_t *t = (stale_t *)stale_of_dir(bld.final);
