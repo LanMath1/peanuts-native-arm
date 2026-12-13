@@ -52,10 +52,12 @@ def host_stamp(tid):
         prof = REPO / 'dm/games' / tid
         files += [p for p in prof.rglob('*') if p.is_file() and '__pycache__' not in p.parts] if prof.is_dir() else []
     files += [REPO / 'dm/games/game.py', HERE / 'link7.sh', HERE / 'build_host.sh']
-    for p in sorted(set(files)):
+    # in the order of their names as hashed (not of their paths): the scripts sit beside the repo in the tools (<root>/link7.sh) and elsewhere in a
+    # checkout (host/link7.sh), and the same files must give the same stamp in both (the generic host the tools package carries is current there)
+    named = sorted(((p.relative_to(REPO).as_posix() if REPO in p.parents else p.name), p) for p in set(files))
+    for rel, p in named:
         try: b = p.read_bytes()
         except OSError: continue
-        rel = p.relative_to(REPO).as_posix() if REPO in p.parents else p.name
         h.update(rel.encode() + b'\0' + hashlib.sha256(b).digest())
     return h.hexdigest()[:16]
 
