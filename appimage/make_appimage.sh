@@ -28,6 +28,12 @@ for d in env dotnet cmake bin toolchain zlib-install lib third_party; do
   [ -d "$ROOT/peanuts-port/$d" ] && rsync -a "$ROOT/peanuts-port/$d" "$A/usr/share/peanuts/peanuts-port/"
 done
 [ -f "$ROOT/peanuts-port/nxhost" ] && cp "$ROOT/peanuts-port/nxhost" "$A/usr/share/peanuts/peanuts-port/nxhost"
+# the generic host (build_host.sh --generic-only, one for every game) built from these sources: a game's host is then a copy from the first start, no compile
+if [ -x "$ROOT/peanuts-port/generic/nxhost" ]; then
+  mkdir -p "$A/usr/share/peanuts/peanuts-port/generic"
+  cp "$ROOT/peanuts-port/generic/nxhost" "$ROOT/peanuts-port/generic/nxhost.stamp" "$A/usr/share/peanuts/peanuts-port/generic/"
+  rsync -a "$ROOT/peanuts-port/generic/gen" "$A/usr/share/peanuts/peanuts-port/generic/"
+fi
 # the compiler wrappers as setup_tools.sh writes them: zig found next to them (the tools land in another folder on every
 # console) and the generic ARMv8 target. A port set up long ago may still carry wrappers with its own absolute path
 ZD=$(cd "$A/usr/share/peanuts/peanuts-port/toolchain" && ls -d zig-aarch64-linux-* | head -1)

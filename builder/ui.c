@@ -2811,9 +2811,17 @@ static void notes_body(const char *buf) {   // the JSON string "body": unescaped
         }
     }
     raw[n] = 0;
-    size_t o = 0; int blank = 1;
-    for (char *sv = NULL, *ln = strtok_r(raw, "\n", &sv); ln; ln = strtok_r(NULL, "\n", &sv)) {
+    // the release text is in English, then "# Português": the part in the interface's language (the other one, a "---" and the link between them left out)
+    char *body = raw, *pt = strstr(raw, "\n# Portugu");
+    if (pt) {
+        if (ui_lang) { *pt = 0; char *rule = strstr(raw, "\n---"); if (rule) *rule = 0; }
+        else { body = strchr(pt + 1, '\n'); body = body ? body + 1 : pt + 1; }
+    }
+    size_t o = 0; int blank = 1, fence = 0;
+    for (char *sv = NULL, *ln = strtok_r(body, "\n", &sv); ln; ln = strtok_r(NULL, "\n", &sv)) {
         while (*ln == ' ') ln++;
+        if (!strncmp(ln, "```", 3)) { fence = !fence; continue; }   // a code block (the checksums): not for this window
+        if (fence || !strncmp(ln, "SHA-256", 7) || (strstr(ln, "English") && strstr(ln, "Portugu"))) continue;
         char t[1200]; size_t k = 0; int head = 0;
         if (*ln == '#') { while (*ln == '#') ln++; while (*ln == ' ') ln++; head = 1; }
         else if ((ln[0] == '-' || ln[0] == '*') && ln[1] == ' ') { k += (size_t)snprintf(t, sizeof t, "•  "); ln += 2; }
@@ -3561,7 +3569,7 @@ static void notes_draw(void) {
         if (cy + need > bot) { notes_more = 1; break; }
         cy += text_wrap(x + 50, cy + font_shift[fi], fi, body, head ? U_TEXT : U_DIM, w - 100, lh(fi), 8) + (head ? 6 : 2);
     }
-    if (notes_top > 0 || notes_more) text_right(x + w - 50, bot - lh(F_TINY), F_TINY, notes_more ? "↓" : "↑", U_FAINT);
+    if (notes_top > 0 || notes_more) text_right(x + w - 50, bot - lh(F_TINY), F_TINY, notes_more ? L("mais abaixo", "more below") : L("mais acima", "more above"), U_FAINT);
     // the buttons
     int bw = (w - 100 - 24) / 2;
     const char *lb[2] = {getenv("APPIMAGE") ? L("Atualizar", "Update") : L("Como atualizar", "How to update"), L("Agora não", "Not now")};

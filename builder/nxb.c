@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.2.0"
+#define NXB_VERSION "0.2.1"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -2517,6 +2517,7 @@ static void shot_setup(const char *name) {
     if (!strcmp(name, "notes")) {   // what's new, with a made-up release
         scr = SCR_LIB; snprintf(upd.tag, sizeof upd.tag, "v0.2.1"); upd.app_size = 490996096; upd.st = UP_AVAIL;
         notes_body("{\"tag_name\":\"v0.2.1\",\"body\":\"## Novidades\\r\\n- **Menu do jogo** novo, com \\u00edcones de Xbox e PlayStation\\r\\n- Contador de FPS com 3 modos\\r\\n- Idioma geral dos jogos, com alternativa\\r\\n\\r\\n## Mais r\\u00e1pido\\r\\n- Instala\\u00e7\\u00e3o sem deixar a Steam lenta\\r\\n- Shaders e host compilados bem mais r\\u00e1pido ([detalhes](https://example.com))\\r\\n- Toque na tela no builder e nos menus\"}");
+        if (getenv("NXB_NOTES_JSON")) { static char b[60000]; FILE *f = fopen(getenv("NXB_NOTES_JSON"), "r"); if (f) { size_t n = fread(b, 1, sizeof b - 1, f); b[n] = 0; fclose(f); notes_body(b); } }   // a release as GitHub answers it
         notes_open(); return;
     }
     if (!strcmp(name, "confirm")) { scr = SCR_LIB; ask(ui_lang ? "Remove \"Super Mario Odyssey\"? Its folder and save will be deleted." : "Remover \"Super Mario Odyssey\"? A pasta e o save dele serão apagados.", NULL); return; }
@@ -2586,7 +2587,7 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.2.0/peanuts-tools.tar.zst"
 #endif
-#define TOOLS_TAG "v0.2.0"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.2.1"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
 // (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. At the start, and once the release check says so,
 // the player is asked to install them (once a run); the games are checked again afterwards (status_start)
