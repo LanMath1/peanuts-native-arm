@@ -1682,7 +1682,7 @@ static void refresh_launcher(void) {
 // The host is per game (the profile is compiled in): <game folder>/nxhost. Built here, automatically, as the
 // last step of the game's build. Returns 1 started, 0 already there, -1 error.
 // An installation in the background without slowing the rest (the Steam interface, a game being played): the build's process group (Python, the
-// compilers, the shader tools; all inherit it) runs at the lowest CPU priority and idle-class disk priority. The kernel shares the CPU between sessions
+// compilers, the shader tools; all inherit it) runs at the lowest CPU priority and the lowest best-effort disk priority. The kernel shares the CPU between sessions
 // first (autogroup, on in SteamOS-like systems), so a plain nice did nothing against Steam: the build gets a session of its own and that session's
 // own nice is lowered too. The process group stays the same as setpgid's (the session leader's pid), which the stop / resume / cancel use
 static void build_low_priority(void) {
@@ -1690,7 +1690,9 @@ static void build_low_priority(void) {
     FILE *ag = fopen("/proc/self/autogroup", "w"); if (ag) { fputs("19\n", ag); fclose(ag); }
     setpriority(PRIO_PROCESS, 0, 19);
 #ifdef __NR_ioprio_set
-    syscall(__NR_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
+    // the disk: best effort at its lowest level, not the idle class. The idle class gets the disk only when nothing else asks, and BFQ (an SD card on the AYN
+    // Odin 3) then served the build 5 MB/s with the CPU waiting on it half the time; at best effort 7 it read 28 MB/s (mq-deadline, the Odin 2: no difference)
+    syscall(__NR_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 2 << 13 | 7 /* IOPRIO_CLASS_BE, level 7 */);
 #endif
 }
 // The generic host compiled at the start when the tools changed (build_host.sh --generic-only), in the background: an app update's host fixes then reach the
