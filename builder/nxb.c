@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.2.3"
+#define NXB_VERSION "0.2.4"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -1951,7 +1951,7 @@ static int build_start(void) {
         }
         setenv("PYTHONUNBUFFERED", "1", 1);
         setenv("PYTHONUTF8", "1", 1);
-        char *argv[32]; int a = 0;
+        char *argv[64]; int a = 0;
         argv[a++] = g_python;
         argv[a++] = g_builder;
         argv[a++] = base_file;
@@ -1960,6 +1960,58 @@ static int build_start(void) {
         argv[a++] = "--nup"; argv[a++] = bld.inc;
         if (getenv("NXB_DRY")) argv[a++] = "--dry-run";
         if (build_anyver) argv[a++] = "--any-version";
+        // The shaders' work on this console's own storage, not beside the game: ~/.cache/peanuts/shaders/<titleID>, lib (the libraries and each shader's
+        // result, kept: a rebuild translates only what changed) and pkg (the shaders split out of the game, made again each build). Thousands of small
+        // files: on the internal storage, not on a microSD card (the Odin 3's took 3 to 48 s for what the internal one wrote in 1 to 5 s), and 650 MB to
+        // 1 GB a game less on the card. The pack keeps its own copy of the library: the game folder still runs on its own; without this cache only the
+        // next rebuild starts its shaders over. NXB_SHADER_CACHE=0: beside the game, as before
+        static char sc_lib[1300], sc_pkg[1300];
+        if (!getenv("NXB_SHADER_CACHE") || strcmp(getenv("NXB_SHADER_CACHE"), "0")) {
+            const char *xc = getenv("XDG_CACHE_HOME"); char base[1200];
+            if (xc && *xc) snprintf(base, sizeof base, "%s/peanuts/shaders/%s", xc, tid); else snprintf(base, sizeof base, "%s/.cache/peanuts/shaders/%s", g_home, tid);
+            snprintf(sc_lib, sizeof sc_lib, "%s/lib", base); snprintf(sc_pkg, sizeof sc_pkg, "%s/pkg", base);
+            rm_rf(sc_pkg); mkdir_p(base);
+            // Moving in: a game built before this keeps its shaders' work beside it (<builds>/<Game>/<titleID>-work/android-shaders, the tools' default). Its
+            // library and results become this cache, so the first build after the update translates only what changed: renamed on the same disk (instant), else
+            // copied (a microSD card: still much faster than translating) and the old folder removed (the install replaces that -work folder anyway)
+            if (!is_dir(sc_lib)) {
+                DIR *bd = opendir(builds_dir); struct dirent *be;
+                while (bd && (be = readdir(bd))) {
+                    if (be->d_name[0] == '.') continue;
+                    char old_sh[1600], old_lib[1700];
+                    snprintf(old_sh, sizeof old_sh, "%s/%s/%s-work/android-shaders", builds_dir, be->d_name, tid);
+                    snprintf(old_lib, sizeof old_lib, "%s/lib", old_sh);
+                    if (!is_dir(old_lib)) continue;
+                    int moved = rename(old_lib, sc_lib) == 0;
+                    if (!moved && errno == EXDEV) {
+                        char tmp[1400]; snprintf(tmp, sizeof tmp, "%s.tmp", sc_lib); rm_rf(tmp);
+                        printf("shaders: copying the earlier build's shader work into %s\n", base); fflush(stdout);
+                        pid_t c = fork();
+                        if (c == 0) { execlp("cp", "cp", "-a", old_lib, tmp, (char *)NULL); _exit(127); }
+                        int st = 1; if (c > 0) while (waitpid(c, &st, 0) < 0 && errno == EINTR) {}
+                        moved = c > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0 && rename(tmp, sc_lib) == 0;
+                        if (!moved) rm_rf(tmp);
+                    }
+                    if (moved) { rm_rf(old_sh); printf("shaders: the earlier build's shader work moved in from %s\n", old_sh); }
+                    else printf("shaders: could not move in %s (%s): translated again\n", old_lib, strerror(errno));
+                    fflush(stdout);
+                    break;
+                }
+                if (bd) closedir(bd);
+            }
+            printf("shaders: their work in %s (this console's storage; the game folder gets the finished library)\n", base); fflush(stdout);
+            argv[a++] = "--"; argv[a++] = "--shader-cache"; argv[a++] = sc_lib; argv[a++] = "--shader-pkg"; argv[a++] = sc_pkg;
+        }
+        // The phone app's kept copies (issue #120), in the same place: PN_REUSE_DIR=<cache>/peanuts/reuse/<titleID>. pack_android.py then keeps each rewritten module
+        // (main, sdk, subsdk*) with its record, and a later build whose module and rules for it are the same gets them back instead of rewriting them (TotK's main:
+        // about 80 s on the Odin 3), and shader_split.py keeps the scan results of the game files that did not change. All of them together at most 4 GB
+        // (PN_REUSE_KEEP_MB), never leaving less than 2 GB free; any doubt rewrites as before. NXB_REUSE=0, or a PN_REUSE_DIR already set: as it is
+        if ((!getenv("NXB_REUSE") || strcmp(getenv("NXB_REUSE"), "0")) && !getenv("PN_REUSE_DIR")) {
+            const char *xc = getenv("XDG_CACHE_HOME"); char rd[1200];
+            if (xc && *xc) snprintf(rd, sizeof rd, "%s/peanuts/reuse/%s", xc, tid); else snprintf(rd, sizeof rd, "%s/.cache/peanuts/reuse/%s", g_home, tid);
+            mkdir_p(rd); setenv("PN_REUSE_DIR", rd, 1);
+            printf("reuse: kept rewrites and scan results in %s\n", rd); fflush(stdout);
+        }
         argv[a] = NULL;
         execv(g_python, argv);
         _exit(127);
