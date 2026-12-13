@@ -10,7 +10,9 @@ H=$(cd "$(dirname "$0")" && pwd)
 . "$H/paths.sh"
 ROOT=$(pn_root "$0"); R="$ROOT/peanuts-native"; W="$ROOT/peanuts-port"
 TID="$1"; OUT="$2"
-[ -n "$TID" ] && [ -n "$OUT" ] || { echo "usage: build_host.sh <titleID> <out>"; exit 2; }
+# build_host.sh --generic-only: only the generic host, compiled when the sources changed (the builder runs it at its start, so a game's host update is a copy)
+GONLY=0; [ "$TID" = "--generic-only" ] && { GONLY=1; TID=generic; OUT=/dev/null; }
+[ -n "$TID" ] && [ -n "$OUT" ] || { echo "usage: build_host.sh <titleID> <out> | --generic-only"; exit 2; }
 [ -d "$R" ] || { echo "host: no peanuts-native in $ROOT (set PEANUTS_ROOT)"; exit 1; }
 PY=$(pn_python "$W")
 [ -n "$PY" ] || { echo "host: no python3"; exit 1; }
@@ -46,6 +48,7 @@ if [ "${NXB_PER_GAME_HOST:-0}" != 1 ]; then
   else
     echo "host: o host genérico já está compilado para estas ferramentas"
   fi
+  [ "$GONLY" = 1 ] && exit 0
   echo "host: perfil $TID"
   "$PY" "$R/dm/peanuts/profile/gen_runtime_profile.py" profile "$TID" "$OUT.profile.tmp" || exit 1
   "$PY" "$R/dm/peanuts/profile/gen_runtime_profile.py" seed "$TID" "$OUT.seed.tmp" || exit 1

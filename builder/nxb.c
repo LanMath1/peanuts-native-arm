@@ -44,6 +44,9 @@ typedef union {
     struct { uint32_t type, timestamp, windowID; uint8_t state, repeat, p2, p3; int32_t scancode, sym, mod; uint32_t unused; } key;
     struct { uint32_t type, timestamp, windowID; uint8_t event, p1, p2, p3; int32_t data1, data2; } win;
     struct { uint32_t type, timestamp; int32_t which; } cdev;
+    struct { uint32_t type, timestamp, windowID, which, state; int32_t x, y, xrel, yrel; } motion;
+    struct { uint32_t type, timestamp, windowID, which; uint8_t button, state, clicks, p1; int32_t x, y; } button;
+    struct { uint32_t type, timestamp, windowID, which; int32_t x, y; uint32_t direction; } wheel;
     uint8_t _pad[56];
 } SDL_Event;
 
@@ -65,6 +68,10 @@ typedef union {
 #define SDL_WINDOWEVENT_SHOWN 18
 #define SDL_CONTROLLERDEVICEADDED 0x653u
 #define SDL_CONTROLLERDEVICEREMOVED 0x654u
+#define SDL_MOUSEMOTION 0x400u       // the touchscreen too: SDL makes mouse events of touches (in the renderer's 1920x1080, RenderSetLogicalSize)
+#define SDL_MOUSEBUTTONDOWN 0x401u
+#define SDL_MOUSEBUTTONUP 0x402u
+#define SDL_MOUSEWHEEL 0x403u
 #define SDL_KEYDOWN 0x300u
 #define SDL_KEYUP 0x301u
 #define SDL_CONTROLLER_BUTTON_A 0
@@ -806,7 +813,8 @@ static int qactive;   // the install queue is running (below)
 // ST_HOST: the host's sources changed since it was built (an app update brought host fixes): offered on the game's page, never rebuilt on its own.
 // ST_HOST_MUST: this host cannot run this pack (its thread slot offset differs: the start would stop with 78): rebuilt on its own, like a missing host.
 // A game's whole update (a new pack) builds its host again anyway.
-enum { ST_HOST = 1, ST_CODE = 2, ST_SHADERS = 4, ST_TSV = 8, ST_PAIRS = 16, ST_NOPROF = 32, ST_HOST_MUST = 64 };
+// ST_HOST_AUTO: an older host the generic host can stand in for (its offset is the pack's): a copy and the game's profile, so it is updated on its own too.
+enum { ST_HOST = 1, ST_CODE = 2, ST_SHADERS = 4, ST_TSV = 8, ST_PAIRS = 16, ST_NOPROF = 32, ST_HOST_MUST = 64, ST_HOST_AUTO = 128 };
 typedef struct { char folder[220]; int bits; char why[240]; } stale_t;
 static stale_t stale[MAXG]; static int nstale;
 static int g_noauto;   // --shot: the status is read, nothing is built
@@ -895,7 +903,7 @@ static void detect_games(void) {
                 if (games[j].dir[0]) {
                     char own[1400]; snprintf(own, sizeof own, "%s/nxhost", games[j].dir);
                     int sb = stale_bits(games[j].dir);
-                    if (!is_file(own) || (sb & ST_HOST_MUST)) d->need_host = 1;   // the folder needs its own host built (or rebuilt: game_status.py)
+                    if (!is_file(own) || (sb & (ST_HOST_MUST | ST_HOST_AUTO))) d->need_host = 1;   // the folder needs its own host built (or rebuilt, or the generic one copied in: game_status.py)
                     else if (sb & ST_HOST) d->host_old = 1;
                 }
                 break;
@@ -1516,7 +1524,7 @@ static void launcher_write(const game_t *g, int force) {
                 char k[128], v[400];
                 if (sscanf(ln, "export %127[A-Z0-9_]=%399s", k, v) != 2) continue;
                 if (!strncmp(k, "DM_ROMFS", 8) || !strcmp(k, "DM_SAVE") || !strcmp(k, "DM_TEMP") || !strcmp(k, "DM_NX_KEYS") || !strcmp(k, "LD_LIBRARY_PATH")
-                    || !strcmp(k, "DM_SHARED_FONT") || !strcmp(k, "DM_MENU_FONT") || !strcmp(k, "DM_X11_QUIT")) continue;   // the launcher's own
+                    || !strcmp(k, "DM_SHARED_FONT") || !strcmp(k, "DM_MENU_FONT") || !strcmp(k, "DM_X11_QUIT") || !strcmp(k, "TMPDIR")) continue;   // the launcher's own (TMPDIR: launcher 11)
                 if (!e) e = fopen(env, "a");
                 if (e) { fprintf(e, "%s=%s\n", k, v); fprintf(stderr, "nxb: %s: %s kept in game.env\n", g->dir, k); }
             }
@@ -1659,6 +1667,29 @@ static void build_low_priority(void) {
     syscall(__NR_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
 #endif
 }
+// The generic host compiled at the start when the tools changed (build_host.sh --generic-only), in the background: an app update's host fixes then reach the
+// installed games on their own, a copy each, instead of waiting on each game's page. Its end runs the games' check again
+static pid_t g_gen_pid;
+static void generic_warm_start(void) {
+    if (g_gen_pid > 0 || getenv("NXB_PER_GAME_HOST") || !is_file(g_hostbuild) || !tools_ok()) return;
+    pid_t p = fork();
+    if (p == 0) {
+        build_low_priority();
+        int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); close(dn); }
+        build_env();
+        execl("/bin/sh", "sh", g_hostbuild, "--generic-only", (char *)NULL);
+        _exit(127);
+    }
+    if (p > 0) { g_gen_pid = p; fprintf(stderr, "nxb: generic host: checking it is current (pid %d)\n", (int)p); }
+}
+static void status_start(void);
+static void generic_warm_pump(void) {
+    if (g_gen_pid <= 0) return;
+    int st = 0; if (waitpid(g_gen_pid, &st, WNOHANG) != g_gen_pid) return;
+    g_gen_pid = 0;
+    fprintf(stderr, "nxb: generic host: %s\n", WIFEXITED(st) && !WEXITSTATUS(st) ? "current" : "failed to build (the games' pages still offer it)");
+    if (!bld.active) status_start(); else st_again = 1;
+}
 static int host_build_start(void) {
     char own[1600]; snprintf(own, sizeof own, "%s/nxhost", bld.final);
     if (is_file(own) && !bld.host_only) return 0;   // host_only: missing or out of date (build_host.sh replaces it by rename)
@@ -1790,7 +1821,7 @@ static void status_parse(void) {
         snprintf(e->why, sizeof e->why, "%s", f[3] ? f[3] : "");
         char parts[200]; snprintf(parts, sizeof parts, "%s", f[2]);
         for (char *t = strtok(parts, ","); t; t = strtok(NULL, ",")) {
-            if (!strcmp(t, "host")) e->bits |= ST_HOST | (strstr(e->why, "slot differs") ? ST_HOST_MUST : 0);
+            if (!strcmp(t, "host")) e->bits |= ST_HOST | (strstr(e->why, "slot differs") ? ST_HOST_MUST : 0) | (strstr(e->why, "updates on its own") ? ST_HOST_AUTO : 0);
             else if (!strcmp(t, "code")) e->bits |= ST_CODE;
             else if (!strcmp(t, "shaders")) e->bits |= ST_SHADERS;
             else if (!strcmp(t, "tsv")) e->bits |= ST_TSV;
@@ -2095,7 +2126,7 @@ static void build_pump(void) {
         hist_record(bld.ok, bld.canceled, bld.start);   // ui.c: the Builds page's history and the time estimates
         if (bld.ok && bld.final[0]) {   // what was just built is current now: the lists do not wait for game_status.py, which runs only once the queue is over
             stale_t *t = (stale_t *)stale_of_dir(bld.final);
-            if (t) t->bits &= bld.host_only ? ~(ST_HOST | ST_HOST_MUST) : 0;
+            if (t) t->bits &= bld.host_only ? ~(ST_HOST | ST_HOST_MUST | ST_HOST_AUTO) : 0;
         }
         scan_library();
         detect_games();   // refreshes "done" and keeps the marks
@@ -2483,6 +2514,11 @@ static void shot_setup(const char *name) {
     if (!strcmp(name, "prep_x")) { shot_prep(1); return; }
     if (!strcmp(name, "prep_fail")) { shot_prep(2); return; }
     if (!strncmp(name, "wizard", 6)) { scr = SCR_WIZARD; wiz_step = atoi(name + 6); return; }
+    if (!strcmp(name, "notes")) {   // what's new, with a made-up release
+        scr = SCR_LIB; snprintf(upd.tag, sizeof upd.tag, "v0.2.1"); upd.app_size = 490996096; upd.st = UP_AVAIL;
+        notes_body("{\"tag_name\":\"v0.2.1\",\"body\":\"## Novidades\\r\\n- **Menu do jogo** novo, com \\u00edcones de Xbox e PlayStation\\r\\n- Contador de FPS com 3 modos\\r\\n- Idioma geral dos jogos, com alternativa\\r\\n\\r\\n## Mais r\\u00e1pido\\r\\n- Instala\\u00e7\\u00e3o sem deixar a Steam lenta\\r\\n- Shaders e host compilados bem mais r\\u00e1pido ([detalhes](https://example.com))\\r\\n- Toque na tela no builder e nos menus\"}");
+        notes_open(); return;
+    }
     if (!strcmp(name, "confirm")) { scr = SCR_LIB; ask(ui_lang ? "Remove \"Super Mario Odyssey\"? Its folder and save will be deleted." : "Remover \"Super Mario Odyssey\"? A pasta e o save dele serão apagados.", NULL); return; }
     if (!strcmp(name, "play")) { tab = TAB_PLAY; sel[TAB_PLAY] = 0; }
     else if (!strcmp(name, "build")) {
@@ -3070,6 +3106,7 @@ int main(int argc, char **argv) {
     status_start();
     if (!getenv("NXB_DRY") && !getenv("NXB_NOUPD")) upd_check(1);   // quietly: the Settings row and a note when there is a new version
     ui_start();
+    if (!g_noauto && !getenv("NXB_DRY")) generic_warm_start();
     if (!getenv("NXB_DRY")) tools_offer();   // the tools inside this AppImage are newer than the installed ones (an app update)
     fprintf(stderr, "nxb: font %s (games: %s), %d build(s), %d jogo(s) na pasta\n", ui_font_file[0] ? ui_font_file : font_file, font_file, ngames, ndet);
     if (argc >= 4 && !strcmp(argv[1], "--shot")) {
@@ -3150,6 +3187,11 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "nxb: controller added\n");
                 pad_open();
             }
+            // a tap or a drag on the touchscreen (or the mouse's left button): ui.c touch_*
+            else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == 1) touch_down(e.button.x, e.button.y);
+            else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == 1) touch_up(e.button.x, e.button.y);
+            else if (e.type == SDL_MOUSEMOTION) touch_move(e.motion.x, e.motion.y);
+            else if (e.type == SDL_MOUSEWHEEL) touch_wheel(e.wheel.direction ? -e.wheel.y : e.wheel.y);
             else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
                 int down = e.type == SDL_KEYDOWN, s = (int)e.key.sym;
                 if (s == SDLK_UP || s == 'w' || s == 'W') k_up = down;
@@ -3189,8 +3231,10 @@ int main(int argc, char **argv) {
         poll_pad();
         if (bld.active) build_pump();
         status_pump();
+        generic_warm_pump();
         upd_pump();
         keys_merge(&cur);   // the keyboard works in the screens and in the picker alike
+        touch_merge(&cur);  // and the touchscreen: what a tap pressed, a drag's steps
         // The screen blanked while installing (Select, ui.c): anything on the pad or the keyboard lights it again, and that press does nothing else
         if (ui_blank && !bld.active && !qactive) { ui_blank = 0; cache_clear(); fprintf(stderr, "nxb: screen on: the install queue ended\n"); }   // the queue is done (or failed): light the screen to show it
         // Only a press that starts after everything was let go lights it: the Select that blanked it is still down for a few frames

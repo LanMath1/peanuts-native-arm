@@ -77,6 +77,16 @@ def slot_of_host(host):
     except (OSError, subprocess.SubprocessError): return ''
 
 
+_GSLOT = []
+def generic_slot():
+    """The thread slot offset of the generic host (build_host.sh, <port>/generic/nxhost) when it is built from these sources; '' otherwise"""
+    if not _GSLOT:
+        g = ROOT / 'peanuts-port' / 'generic' / 'nxhost'; st = g.with_name('nxhost.stamp')
+        ok = g.is_file() and st.is_file() and st.read_text().strip() == host_stamp(None)
+        _GSLOT.append(slot_of_host(g) if ok else '')
+    return _GSLOT[0]
+
+
 def check(builds, fix):
     pa, game, pb = load_tools()
     chain = pa.vk_chain()
@@ -102,7 +112,11 @@ def check(builds, fix):
                 # slots from 0xe48 to 0x18): only a new rewrite fixes it (code), a host rebuild would not
                 if have == stamps[tid]: parts.append('code'); det.append('pack rewritten for another thread slot')
                 else: parts.append('host'); det.append('slot differs from the pack')
-            elif have != stamps[tid]: parts.append('host'); det.append('no stamp' if not have else 'sources or profile changed')
+            elif have != stamps[tid]:
+                parts.append('host'); det.append('no stamp' if not have else 'sources or profile changed')
+                # the generic host runs this pack (the same thread slot offset): the builder copies it in on its own, a second's work. A pack of other tools
+                # (another offset) waits for the game's whole update instead: the new host would not run it
+                if want_slot and generic_slot() == want_slot: det.append('updates on its own')
         # code: the rewriter's files and this game's patches.py as the pack recorded them (build_src.sha256) against the tools' (a file with an equivalent
         # earlier version in dm/tools/rewriter_equiv counts as the same, as pack_android.rewrite_keys does), and the build rows the rewrite read
         code_ok, first_ok = 'code' not in parts, True

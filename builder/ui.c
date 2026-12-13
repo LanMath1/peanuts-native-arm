@@ -174,16 +174,93 @@ static int glyph(int x, int cy, const char *b) {
     return w;
 }
 // the hint bar: pairs of (button, label), "" ends; four at most, the most useful first
+// ------------------------------------------------------------------ touch (the touchscreen, or a mouse): a tap does what its place on the screen does
+// Each screen says, as it draws, what a tap on a place does (hit_*): press buttons (the hints at the foot, a value's arrows), pick a row and press A on
+// it, or call a function. The list is the frame's last; a dialog drawn over a page starts it again (hit_modal), so only the dialog answers. A drag moves
+// the selection as the D-pad does, a step a row, and the wheel too. nxb.c's event loop calls touch_down / touch_move / touch_up / touch_wheel and
+// touch_merge adds the buttons to the pad's for one turn of the loop: the screens' own handling does the rest, as for a button
+enum { HP_UP = 1 << 0, HP_DOWN = 1 << 1, HP_LEFT = 1 << 2, HP_RIGHT = 1 << 3, HP_A = 1 << 4, HP_B = 1 << 5, HP_X = 1 << 6, HP_Y = 1 << 7,
+       HP_LB = 1 << 8, HP_RB = 1 << 9, HP_LT = 1 << 10, HP_RT = 1 << 11, HP_START = 1 << 12, HP_SEL = 1 << 13 };
+enum { HF_LR = 1, HF_TAP2 = 2 };   // LR: a tap on the row's left or right quarter is ‹ or ›; TAP2: a tap picks the row, a tap on the picked one presses
+typedef struct { int x, y, w, h, *sel, val, act, flags; void (*fn)(int); } hit_t;
+static hit_t g_hit[256]; static int g_nhit;
+static int g_tpulse, g_tany;            // buttons a tap pressed, for one turn of the loop; a finger went down (it wakes a blanked screen)
+static int g_tsteps, g_taxis;           // a drag's steps not sent yet (the sign is the direction); 0 up / down, 1 left / right
+static int g_tdown, g_tdrag, g_tx0, g_ty0, g_tax, g_tay;
+static void hit_clear(void) { g_nhit = 0; }
+static void hit_modal(void) { g_nhit = 0; }
+static void hit_add(int x, int y, int w, int h, int *sel, int val, void (*fn)(int), int act, int flags) {
+    if (g_nhit < (int)(sizeof g_hit / sizeof *g_hit)) g_hit[g_nhit++] = (hit_t){x, y, w, h, sel, val, act, flags, fn};
+}
+static void hit_pad(int x, int y, int w, int h, int act) { hit_add(x, y, w, h, NULL, 0, NULL, act, 0); }
+static void hit_sel(int x, int y, int w, int h, int *sel, int val, int act, int flags) { hit_add(x, y, w, h, sel, val, NULL, act, flags); }
+static void hit_fn(int x, int y, int w, int h, void (*fn)(int), int val, int act) { hit_add(x, y, w, h, NULL, val, fn, act, 0); }
+static int hint_act(const char *b) {
+    static const struct { const char *k; int a; } m[] = {{"A", HP_A}, {"B", HP_B}, {"X", HP_X}, {"Y", HP_Y}, {"LB", HP_LB}, {"RB", HP_RB}, {"LT", HP_LT}, {"RT", HP_RT},
+        {"Start", HP_START}, {"Select", HP_SEL}, {"‹", HP_LEFT}, {"›", HP_RIGHT}, {"L1", HP_LB}, {"R1", HP_RB}, {"L2", HP_LT}, {"R2", HP_RT}};
+    for (size_t i = 0; i < sizeof m / sizeof *m; i++) if (!strcmp(b, m[i].k)) return m[i].a;
+    return 0;
+}
+static void hint_hit(int x0, int x1, const char *b) {   // a hint's place: its button; "LT RT", "‹ ›": the left half the first, the right half the second
+    const char *sp = strchr(b, ' ');
+    if (!sp) { hit_pad(x0, DH - 84, x1 - x0, 84, hint_act(b)); return; }
+    char a[16]; snprintf(a, sizeof a, "%.*s", (int)(sp - b), b);
+    int mid = (x0 + x1) / 2;
+    hit_pad(x0, DH - 84, mid - x0, 84, hint_act(a)); hit_pad(mid, DH - 84, x1 - mid, 84, hint_act(sp + 1));
+}
+static void touch_tap(int x, int y) {
+    for (int i = g_nhit - 1; i >= 0; i--) {   // the last drawn is on top
+        const hit_t *h = &g_hit[i];
+        if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
+        int act = h->act, was = h->sel && *h->sel == h->val;
+        if (h->sel) *h->sel = h->val;
+        if (h->fn) h->fn(h->val);
+        if (h->flags & HF_LR) { if (x < h->x + h->w / 4) act = HP_LEFT; else if (x >= h->x + h->w * 3 / 4) act = HP_RIGHT; }
+        if ((h->flags & HF_TAP2) && !was) act = 0;
+        g_tpulse |= act;
+        return;
+    }
+}
+#define TSTEP 96   // a drag's step: about a row
+static void touch_down(int x, int y) { g_tdown = 1; g_tdrag = 0; g_tx0 = g_tax = x; g_ty0 = g_tay = y; g_tany = 1; }
+static void touch_move(int x, int y) {
+    if (!g_tdown) return;
+    if (!g_tdrag) {
+        int dx = x - g_tx0, dy = y - g_ty0;
+        if (dx * dx + dy * dy < 30 * 30) return;
+        g_tdrag = 1; g_taxis = abs(dx) > abs(dy); g_tsteps = 0;
+    }
+    int d = g_taxis ? x - g_tax : y - g_tay;
+    while (d <= -TSTEP) { g_tsteps++; d += TSTEP; if (g_taxis) g_tax -= TSTEP; else g_tay -= TSTEP; }   // the finger up (or left): the next row, as a scroll
+    while (d >= TSTEP) { g_tsteps--; d -= TSTEP; if (g_taxis) g_tax += TSTEP; else g_tay += TSTEP; }
+}
+static void touch_up(int x, int y) { if (g_tdown && !g_tdrag) touch_tap(x, y); g_tdown = 0; g_tdrag = 0; }
+static void touch_wheel(int dy) { g_taxis = 0; g_tsteps -= dy; }   // the wheel up: the row above
+static void touch_merge(pads_t *p) {
+    static int odd;
+    if (g_tany) { p->other = 1; g_tany = 0; }
+    int a = g_tpulse; g_tpulse = 0;
+    if (!a && g_tsteps) {   // one step every other turn: the D-pad's edge needs a turn released between two
+        if (!odd) { a = g_tsteps > 0 ? (g_taxis ? HP_RIGHT : HP_DOWN) : (g_taxis ? HP_LEFT : HP_UP); g_tsteps += g_tsteps > 0 ? -1 : 1; }
+        odd = !odd;
+    }
+    if (!a) return;
+    p->up |= !!(a & HP_UP); p->down |= !!(a & HP_DOWN); p->left |= !!(a & HP_LEFT); p->right |= !!(a & HP_RIGHT);
+    p->a |= !!(a & HP_A); p->b |= !!(a & HP_B); p->x |= !!(a & HP_X); p->y |= !!(a & HP_Y);
+    p->lb |= !!(a & HP_LB); p->rb |= !!(a & HP_RB); p->lt |= !!(a & HP_LT); p->rt |= !!(a & HP_RT); p->start |= !!(a & HP_START); p->sel |= !!(a & HP_SEL);
+}
 static void hints(const char *const *p) {
     int y = DH - 46;
     fill(0, DH - 84, DW, 84, U_BG);
     fill(0, DH - 84, DW, 1, U_LINE);
     int x = 70;
     for (int i = 0, n = 0; p[i] && p[i][0] && n < 4; i += 2, n++) {
+        int x0 = x - 16;
         x += glyph(x, y, p[i]) + 12;
         x += text(x, y - 13, F_SMALL, p[i + 1], U_DIM, 0) + 44;
+        hint_hit(x0, x - 28, p[i]);
     }
-    if (bld.active) { x += glyph(x, y, "Select") + 12; x += text(x, y - 13, F_SMALL, L("Apagar tela", "Screen off"), U_DIM, 0) + 44; }   // anywhere, while it installs
+    if (bld.active) { int x0 = x - 16; x += glyph(x, y, "Select") + 12; x += text(x, y - 13, F_SMALL, L("Apagar tela", "Screen off"), U_DIM, 0) + 44; hint_hit(x0, x - 28, "Select"); }   // anywhere, while it installs
     char v[200]; snprintf(v, sizeof v, "Peanuts Native · nxb %s", NXB_VERSION);
     if (x < DW - 70 - text_w(F_TINY, v) - 20) text_right(DW - 70, y - 11, F_TINY, v, U_FAINT);
 }
@@ -381,7 +458,7 @@ static void build_chip(int right, int cy) {
 static void header(int section); static void scr_lib(void); static void lib_handle(void); static void scr_game(void); static void game_handle(void);
 static void a_header(int section) {
     fill(0, 0, DW, 118, U_BG);
-    circle(96, 58, 30, U_CARD2);
+    circle(96, 58, 30, U_CARD2); hit_pad(56, 18, 80, 80, HP_B);
     sdl.SetRenderDrawColor(ren, U_TEXT.r, U_TEXT.g, U_TEXT.b, 255);
     for (int t = -2; t <= 2; t++) { sdl.RenderDrawLine(ren, 104, 44 + t, 90, 58 + t); sdl.RenderDrawLine(ren, 90, 58 + t, 104, 72 + t); }
     text(150, 34, F_BIG, section == 1 ? L("Builds", "Builds") : L("Configurações", "Settings"), U_TEXT, 0);
@@ -931,6 +1008,9 @@ static void a_lib_handle(void) {
 // without the update, and whether to ignore the compatibility check), the queue below, and its buttons (start; pause / continue; finish).
 // ← → moves between the columns.
 static int inst_filter, inst_focus, inst_panel, inst_cur;   // the filter; 0 the list, 1 the panel; the panel's row; the game shown (det index, -1 none)
+static void tap_filter(int f) { if (inst_filter != f) { inst_filter = f; inst_sel = 0; } }
+static void tap_list(int r) { (void)r; inst_focus = 0; }
+static void tap_panel(int r) { inst_focus = 1; inst_panel = r; }
 enum { IP_UPD, IP_FORCE, IP_GO, IP_SKIP, IP_STOP, IP_N };
 #define INST_NF 4
 typedef struct { char name[160]; int result, secs, host_only; } qd_t;   // result: 1 done, 0 failed, 2 cancelled
@@ -1212,6 +1292,7 @@ static void inst_draw_run(int px, int pw) {
         int ow = (pw - 70) / 2;
         for (int r = IP_UPD; r <= IP_FORCE; r++) {
             int ok = inst_panel_ok(r), on = inst_focus == 1 && inst_panel == r, ox = px + 30 + (r - IP_UPD) * (ow + 10);
+            if (ok) hit_fn(ox, y + 92, ow, 48, tap_panel, r, HP_A);
             rrect(ox, y + 92, ow, 48, 12, on ? U_SEL : U_CARD2);
             int val = r == IP_UPD ? d->use_upd : d->force;
             text(ox + 16, y + 100, F_TINY, r == IP_UPD ? L("Com o update", "With the update") : L("Ignorar o aviso", "Ignore the warning"), ok ? U_TEXT : U_FAINT, ow - 90);
@@ -1270,6 +1351,7 @@ static void inst_draw_run(int px, int pw) {
     int ids[3] = {IP_GO, IP_SKIP, IP_STOP};
     for (int k = 0; k < 3; k++) {
         int on = inst_focus == 1 && inst_panel == ids[k], ok = inst_panel_ok(ids[k]), bx = px + k * (gw3 + 16);
+        if (ok) hit_fn(bx, btn_y, gw3, bh, tap_panel, ids[k], HP_A);
         rrect(bx, btn_y, gw3, bh, 36, on ? (ids[k] == IP_STOP ? U_BAD : U_SEL) : U_CARD2);
         text_center(bx + gw3 / 2, btn_y + 20, F_SMALL, lb[k], ok ? U_TEXT : U_FAINT);
     }
@@ -1397,6 +1479,7 @@ static void scr_install(void) {
         glyph(70, ty + th / 2, "LT");
         for (int f = 0, tx = fx0; f < INST_NF; tx += tws[f] + 8, f++) {
             int tw = tws[f];
+            hit_fn(tx, ty - 6, tw, th + 12, tap_filter, f, 0);
             if (f == inst_filter) rrect(tx, ty, tw, th, th / 2, U_SEL);
             char o[90]; ell_end(fi, nm[f], tw - 16, o, sizeof o);
             textt(tx + (tw - text_w(fi, o)) / 2, text_mid(ty, th, fi), fi, o, f == inst_filter ? U_TEXT : U_DIM, 0);
@@ -1417,6 +1500,7 @@ static void scr_install(void) {
     int top = inst_sel - vis + 1; if (top < 0) top = 0;
     for (int r = top; r < n && r < top + vis; r++) {
         int ry = y + (r - top) * rh, on = r == inst_sel;
+        hit_add(x, ry, w, rh - 12, &inst_sel, r, tap_list, HP_A, 0);   // a tap: into the queue or out of it (Uninstall: asked first)
         if (un) { inst_row_uninst(rows[r], x, ry, w, rh - 12, on); continue; }
         const det_t *d = &det[rows[r]];
         int ch = rh - 12;
@@ -1506,6 +1590,7 @@ static void scr_install(void) {
             if (!ok) continue;   // one that does not apply here is not drawn
             if (cy + opt_h > py + ph - 8) break;
             rrect(px + 20, cy, pw - 40, opt_h, 14, on ? U_SEL : U_CARD2);
+            hit_fn(px + 20, cy, pw - 40, opt_h, tap_panel, r, HP_A);
             const char *lab = r == IP_UPD ? L("Instalar com o update", "Install with the update") : L("Ignorar o aviso de compatibilidade", "Ignore the compatibility warning");
             int val = r == IP_UPD ? d->use_upd : d->force;
             const char *vs = !ok ? "—" : val ? L("Sim", "Yes") : L("Não", "No");
@@ -1558,12 +1643,14 @@ static void scr_install(void) {
     int running = bld.active || qactive;
     if (!running) {
         int on = inst_focus == 1 && inst_panel == IP_GO;
+        hit_fn(px, by, pw, bh, tap_panel, IP_GO, HP_A);
         rrect(px, by, pw, bh, 36, nq ? U_BANANA : U_CARD2); if (on) rframe(px - 4, by - 4, pw + 8, bh + 8, 40, 3, U_TEXT);
         snprintf(t, sizeof t, "%s (%d)", L("Iniciar fila", "Start the queue"), nq);
         text_center(px + pw / 2, by + 18, F_ROW, t, nq ? U_ONBAN : U_TEXT);
     } else {
         int bw = (pw - 16) / 2;
         int on0 = inst_focus == 1 && inst_panel == IP_GO, on1 = inst_focus == 1 && inst_panel == IP_STOP;
+        hit_fn(px, by, bw, bh, tap_panel, IP_GO, HP_A); hit_fn(px + bw + 16, by, bw, bh, tap_panel, IP_STOP, HP_A);
         rrect(px, by, bw, bh, 36, on0 ? U_SEL : U_CARD2);
         text_center(px + bw / 2, by + 18, F_ROW, qstopped || qpaused ? L("Continuar", "Continue") : L("Pausar", "Pause"), U_TEXT);
         rrect(px + bw + 16, by, bw, bh, 36, on1 ? U_BAD : U_CARD2);
@@ -2045,6 +2132,7 @@ static void ess_build(void) {
     for (int k = 0; k < (int)(sizeof ESS_KEYS / sizeof *ESS_KEYS); k++) for (int i = 0; i < gs_nall; i++) if (!strcmp(gs_all[i]->key, ESS_KEYS[k])) { ess_rows[ness++] = gs_all[i]; break; }
 }
 static int pre_focus;   // the preset shown selected while the preset row has the focus
+static void tap_preset(int p) { gs_sel = 0; pre_focus = p; }
 static void scr_gameset_ess(const game_t *g) {
     ess_build();
     int n = 1 + ness + 1;   // the presets, the options, Advanced
@@ -2061,6 +2149,7 @@ static void scr_gameset_ess(const game_t *g) {
     if (gs_sel != 0) pre_focus = cur < 3 ? cur : 0;
     for (int p = 0; p < 3; p++) {
         int cx = x + p * (cw + 24), foc = gs_sel == 0 && pre_focus == p, act = cur == p;
+        hit_fn(cx, cy, cw, ch, tap_preset, p, HP_A);
         rrect(cx, cy, cw, ch, 22, foc ? U_SEL : U_CARD);
         if (act) rframe(cx, cy, cw, ch, 22, 3, U_OK);
         SDL_Color ic = p == 0 ? U_ACC : p == 1 ? U_WARN : U_OK;
@@ -2079,6 +2168,7 @@ static void scr_gameset_ess(const game_t *g) {
     for (int i = top; i < ness + 1 && i < top + vis; i++) {
         int ry = ry0 + (i - top) * rh, on = gs_sel == i + 1;
         rrect(x, ry, w, rh - 10, 16, on ? U_SEL : U_CARD);
+        hit_sel(x, ry, w, rh - 10, &gs_sel, i + 1, i == ness ? HP_A : HP_RIGHT, i == ness ? 0 : HF_LR);
         if (i == ness) {   // Advanced
             text(x + 30, ry + 12, F_ROW, L("Avançado", "Advanced"), U_TEXT, 0);
             text_right(x + w - 40, ry + 14, F_SMALL, L("Todas as opções, por categoria  ›", "Every option, by category  ›"), U_DIM);
@@ -2124,6 +2214,7 @@ static void gameset_ess_handle(void) {
     int dir = edge_right() || press_a() ? 1 : edge_left() ? -1 : 0;
     if (dir) opt_cycle(o, dir);
 }
+static void tap_gscat(int c) { if (gs_cat != c) { gs_cat = c; gs_filter(); gs_sel = 0; cache_clear(); } }
 static void scr_gameset(void) {
     game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
     fill(0, 0, DW, DH, U_BG);
@@ -2140,6 +2231,7 @@ static void scr_gameset(void) {
             char nm[80]; int k = gc_count(c);
             if (c == GC_GAME) snprintf(nm, sizeof nm, "%s (%d)", gc_name(c), k); else snprintf(nm, sizeof nm, "%s", gc_name(c));
             int tw = text_w(F_SMALL, nm) + 36;
+            hit_fn(tx, ty - 8, tw, 56, tap_gscat, c, 0);
             if (c == gs_cat) { rrect(tx, ty, tw, 40, 20, U_SEL); text(tx + 18, ty + 6, F_SMALL, nm, U_TEXT, 0); }
             else text(tx + 18, ty + 6, F_SMALL, nm, c == GC_GAME && k ? U_WARN : U_DIM, 0);
             tx += tw + 8;
@@ -2158,6 +2250,7 @@ static void scr_gameset(void) {
         if (i > 0 && (!strcmp(o->key, "DM_VK_PSO_ASYNC") || !strcmp(o->key, "DM_VK_TEX_SOFT") || !strcmp(o->key, "VKDRIVER") || !strcmp(o->key, "DM_PAD_MAP") || !strcmp(o->key, "DM_MOTION")
                       || (gs_is_dyn(o) && !gs_is_dyn(gs_rows[i - 1])))) fill(x, ry - 4, w, 1, U_LINE);   // the tab's groups: frame rate / graphics / memory, picture / system, rumble / motion / buttons
         rrect(x, ry + 2, w, rh - 10, 16, on ? U_SEL : U_CARD);
+        hit_sel(x, ry + 2, w, rh - 10, &gs_sel, i, HP_RIGHT, HF_LR);   // a tap: the next value; the row's ends: ‹ ›
         if (gs_is_dyn(o) && strcmp(o->key, "DM_FPS_TARGET")) rrect(x + 10, ry + 20, 6, rh - 46, 3, U_WARN);   // this game's own option (its profile)
         text(x + 30, ry + 16, F_ROW, ui_lang ? o->en : o->pt, U_TEXT, w / 2);
         int ci = opt_index(o); char lb[200] = "", v[600];
@@ -2265,6 +2358,7 @@ static void scr_saves(void) {
     // left: copy now, the automatic copies switch, where they are
     int lx = 70, lw = 620, y = 150;
     rrect(lx, y, lw, 130, 22, saves_sel == 0 ? U_SEL : U_CARD);
+    hit_sel(lx, y, lw, 130, &saves_sel, 0, HP_A, 0); hit_sel(lx, y + 150, lw, 130, &saves_sel, 1, HP_A, 0);
     circle(lx + 60, y + 65, 28, U_OK); fill(lx + 47, y + 62, 26, 6, U_BG); fill(lx + 57, y + 52, 6, 26, U_BG);
     text(lx + 110, y + 26, F_ROW, L("Fazer cópia agora", "Make a copy now"), U_TEXT, lw - 140);
     text(lx + 110, y + 72, F_SMALL, L("Guarda o save como está agora", "Keeps the save as it is now"), saves_sel == 0 ? U_TEXT : U_DIM, lw - 140);
@@ -2285,6 +2379,7 @@ static void scr_saves(void) {
     int vis = 7, first = saves_sel - 2 - vis + 1; if (first < 0) first = 0;
     for (int i = first; i < nbk && i < first + vis; i++) {
         int ry = y + 40 + (i - first) * rh, on = saves_sel == i + 2;
+        hit_sel(x, ry, w, rh - 12, &saves_sel, i + 2, HP_A, HF_TAP2);   // restoring is asked first anyway; a tap picks, a second one asks
         rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
         int yy, mo, dd, hh, mi, ss; char d[120];
         if (sscanf(bk_name[i], "%d-%d-%d_%d-%d-%d", &yy, &mo, &dd, &hh, &mi, &ss) == 6) snprintf(d, sizeof d, "%02d/%02d/%04d  ·  %02d:%02d", dd, mo, yy, hh, mi);
@@ -2352,6 +2447,7 @@ static void scr_dest(void) {
     int x = 70, y = 190, w = DW - 140, rh = 104;
     for (int i = 0; i < ndu; i++) {
         int ry = y + i * rh, on = i == dest_ui_sel;
+        hit_sel(x, ry, w, rh - 14, &dest_ui_sel, i, HP_A, 0);
         rrect(x, ry, w, rh - 14, 20, on ? U_SEL : U_CARD);
         text(x + 34, ry + 12, F_ROW, du_label[i], U_TEXT, w - 80);
         if (du_path[i][0]) text(x + 34, ry + 52, F_SMALL, du_path[i], U_DIM, w - 80);
@@ -2679,7 +2775,59 @@ static struct {
     int st, quiet; pid_t pid; int fd; char buf[131072]; size_t len;
     char tag[40], app_url[500], tools_url[500], part[1400], err[200];
     long long app_size, tools_size, got;
+    char notes[8000];   // the release's text (its "body"), as lines to show: notes_draw
 } upd = {.fd = -1};
+// ---------- What's new: the release's notes in a small window over the screen when a new version is found (at the start, or A on Settings' row).
+// A downloads it (as Settings' row does, without asking again), B closes the window; up / down (or a drag) scroll a long text
+static int notes_on, notes_top, notes_more;
+static void notes_body(const char *buf) {   // the JSON string "body": unescaped, its Markdown made plain (headings marked with \x01, items with •)
+    upd.notes[0] = 0;
+    const char *q = strstr(buf, "\"body\""); if (!q) return;
+    q += 6; while (*q == ' ' || *q == ':') q++;
+    if (*q != '"') return;
+    q++;
+    char raw[8000]; size_t n = 0;
+    while (*q && *q != '"' && n + 8 < sizeof raw) {
+        if (*q != '\\') { raw[n++] = *q++; continue; }
+        q++;
+        switch (*q) {
+            case 'n': raw[n++] = '\n'; q++; break;
+            case 't': raw[n++] = ' '; q++; break;
+            case 'r': q++; break;
+            case 'u': {
+                unsigned u = 0; if (sscanf(q + 1, "%4x", &u) != 1) { q++; break; }
+                q += 5;
+                if (u >= 0xd800 && u < 0xdc00 && q[0] == '\\' && q[1] == 'u') { unsigned lo = 0; if (sscanf(q + 2, "%4x", &lo) == 1) { u = 0x10000 + ((u - 0xd800) << 10) + (lo - 0xdc00); q += 6; } }
+                if (u < 0x80) raw[n++] = (char)u;
+                else if (u < 0x800) { raw[n++] = (char)(0xc0 | u >> 6); raw[n++] = (char)(0x80 | (u & 63)); }
+                else if (u < 0x10000) { raw[n++] = (char)(0xe0 | u >> 12); raw[n++] = (char)(0x80 | (u >> 6 & 63)); raw[n++] = (char)(0x80 | (u & 63)); }
+                else { raw[n++] = (char)(0xf0 | u >> 18); raw[n++] = (char)(0x80 | (u >> 12 & 63)); raw[n++] = (char)(0x80 | (u >> 6 & 63)); raw[n++] = (char)(0x80 | (u & 63)); }
+                break;
+            }
+            default: raw[n++] = *q++; break;   // \" \\ \/
+        }
+    }
+    raw[n] = 0;
+    size_t o = 0; int blank = 1;
+    for (char *sv = NULL, *ln = strtok_r(raw, "\n", &sv); ln; ln = strtok_r(NULL, "\n", &sv)) {
+        while (*ln == ' ') ln++;
+        char t[1200]; size_t k = 0; int head = 0;
+        if (*ln == '#') { while (*ln == '#') ln++; while (*ln == ' ') ln++; head = 1; }
+        else if ((ln[0] == '-' || ln[0] == '*') && ln[1] == ' ') { k += (size_t)snprintf(t, sizeof t, "•  "); ln += 2; }
+        for (const char *c = ln; *c && k + 4 < sizeof t; c++) {
+            if ((c[0] == '*' && c[1] == '*') || (c[0] == '_' && c[1] == '_')) { c++; continue; }
+            if (*c == '`') continue;
+            if (*c == '[') { const char *e = strstr(c, "]("); const char *z = e ? strchr(e, ')') : NULL; if (e && z) { k += (size_t)snprintf(t + k, sizeof t - k, "%.*s", (int)(e - c - 1), c + 1); c = z; continue; } }
+            t[k++] = *c;
+        }
+        t[k] = 0;
+        if (!k) { if (!blank && o + 2 < sizeof upd.notes) { upd.notes[o++] = '\n'; blank = 1; } continue; }
+        o += (size_t)snprintf(upd.notes + o, sizeof upd.notes - o, "%s%s\n", head ? "\x01" : "", t); blank = 0;
+        if (o >= sizeof upd.notes - 1) break;
+    }
+    while (o && upd.notes[o - 1] == '\n') upd.notes[--o] = 0;
+}
+static void notes_open(void) { notes_on = 1; notes_top = 0; cache_clear(); }
 static char **g_argv;
 static int ver_num(const char *v) { int a = 0, b = 0, c = 0; if (*v == 'v' || *v == 'V') v++; sscanf(v, "%d.%d.%d", &a, &b, &c); return a * 1000000 + b * 1000 + c; }
 static int upd_spawn(const char *sh, const char *a1, const char *a2) {
@@ -2723,6 +2871,7 @@ static void upd_parse(void) {
     upd.buf[upd.len] = 0;
     upd.app_url[0] = upd.tools_url[0] = 0; upd.app_size = upd.tools_size = 0;
     if (!js_str(upd.buf, NULL, "tag_name", upd.tag, sizeof upd.tag)) { upd.st = UP_ERR; snprintf(upd.err, sizeof upd.err, "%s", L("resposta inesperada do GitHub", "unexpected answer from GitHub")); return; }
+    notes_body(upd.buf);
     // the assets: each one's "size" comes before its "browser_download_url"
     const char *a = strstr(upd.buf, "\"assets\""), *prev = a;
     for (const char *u = a ? strstr(a, "\"browser_download_url\"") : NULL; u; prev = u, u = strstr(u + 1, "\"browser_download_url\"")) {
@@ -2739,7 +2888,7 @@ static void upd_parse(void) {
     if (ver_num(upd.tag) > ver_num(NXB_VERSION)) upd.st = UP_AVAIL;
     else if (upd.tools_url[0] && strcmp(tt, upd.tag) && getenv("APPIMAGE")) upd.st = UP_TOOLS;   // a checkout keeps its own tools (git)
     else upd.st = UP_LATEST;
-    if (upd.st == UP_AVAIL && upd.quiet) { char s[160]; snprintf(s, sizeof s, "%s %s %s", L("Nova versão", "New version"), upd.tag, L("em Configurações › Sistema", "in Settings › System")); say(s); }
+    if (upd.st == UP_AVAIL && upd.quiet) notes_open();   // what's new, in a window: A updates, B closes
     if (upd.st == UP_TOOLS && upd.quiet) tools_offer();   // the app was updated but not its build tools: ask, as the start does without a connection
 }
 static void upd_tools(void);
@@ -2837,9 +2986,11 @@ static void upd_action(void) {
     switch (upd.st) {
         case UP_CHECK: case UP_DL: break;
         case UP_AVAIL:
+            if (!notes_on) { notes_open(); break; }   // what's new first; its A comes back here
+            notes_on = 0;
             if (!getenv("APPIMAGE")) { char s[200]; snprintf(s, sizeof s, "%s %s %s", L("Instalação de desenvolvimento: atualize pelo git (", "Development install: update with git ("), upd.tag, ")"); say(s); break; }
             if (!upd.app_url[0]) { say_err(L("A versão nova não tem o AppImage", "The new version has no AppImage")); break; }
-            { static char q[200]; snprintf(q, sizeof q, "%s %s (%lld MB)?", L("Baixar o Peanuts", "Download Peanuts"), upd.tag, (upd.app_size + (1 << 20) - 1) >> 20); ask(q, upd_download); }
+            upd_download();   // the window asked already
             break;
         case UP_TOOLS: { static char q[200];
             if (upd_tools_inside()) snprintf(q, sizeof q, "%s %s?", L("Instalar as ferramentas de build", "Install the build tools"), upd.tag);
@@ -2978,9 +3129,11 @@ static void set_row(int i, const char **plab, const char **pval, char *v, size_t
     *plab = lab; *pval = val; *pvc = vc;
 }
 // the sections, on the left (LT / RT; the hints at the foot say so)
+static void tap_cat(int c) { if (set_cat != c) { set_cat = c; set_sel = 0; cache_clear(); } }
 static void set_cats(int lx, int ly, int lw) {
     for (int c = 0; c < SC_N; c++) {   // the selected one on banana yellow, each with its icon
         int y = ly + c * 76, on = c == set_cat;
+        hit_fn(lx, y, lw, 64, tap_cat, c, 0);
         if (on && ui_style) rrect(lx, y, lw, 64, 32, U_BANANA);
         else if (on) { rrect(lx, y, lw, 64, 18, U_SELFILL); fill(lx, y + 16, 5, 32, U_ACC); }
         SDL_Color ic = on ? (ui_style ? U_ONBAN : U_TEXT) : U_DIM;
@@ -3009,6 +3162,7 @@ static void scr_settings(void) {
         int i = SC_ITEMS[set_cat][k];
         int ry = y + (k - top) * rh, on = k == set_sel;
         rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
+        hit_sel(x, ry, w, rh - 12, &set_sel, k, HP_A, HF_LR);   // the row; its ends are ‹ and ›
         const char *lab, *val; char v[1300]; SDL_Color vc; set_row(i, &lab, &val, v, sizeof v, &vc);
         int vw = text_w(F_SMALL, val); if (vw > w / 2) vw = w / 2;
         text(x + 30, ry + 14, F_ROW, lab, i == S_QUIT ? U_BAD : U_TEXT, w - vw - 120);
@@ -3110,6 +3264,7 @@ static void scr_settings_new(void) {
     for (int k = top; k < n && k < top + vis; k++) {
         int i = SC_ITEMS[set_cat][k], ry = y + (k - top) * rh, on = k == set_sel, ch = rh - 8;
         rrect(x, ry, w, ch, 16, on ? U_SEL : U_CARD);
+        hit_sel(x, ry, w, ch, &set_sel, k, HP_A, HF_LR);
         set_row(i, &lab, &val, v, sizeof v, &vc);
         int vmax = w * 2 / 5;
         if (set_is_path(i)) ell_mid(F_SMALL, val, vmax, vb, sizeof vb); else ell_end(F_SMALL, val, vmax, vb, sizeof vb);
@@ -3269,6 +3424,7 @@ static void wiz_card(const char *title, const char *sub) {
 }
 static void wiz_option(int i, const char *label, const char *detail, int good) {
     int x = WX, y = 380 + i * 110, w = WW, on = i == wiz_sel;
+    hit_sel(x, y, w, 96, &wiz_sel, i, HP_A, 0);
     rrect(x, y, w, 96, 22, on ? U_SEL : U_CARD2);
     text(x + 34, y + 14, F_ROW, label, U_TEXT, w - 140);
     if (detail && detail[0]) text(x + 34, y + 56, F_SMALL, detail, good ? U_OK : U_DIM, w - 140);
@@ -3372,18 +3528,69 @@ static void wizard_handle(void) {
 }
 
 // ------------------------------------------------------------------ the frame and the input
+static void notes_draw(void) {
+    ui_blend(1);
+    fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 170});
+    int w = 1060, h = 760, x = (DW - w) / 2, y = (DH - h) / 2;
+    hit_modal(); hit_pad(0, 0, DW, DH, HP_B); hit_pad(x, y, w, h, 0);
+    rrect(x, y, w, h, 30, U_CARD);
+    chip(x + 50, y + 40, L("NOVA VERSÃO", "NEW VERSION"), U_ACC, (SDL_Color){12, 16, 24, 255});
+    char t[200]; snprintf(t, sizeof t, "Peanuts Native %s", upd.tag);
+    textt(x + 50, y + 86, F_BIG, t, U_TEXT, w - 100);
+    char sub[200];
+    if (upd.app_size > 0) snprintf(sub, sizeof sub, "%s %s  ·  %lld MB", L("Você tem a", "You have"), NXB_VERSION, (upd.app_size + (1 << 20) - 1) >> 20);
+    else snprintf(sub, sizeof sub, "%s %s", L("Você tem a", "You have"), NXB_VERSION);
+    textt(x + 50, y + 86 + lh(F_BIG) + 4, F_SMALL, sub, U_DIM, w - 100);
+    int by = y + h - 40 - 76, top = y + 86 + lh(F_BIG) + lh(F_SMALL) + 30, bot = by - 24;
+    fill(x + 50, top - 14, w - 100, 1, U_CARD2);
+    // the notes, from notes_top; what does not fit waits for a scroll
+    const char *nt = upd.notes[0] ? upd.notes : L("Sem notas nesta versão.", "No notes for this version.");
+    int cy = top, idx = 0; notes_more = 0;
+    for (const char *ln = nt; *ln; idx++) {
+        const char *e = strchr(ln, '\n'); size_t len = e ? (size_t)(e - ln) : strlen(ln);
+        char l[1300]; snprintf(l, sizeof l, "%.*s", (int)len, ln); ln += len + (e ? 1 : 0);
+        if (idx < notes_top) continue;
+        int head = l[0] == '\x01', fi = head ? F_ROW : F_SMALL;
+        const char *body = head ? l + 1 : l;
+        if (!body[0]) { cy += lh(F_SMALL) / 2; continue; }
+        if (head && cy > top) cy += lh(F_SMALL) / 2;   // a heading: a little room above it
+        int need = wrap_count(fi, body, w - 100, 8) * lh(fi);
+        if (cy + need > bot) { notes_more = 1; break; }
+        cy += text_wrap(x + 50, cy + font_shift[fi], fi, body, head ? U_TEXT : U_DIM, w - 100, lh(fi), 8) + (head ? 6 : 2);
+    }
+    if (notes_top > 0 || notes_more) text_right(x + w - 50, bot - lh(F_TINY), F_TINY, notes_more ? "↓" : "↑", U_FAINT);
+    // the buttons
+    int bw = (w - 100 - 24) / 2;
+    const char *lb[2] = {getenv("APPIMAGE") ? L("Atualizar", "Update") : L("Como atualizar", "How to update"), L("Agora não", "Not now")};
+    const char *gl[2] = {"A", "B"};
+    for (int i = 0; i < 2; i++) {
+        int bx = x + 50 + i * (bw + 24);
+        rrect(bx, by, bw, 76, 38, i ? U_CARD2 : (ui_style ? U_BANANA : U_SEL));
+        hit_pad(bx, by, bw, 76, i ? HP_B : HP_A);
+        int gx = bx + bw / 2 - (text_w(F_ROW, lb[i]) + 50) / 2; gx += glyph(gx, by + 38, gl[i]) + 14;
+        textt(gx, text_mid(by, 76, F_ROW), F_ROW, lb[i], i == 0 && ui_style ? U_ONBAN : U_TEXT, 0);
+    }
+}
+static void notes_handle(void) {
+    if (edge_down() && notes_more) notes_top++;
+    if (edge_up() && notes_top > 0) notes_top--;
+    if (press_b()) { notes_on = 0; cache_clear(); return; }
+    if (press_a()) upd_action();   // UP_AVAIL with the window open: the download (or, from git, how to update)
+}
 static void confirm_draw(void) {
     ui_blend(1);
     fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 170});
     int w = 1100, nl = wrap_count(F_ROW, confirm_text, w - 100, 3), th = nl * lh(F_ROW);
     int bh = confirm_n == 3 ? (lh(F_ROW) + 22 > 72 ? lh(F_ROW) + 22 : 72) : 84;
     int h = 50 + th + 40 + (confirm_n == 3 ? 3 * bh + 2 * 14 : bh) + 46, x = (DW - w) / 2, y = (DH - h) / 2;
+    hit_modal(); hit_pad(0, 0, DW, DH, HP_B); hit_pad(x, y, w, h, 0);   // a tap outside: No; inside, only the buttons
     rrect(x, y, w, h, 30, U_CARD);
     text_wrap(x + 50, y + 50 + font_shift[F_ROW], F_ROW, confirm_text, U_TEXT, w - 100, lh(F_ROW), 3);
     if (confirm_n == 3) {   // three answers, one under the other: the first two act, the last cancels
         for (int i = 0; i < 3; i++) {
             int by = y + 50 + th + 40 + i * (bh + 14);
             rrect(x + 50, by, w - 100, bh, bh / 2, i == confirm_sel ? (i == 2 ? U_SEL : i == 1 ? U_BAD : U_OK) : U_CARD2);
+            hit_sel(x + 50, by, w - 100, bh, &confirm_sel, i, HP_A, 0);
             char o[200]; ell_end(F_ROW, confirm_lab[i], w - 160, o, sizeof o);
             textt(x + 50 + (w - 100 - text_w(F_ROW, o)) / 2, text_mid(by, bh, F_ROW), F_ROW, o, i == confirm_sel && i < 2 ? U_BG : U_TEXT, 0);
         }
@@ -3393,6 +3600,7 @@ static void confirm_draw(void) {
     for (int i = 0; i < 2; i++) {
         int bx = x + 50 + i * 520, by = y + h - 46 - bh;
         rrect(bx, by, 480, bh, 42, i == confirm_sel ? (i ? U_SEL : U_BAD) : U_CARD2);
+        hit_sel(bx, by, 480, bh, &confirm_sel, i, HP_A, 0);
         textt(bx + (480 - text_w(F_ROW, o[i])) / 2, text_mid(by, bh, F_ROW), F_ROW, o[i], U_TEXT, 0);
     }
 }
@@ -3444,6 +3652,8 @@ static void pk_up(void) {
     scan_pick();
     for (int i = 0; i < nent; i++) if (!strcmp(ent[i].name, was)) pick_sel = i;   // back on the folder we came from
 }
+static void tap_place(int i) { pk_focus = 0; pk_place = i; }
+static void tap_ent(int i) { pk_focus = 1; pick_sel = i; }
 static void scr_pick(void) {
     if (!pk_npl) pk_places();
     fill(0, 0, DW, DH, U_BG);
@@ -3455,6 +3665,7 @@ static void scr_pick(void) {
     text(sx + 30, sy + 22, F_TINY, L("LOCAIS", "PLACES"), U_FAINT, 0);
     for (int i = 0; i < pk_npl; i++) {
         int y = sy + 60 + i * 74, on = pk_focus == 0 && i == pk_place;
+        hit_fn(sx + 14, y, sw - 28, 64, tap_place, i, HP_A);
         int here = !strncmp(pick_path, pk_pl[i].path, strlen(pk_pl[i].path)) && strcmp(pk_pl[i].path, "/");
         if (on) rrect(sx + 14, y, sw - 28, 64, 16, U_SEL);
         else if (here) rrect(sx + 14, y, sw - 28, 64, 16, U_CARD);
@@ -3472,6 +3683,7 @@ static void scr_pick(void) {
     if (!nent) text(lx + 26, top_y + 20, F_SMALL, L("Pasta vazia", "Empty folder"), U_FAINT, 0);
     for (int i = pick_top; i < nent && i < pick_top + vis; i++) {
         int y = top_y + (i - pick_top) * rh, on = pk_focus == 1 && i == pick_sel;
+        hit_fn(lx, y, lw, rh - 10, tap_ent, i, HP_A);   // a folder opens, a file is picked
         entry_t *e = &ent[i];
         if (e->kind == 2) {   // "use this folder": a button
             rrect(lx, y, lw, rh - 10, 16, U_BANANA); if (on) rframe(lx - 4, y - 4, lw + 8, rh - 2, 20, 3, U_TEXT);
@@ -4134,6 +4346,7 @@ static void scr_mods(void) {
     int x = 70, y0 = 150, w = DW - 140, rh = 78, vis = (DH - 200 - y0) / rh, top = mc_sel - vis + 2; if (top < 0) top = 0;
     for (int i = top, k = 0; i < narow && k < vis; i++, k++) {
         arow_t *r = &arow[i]; int y = y0 + k * rh, on = i == mc_sel;
+        if (ok[i]) hit_sel(x, y, w, rh - 10, &mc_sel, i, HP_A, 0);
         if (r->type == RW_HEAD) { text(x + 6, y + 30, F_SMALL, r->lab, U_ACC, w); continue; }
         rrect(x, y, w, rh - 10, 16, on ? U_SEL : U_CARD);
         text(x + 30, y + 16, F_ROW, r->lab, r->vc.r == U_BAD.r && r->vc.g == U_BAD.g && r->type == RW_ACT && !strcmp(r->val, L("Remover", "Remove")) ? U_TEXT : U_TEXT, w / 2 + 200);
@@ -4160,6 +4373,7 @@ static void mods_handle(void) {
     if (press_x()) { mc_up(&arow[mc_sel]); if (mc_sel > 0 && arow[mc_sel].act == AC_MOD_TOGGLE && arow[mc_sel - 1].act == AC_MOD_TOGGLE) mc_sel--; cache_clear(); }
 }
 // ---------- the "Peanuts Linux" interface (ui-refresh): its header, library views and game page; the dispatchers pick by Settings › App › Interface
+static void tap_tab(int i) { if (scr != i) go(i); }
 static void r_header(int section) {
     vgrad(0, 0, DW, 120, U_HEAD, alpha(U_BG, 0));
     text(70, 30, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
@@ -4170,6 +4384,7 @@ static void r_header(int section) {
         int w = text_w(F_ROW, tabs[i]) + 84;
         SDL_Color tc = i == section ? U_TEXT : U_DIM;
         if (i == section) rrect(x, 30, w, 46, 23, U_SEL);
+        hit_fn(x, 20, w, 66, tap_tab, i, 0);
         tab_icon(i, x + 38, 53, tc);
         text(x + 60, 36, F_ROW, tabs[i], tc, 0);
         x += w + 14;
@@ -4216,6 +4431,7 @@ static void lib_carousel(void) {
         int sz = d ? small : big;
         int cx = DW / 2 + (d == 0 ? 0 : (d > 0 ? 1 : -1) * (big / 2 + gap + small / 2 + (abs(d) - 1) * (small + gap)));
         int x = cx - sz / 2, y = cy - sz / 2;
+        hit_sel(x, y, sz, sz, &lib_sel, i, HP_A, HF_TAP2);   // a cover beside: it comes to the middle; the one in the middle: Play
         if (i == ngames) { add_tile(x, y, sz, sz, d == 0); continue; }
         if (d == 0) { rrect(x - 10, y - 10, sz + 20, sz + 20, 26, U_ACC); }
         draw_cover(games[i].tid, games[i].dir, games[i].name, x, y, sz, sz, d ? 150 : 255);
@@ -4250,6 +4466,7 @@ static void lib_grid(void) {
     for (int i = top * cols; i < n && i < (top + rows_vis) * cols; i++) {
         int c = i % cols, r = i / cols - top, x = x0 + c * (sz + gx), y = y0 + r * (sz + gy);
         int on = i == lib_sel;
+        hit_sel(x, y, sz, sz + 70, &lib_sel, i, HP_A, HF_TAP2);
         if (i == ngames) { add_tile(x, y, sz, sz, on); continue; }
         if (on) rrect(x - 8, y - 8, sz + 16, sz + 16, 22, U_ACC);
         draw_cover(games[i].tid, games[i].dir, games[i].name, x, y, sz, sz, 255);
@@ -4270,6 +4487,7 @@ static void lib_list(void) {
     for (int i = top; i < n && i < top + vis; i++) {
         int ry = y + (i - top) * rh, on = i == lib_sel;
         rrect(x, ry, w, rh - 12, 18, on ? U_SEL : U_CARD);
+        hit_sel(x, ry, w, rh - 12, &lib_sel, i, HP_A, HF_TAP2);
         if (i == ngames) {
             circle(x + 56, ry + 50, 30, U_CARD2); fill(x + 42, ry + 47, 28, 6, U_TEXT); fill(x + 53, ry + 36, 6, 28, U_TEXT);
             text(x + 120, ry + 30, F_ROW, L("Instalar jogos", "Install games"), U_TEXT, 0); continue;
@@ -4290,6 +4508,7 @@ static void lib_list(void) {
     // the selected game: cover, state and why, play time, last played, frame rate, size
     int px = x + w + 40, pw = DW - px - 70, py = y - 10, ph = DH - py - 112;
     rrect(px, py, pw, ph, 24, U_CARD);
+    hit_pad(px, py, pw, ph, lib_sel < ngames ? HP_X : HP_A);   // the panel: the game's page (or Install games)
     if (lib_sel < ngames) {
         game_t *g = &games[lib_sel];
         int cs = 260;
@@ -4388,6 +4607,7 @@ static void r_scr_game(void) {
     int ax = 720, ay = 120, aw = DW - ax - 90;
     {
         int on = game_sel == GA_PLAY && !more_open, h = 170;
+        hit_sel(ax, ay, aw, h, &game_sel, GA_PLAY, HP_A, 0);
         rrect(ax, ay, aw, h, 28, on ? (SDL_Color){46, 150, 98, 255} : (SDL_Color){28, 70, 52, 240});
         if (on) rframe(ax - 4, ay - 4, aw + 8, h + 8, 32, 3, U_OK);
         int ix = ax + 70, iy = ay + h / 2;   // the play triangle
@@ -4406,6 +4626,7 @@ static void r_scr_game(void) {
         int warn_more = g->dir[0] && (stale_bits(g->dir) & (ST_CODE | ST_SHADERS | ST_HOST_MUST));
         for (int k = GA_SET; k < GA_N; k++) {
             int x = ax + (k - 1) * (tw + gap), on = game_sel == k && !more_open;
+            hit_sel(x, ry, tw, th, &game_sel, k, HP_A, 0);
             rrect(x, ry, tw, th, 22, on ? U_SEL : alpha(U_CARD, 235));
             act_icon(k, x + tw / 2, ry + 56, on ? U_TEXT : U_DIM);
             text_center(x + tw / 2, ry + 96, F_SMALL, lab[k], on ? U_TEXT : U_DIM);
@@ -4434,6 +4655,7 @@ static void r_scr_game(void) {
     if (more_open) {   // More: a small menu over the page
         int mw = 620, mh = 3 * 92 + 120, mx = (DW - mw) / 2, my = (DH - mh) / 2;
         fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 140});
+        hit_modal(); hit_pad(0, 0, DW, DH, HP_B); hit_pad(mx, my, mw, mh, 0);
         rrect(mx, my, mw, mh, 28, alpha(U_CARD2, 252));
         text(mx + 40, my + 30, F_ROW, L("Mais", "More"), U_TEXT, 0);
         SDL_Color uc; const char *ul = r_more_update_label(g, &uc);
@@ -4441,6 +4663,7 @@ static void r_scr_game(void) {
         SDL_Color ic[3] = {U_TEXT, uc, U_BAD};
         for (int i = 0; i < 3; i++) {
             int y = my + 90 + i * 92, on = i == more_sel;
+            hit_sel(mx + 24, y, mw - 48, 80, &more_sel, i, HP_A, 0);
             rrect(mx + 24, y, mw - 48, 80, 18, on ? U_SEL : U_CARD);
             text(mx + 56, y + 22, F_ROW, it[i], on ? U_TEXT : ic[i], mw - 112);
         }
@@ -4513,6 +4736,7 @@ static void err_plain(const char *e, const char **what, const char **help) {
 static void fail_draw(void) {
     int w = 1100, h = 470, x = (DW - w) / 2, y = (DH - h) / 2;
     fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 160});
+    hit_modal(); hit_pad(0, 0, DW, DH, HP_B); hit_pad(x, y, w, h, 0);
     rrect(x, y, w, h, 30, U_CARD);
     circle(x + 86, y + 86, 34, U_BAD); text_center(x + 86, y + 62, F_BIG, "!", U_BG);
     char t[400]; snprintf(t, sizeof t, "%s %s", L("O build parou:", "The build stopped:"), fail_name[0] ? fail_name : fail_app);
@@ -4523,6 +4747,7 @@ static void fail_draw(void) {
     text(x + 150, y + 270, F_TINY, fail_err, U_FAINT, w - 190);
     int bw = (w - 60 * 2 - 24) / 2, by = y + h - 120;
     rrect(x + 60, by, bw, 80, 40, ui_style ? U_BANANA : U_SEL);
+    hit_pad(x + 60, by, bw, 80, HP_A); hit_pad(x + 60 + bw + 24, by, bw, 80, HP_X);
     int gx = x + 60 + bw / 2 - (text_w(F_ROW, L("Tentar de novo", "Try again")) + 50) / 2; gx += glyph(gx, by + 40, "A") + 14;
     text(gx, by + 22, F_ROW, L("Tentar de novo", "Try again"), ui_style ? U_ONBAN : U_TEXT, 0);
     rrect(x + 60 + bw + 24, by, bw, 80, 40, U_CARD2);
@@ -4692,6 +4917,7 @@ static void a_builds_handle(void) {
     }
 }
 static void ui_render(void) {
+    hit_clear();
     if (ui_blank) { sdl.SetRenderDrawColor(ren, 0, 0, 0, 255); sdl.RenderClear(ren); sdl.RenderPresent(ren); return; }   // blanked while installing
     ui_blend(1);
     if (dest_active) screen_dest();
@@ -4711,7 +4937,8 @@ static void ui_render(void) {
             case SCR_MODS: scr_mods(); break;
         }
         if (job.pid > 0 && scr != SCR_GAME && scr != SCR_SAVES) job_card();
-        if (fail_open && !confirm_on) fail_draw();
+        if (fail_open && !confirm_on && !notes_on) fail_draw();
+        if (notes_on && !confirm_on) notes_draw();
         if (confirm_on) confirm_draw();
         toast();
     }
@@ -4720,6 +4947,7 @@ static void ui_render(void) {
 static void ui_handle(void) {
     job_pump();
     if (confirm_on) { confirm_handle(); return; }
+    if (notes_on) { notes_handle(); return; }
     if (fail_open && scr != SCR_LOG && !pick_active && !dest_active) { fail_handle(); return; }
     if (!ui_style && scr < SCR_TOPS) {   // Peanuts Linux: the three sections, L / R
         if (press_lb()) { go((scr + SCR_TOPS - 1) % SCR_TOPS); return; }

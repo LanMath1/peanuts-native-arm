@@ -1832,10 +1832,10 @@ index 00000000..862393cf
 +void front_save_failed(int err) { LOG("front: save failed (errno %d), the commit is refused and the previous save stays", err); }
 diff --git a/dm/host/plat/front_x11.c b/dm/host/plat/front_x11.c
 new file mode 100644
-index 00000000..55e74aeb
+index 00000000..fb72cd08
 --- /dev/null
 +++ b/dm/host/plat/front_x11.c
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,263 @@
 +// The Linux window: X11 through libX11 loaded with dlopen (no X11 headers on the device). The window is the
 +// ANativeWindow the Vulkan replay presents to: vka_present.c creates a VK_KHR_xlib_surface from its dpy/window
 +// when it sees one (see the PLAT_LINUX branch there). Keyboard: arrows / WASD move, Space = A, K = B,
@@ -1994,8 +1994,9 @@ index 00000000..55e74aeb
 +    Window win = x.XCreateSimpleWindow(dpy, root, 0, 0, (unsigned)w, (unsigned)h, 1, 0, 0);
 +    if (!win) { LOG("[RED] x11: XCreateSimpleWindow failed"); return 0; }
 +    x.XStoreName(dpy, win, title ? title : "nxhost");
-+    // KeyPressMask | KeyReleaseMask | StructureNotifyMask (DestroyNotify)
-+    x.XSelectInput(dpy, win, (1L << 0) | (1L << 1) | (1L << 17));
++    // KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask (DestroyNotify): the pointer is the
++    // touchscreen too (gamescope gives a touch to an X window as the pointer's left button), for the in-game menu (menu_touch)
++    x.XSelectInput(dpy, win, (1L << 0) | (1L << 1) | (1L << 2) | (1L << 3) | (1L << 6) | (1L << 17));
 +    x.XMapWindow(dpy, win);
 +    x.XFlush(dpy);
 +    g_anw = (struct anw){dpy, win, w, h, 0};
@@ -2003,6 +2004,8 @@ index 00000000..55e74aeb
 +    return 1;
 +}
 +
++int menu_touch(int ev, int x, int y);   // menu_linux.c
++struct xbutton { int type; unsigned long serial; int send_event; void *display; unsigned long window, root, subwindow, time; int x, y, x_root, y_root; unsigned state, button; int same_screen; };
 +void front_x11_pump(void) {
 +    if (!g_anw.dpy || g_anw.closed) return;
 +    char ev[256];
@@ -2010,6 +2013,12 @@ index 00000000..55e74aeb
 +        x.XNextEvent(g_anw.dpy, ev);
 +        int type = ((int *)ev)[0];
 +        if (type == 2 || type == 3) key_event((const struct xkey *)ev, type == 2);   // KeyPress / KeyRelease
++        else if (type == 4 || type == 5) {   // ButtonPress / ButtonRelease: the left button (a touch) and the wheel (4 up, 5 down)
++            const struct xbutton *b = (const struct xbutton *)ev;
++            if (b->button == 1) menu_touch(type == 4 ? 0 : 2, b->x, b->y);
++            else if ((b->button == 4 || b->button == 5) && type == 4) menu_touch(b->button == 4 ? 3 : 4, b->x, b->y);
++        }
++        else if (type == 6) { const struct xbutton *b = (const struct xbutton *)ev; menu_touch(1, b->x, b->y); }   // MotionNotify (x, y at the same place)
 +        else if (type == 22) {   // ConfigureNotify: the window manager's fullscreen or a resize; the present recreates the swapchain
 +            struct xconfig *c = (struct xconfig *)ev;
 +            if (c->width > 0 && c->height > 0 && (c->width != g_anw.w || c->height != g_anw.h)) {
@@ -2908,10 +2917,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..44c86733
+index 00000000..b7b20955
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
-@@ -0,0 +1,1831 @@
+@@ -0,0 +1,1919 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -3338,8 +3347,13 @@ index 00000000..44c86733
 +}
 +static int g_run_w, g_run_h;   // the window this run started with
 +// a next-start option whose value differs from what this run read
++// The frame rate cap of a game with reviewed FPSLocker rows (Kirby and the Forgotten Land, Luigi's Mansion 3) is set at its start (plat_linux.c fps_env: the
++// rows' memory writes for 60, or the game's own interval): a cap changed while it runs reached only the present limiter, so 60 -> 30 -> 60 left it at 30 until a
++// restart that then lost the choice too (restart_now). There the option applies at the next start, and the menu offers the restart
++static int fps_at_start(void) { return getenv("DM_FPSLOCKER") != NULL; }   // fps_env sets it (empty for Game owned) only for such a profile
++static int row_live(const mopt *o) { return o->live && !(o->key && !strcmp(o->key, "DM_FPS_TARGET") && fps_at_start()); }
 +static int pending(const mopt *o) {
-+    if (o->live) return 0;
++    if (row_live(o)) return 0;
 +    if (o->kind == K_INI) { int w = 0, h = 0; return !strcmp(o->key, "window") && sscanf(g_set.window, "%dx%d", &w, &h) == 2 && (w != g_run_w || h != g_run_h); }
 +    if (o->kind != K_ENV) return 0;
 +    if (o->key[0] == '@') { char a[96], b[96]; grp_value(g_env, g_nenv, o->key + 1, a, sizeof a); grp_value(g_env0, g_nenv0, o->key + 1, b, sizeof b); return strcmp(a, b) != 0; }
@@ -3519,6 +3533,13 @@ index 00000000..44c86733
 +static int g_hud_shown;
 +
 +static void draw_menu(void);
++// Touch (the touchscreen, or a mouse; front_x11.c's pointer events, in the window's pixels, which are the canvas's): what a tap at each place does, as the
++// menu draws it. A tap on a tab opens it; on a row focuses it, and a switch, an action or a cheat acts at once; on a focused row's choice (a chip) picks it;
++// on the focused row's left or right third steps its value; a quick tile acts; outside the panel closes the menu. A drag on the panel moves the focus
++enum { MH_TAB, MH_ROW, MH_CHIP, MH_TILE, MH_DLG, MH_CLOSE, MH_NONE };
++typedef struct { int x, y, w, h, kind, a, b; } mhit_t;
++static mhit_t g_mh[128]; static int g_nmh, g_draw_idx;
++static void mh_add(int x, int y, int w, int h, int kind, int a, int b) { if (g_nmh < (int)(sizeof g_mh / sizeof *g_mh)) g_mh[g_nmh++] = (mhit_t){x, y, w, h, kind, a, b}; }
 +static void draw_dialog(void);
 +static void draw_dialog_scene(void);
 +static void draw_hud(void);
@@ -3565,6 +3586,11 @@ index 00000000..44c86733
 +    char *argv[64]; int ac = 0;
 +    for (char *p = cmd; p < cmd + m && ac < 63; ) { argv[ac++] = p; p += strlen(p) + 1; }
 +    argv[ac] = NULL;
++    // The frame rate as the player chose it (game.env), not what this run's start made of it: plat_linux.c fps_env removes DM_FPS_TARGET for a 60 fps FPSLocker
++    // start and sets the rows' switches, so a restart came back Game owned (Kirby at 30 after a restart from 60). Its switches go, and game.env's values back
++    { static const char *const k[] = {"DM_FPS_TARGET", "DM_FPSLOCKER", "DM_FPSLOCKER_OWNED", "DM_FPSLOCKER_INTERVAL", "DM_FPSLOCKER_PLAN", "DM_FPS_LIMIT",
++                                      "DM_PRESENT_INTERVAL", "DM_FPS_DECOUPLE", "DM_PRESENT_HZ", "DM_VSYNC_HZ"};
++      for (size_t i = 0; i < sizeof k / sizeof *k; i++) { const char *v = kv_get(g_env, g_nenv, k[i]); if (v) setenv(k[i], v, 1); else unsetenv(k[i]); } }
 +    // The new process reads the settings file, not this run's resolved window: DM_X11_W/H/FULLSCREEN are left out
 +    extern char **environ;
 +    size_t ne = 0; while (environ[ne]) ne++;
@@ -3830,7 +3856,8 @@ index 00000000..44c86733
 +        if (val) { setenv("VK_DRIVER_FILES", val, 1); setenv("VK_ICD_FILENAMES", val, 1); } else { unsetenv("VK_DRIVER_FILES"); unsetenv("VK_ICD_FILENAMES"); }
 +    } else {
 +        env_put(o->key, val);
-+        if (!strcmp(o->key, "DM_FPS_TARGET")) {
++        if (!strcmp(o->key, "DM_FPS_TARGET") && fps_at_start()) g_asked = 0;   // at the next start (restart_now passes it on)
++        else if (!strcmp(o->key, "DM_FPS_TARGET")) {
 +            int t = val ? atoi(val) : DM_GAME_FPS_TARGET;
 +            if (val) setenv(o->key, val, 1); else unsetenv(o->key);
 +            dm_fps_target_set(t, "the in-game menu");
@@ -3839,7 +3866,7 @@ index 00000000..44c86733
 +    }
 +    env_save();
 +    g_asked = 0;   // a new change deserves the restart question again
-+    LOG("menu: %s = %s (%s)", o->key, val ? val : "(default)", o->live ? "now" : "next start");
++    LOG("menu: %s = %s (%s)", o->key, val ? val : "(default)", row_live(o) ? "now" : "next start");
 +}
 +static void ini_adjust(const mopt *o, int dir) {
 +    if (!strcmp(o->key, "window")) {
@@ -3974,7 +4001,12 @@ index 00000000..44c86733
 +}
 +static int ini_choices(const mopt *o) { return o->kind == K_INI && o->choices && o->choices != ONOFF && o->choices[0]; }
 +static int expanded(const mopt *o, int w) { return (o->kind == K_ENV || ini_choices(o)) && env_fit(o, w - S(20)); }
-+static const char *help_of(const mopt *o) { const char *h = g_en ? o->help_en : o->help_pt; return h && *h ? h : NULL; }
++static const char *help_of(const mopt *o) {
++    if (o->key && !strcmp(o->key, "DM_FPS_TARGET") && fps_at_start())   // Kirby, Luigi's Mansion 3, ...: their frame rate is set at the start
++        return TR("Neste jogo o limite muda ao reiniciar. Ao fechar o menu, ele pergunta se quer reiniciar agora.",
++                  "In this game the cap changes on a restart. When the menu closes, it asks whether to restart now.");
++    const char *h = g_en ? o->help_en : o->help_pt; return h && *h ? h : NULL;
++}
 +static int row_h(const mopt *o, int w, int focused) {
 +    if (o->kind == K_HEAD) return FS(S(24));
 +    if (o->kind == K_TILES) return FS(S(64));
@@ -3994,6 +4026,7 @@ index 00000000..44c86733
 +        int gap = S(6), tw = (w - 3 * gap) / 4;
 +        for (int k = 0; k < 4; k++) {
 +            int tx = x + k * (tw + gap), on = focused && k == g_tile;
++            mh_add(tx, y, tw, h, MH_TILE, g_draw_idx, k);
 +            col_t bg = on ? C_YELLOW : C_ROW, fg = on ? C_ON_YELLOW : k == 3 ? C_BAD : C_TEXT;
 +            rrect(tx, y, tw, h, S(12), bg);
 +            tile_icon(k, tx + tw / 2, y + h * 40 / 100, S(10), fg, bg);
@@ -4030,13 +4063,14 @@ index 00000000..44c86733
 +    int helpy = y + lh + FS(S(12));
 +    if ((o->kind == K_ENV || ini_choices(o)) && focused && expanded(o, w)) {   // the label, its timing, the choices as chips, the help
 +        text(lx, base, S(14), label, lc, w / 2);
-+        const char *tm = o->live ? TR("na hora", "now") : TR("reinício", "next start");
-+        int tw = text_w(S(11), tm); text(xr - tw, base, S(11), tm, o->live ? C_GREEN : C_TAN, 0); live_dot(xr - tw - S(9), cy, o->live);
++        const char *tm = row_live(o) ? TR("na hora", "now") : TR("reinício", "next start");
++        int tw = text_w(S(11), tm); text(xr - tw, base, S(11), tm, row_live(o) ? C_GREEN : C_TAN, 0); live_dot(xr - tw - S(9), cy, row_live(o));
 +        char lb[200], v[512]; int n = 0; while (choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
 +        int ci = choice_index(o), cx = x + S(10), cwid = (w - S(20) - (n - 1) * S(4)) / n, chy = y + lh, chh = FS(S(26));
 +        for (int i = 0; i < n; i++) {
 +            choice(o, i, lb, sizeof lb, v, sizeof v);
 +            int on = i == (ci < 0 ? 0 : ci), bx = cx + i * (cwid + S(4));
++            mh_add(bx, chy - S(3), cwid, chh + S(6), MH_CHIP, g_draw_idx, i);
 +            rrect(bx, chy, cwid, chh, S(7), on ? C_YELLOW : C_CHIP);
 +            int lw = text_w(S(11), lb); text(bx + (cwid - lw) / 2, chy + chh / 2 + FS(S(4)), S(11), lb, on ? C_ON_YELLOW : C_TEXT, cwid - S(6));
 +        }
@@ -4082,7 +4116,7 @@ index 00000000..44c86733
 +    int maxv = w / 2 - S(40), vw = text_w(S(13), lb); if (vw > maxv) vw = maxv;
 +    int vx = xr - (focused ? S(16) : 0) - vw;
 +    text(vx, base - S(1), S(13), lb, ci > 0 ? C_TEXT : C_QUIET, maxv);
-+    live_dot(vx - (focused ? S(26) : S(10)), cy, o->live);
++    live_dot(vx - (focused ? S(26) : S(10)), cy, row_live(o));
 +    if (focused) { chevron(vx - S(12), cy, S(4), -1, C_TEXT); chevron(xr - S(3), cy, S(4), 1, C_TEXT); }
 +}
 +static int count_pending(void) { int n = 0; for (int t = 0; t < T_N; t++) for (int i = 0; TABS[t][i].kind >= 0; i++) if (pending(&TABS[t][i])) n++; return n; }
@@ -4092,9 +4126,10 @@ index 00000000..44c86733
 +    rect(0, 0, g_cw, g_ch, C_SCRIM);
 +    int pw = S(470); if (pw > g_cw * 70 / 100) pw = g_cw * 70 / 100;
 +    int px = g_cw - pw, pad = S(16);
++    g_nmh = 0; mh_add(0, 0, px, g_ch, MH_CLOSE, 0, 0); mh_add(px, 0, pw, g_ch, MH_NONE, 0, 0);
 +    rect(px, 0, pw, g_ch, C_SHEET);
 +    rect(px, 0, S(1) > 0 ? S(1) : 1, g_ch, C_HAIR);
-+    if (g_pm) { pm_draw(px, pw, pad); if (g_dlg) draw_dialog(); return; }   // the button mapping screen takes the panel
++    if (g_pm) { g_nmh = 0; pm_draw(px, pw, pad); if (g_dlg) draw_dialog(); return; }   // the button mapping screen takes the panel
 +    // header: the game and the frame rate
 +    { char f[32]; snprintf(f, sizeof f, "%.0f fps", g_fps[0]); int fw = text_w(S(12), f);
 +      text(px + pad, S(14) + FS(S(18)), S(17), DM_GAME_NAME, C_TEXT, pw - 2 * pad - fw - S(12));
@@ -4103,6 +4138,7 @@ index 00000000..44c86733
 +    int ty = S(14) + FS(S(30)), th = FS(S(50)), gapx = S(4), tw = (pw - 2 * pad - gapx * (T_N - 1)) / T_N;
 +    for (int i = 0; i < T_N; i++) {
 +        int x = px + pad + i * (tw + gapx), on = i == g_tab;
++        mh_add(x, ty, tw, th, MH_TAB, i, 0);
 +        col_t bg = on ? C_YELLOW : C_ROW, fg = on ? C_ON_YELLOW : C_QUIET;
 +        rrect(x, ty, tw, th, S(10), bg);
 +        tab_icon(i, x + tw / 2, ty + th * 38 / 100, S(8), fg, bg);
@@ -4130,6 +4166,8 @@ index 00000000..44c86733
 +        if (!visible(&rows[i])) continue;
 +        int h = row_h(&rows[i], w, i == g_row);
 +        if (y + h > bottom) break;
++        if (focusable(&rows[i])) mh_add(px + pad, y, w, h, MH_ROW, i, 0);
++        g_draw_idx = i;
 +        draw_row(&rows[i], px + pad, y, w, h, i == g_row);
 +        y += h + gap;
 +    }
@@ -4144,8 +4182,10 @@ index 00000000..44c86733
 +    const mopt *o = &rows[g_row];
 +    const char *hint[] = {"A", o->kind == K_ACT || o->kind == K_TILES ? TR("Escolher", "Select") : TR("Mudar", "Change"), "B", TR("Voltar ao jogo", "Back to the game"), "L", "", "R", TR("Abas", "Tabs"), NULL};
 +    for (int i = 0; hint[i]; i += 2) {
++        int x0 = bx;
 +        bx += glyph(bx, by, hint[i]) + S(5);
 +        if (hint[i + 1][0]) bx += text(bx, by + S(4), S(11), hint[i + 1], C_QUIET, 0) + S(14);
++        if (!strcmp(hint[i], "B")) mh_add(x0 - S(6), by - S(16), bx - x0, S(30), MH_CLOSE, 0, 0);   // Back to the game
 +    }
 +    if (g_dlg) draw_dialog();
 +}
@@ -4154,6 +4194,7 @@ index 00000000..44c86733
 +    if (!g_dlg) return;
 +    int w = S(560), h = S(196); if (w > g_cw - S(40)) w = g_cw - S(40);
 +    int x = (g_cw - w) / 2, y = (g_ch - h) / 2;
++    g_nmh = 0; mh_add(0, 0, g_cw, g_ch, MH_DLG, -1, 0); mh_add(x, y, w, h, MH_NONE, 0, 0);
 +    rect(0, 0, g_cw, g_ch, (col_t){0, 0, 0, 110});
 +    col_t box = C_SHEET; box.a = 255;   // opaque: the rows behind it must not show through
 +    rrect(x, y, w, h, S(18), box);
@@ -4166,6 +4207,7 @@ index 00000000..44c86733
 +    int bw = (w - S(56) - S(12)) / 2, bh = S(42), byy = y + h - S(26) - bh;
 +    for (int i = 0; i < 2; i++) {
 +        int bx = x + S(28) + i * (bw + S(12)), sel = i == g_dlg_sel;
++        mh_add(bx, byy, bw, bh, MH_DLG, i, 0);
 +        rrect(bx, byy, bw, bh, bh / 2, sel ? C_YELLOW : C_CHIP);
 +        int tw = text_w(S(15), lab[i]);
 +        text(bx + (bw - tw) / 2, byy + bh / 2 + S(5), S(15), lab[i], sel ? C_ON_YELLOW : (i == 0 && g_dlg == DLG_QUIT ? C_BAD : C_TEXT), 0);
@@ -4553,6 +4595,61 @@ index 00000000..44c86733
 +    else if (p & DM_BTN_A) { activate(o); if (!g_open) { g_prev = buttons; pthread_mutex_unlock(&g_mu); return 4; } }
 +    g_prev = buttons;
 +    draw_menu(); push_menu();
++    pthread_mutex_unlock(&g_mu);
++    return 1;
++}
++// A tap: the place's action (the hits the last drawing left); 1 when a dialog's answer is to be given after the lock (*left)
++static int touch_tap(int x, int y, int *left) {
++    for (int i = g_nmh - 1; i >= 0; i--) {
++        const mhit_t *h = &g_mh[i];
++        if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
++        switch (h->kind) {
++            case MH_NONE: return 0;
++            case MH_CLOSE: menu_close(); return 0;
++            case MH_DLG: if (h->a < 0) { dialog_done(); return 0; } *left = h->a == 0; return 1;
++            case MH_TAB: set_tab(h->a); return 0;
++            case MH_TILE: g_row = h->a; g_tile = h->b; activate(&TABS[g_tab][h->a]); return 0;
++            case MH_CHIP: {
++                const mopt *o = &TABS[g_tab][h->a]; g_row = h->a;
++                char lb[200], v[512];
++                if (o->kind == K_ENV) { if (choice(o, h->b, lb, sizeof lb, v, sizeof v) == 0) env_apply(o, v); return 0; }
++                int n = 0; while (choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;   // a settings.ini choice (the FPS counter, its corner, the window): stepped to it
++                for (int k = 0; k < n; k++) { int ci = choice_index(o); if ((ci < 0 ? 0 : ci) == h->b) break; adjust(o, 1); }
++                return 0;
++            }
++            case MH_ROW: {
++                const mopt *o = &TABS[g_tab][h->a]; int was = g_row == h->a;
++                g_row = h->a;
++                int slider = o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale") || !strcmp(o->key, "font_scale"));
++                if (o->kind == K_ACT || o->kind == K_CHEAT || (o->kind == K_INI && !ini_choices(o) && !slider)) { activate(o); return 0; }   // a switch or an action: at once
++                if (!was || o->kind == K_INFO || o->kind == K_TILES || o->kind == K_PERF) return 0;   // the first tap focuses (its choices show)
++                int w = h->w;
++                if (slider || !expanded(o, w)) adjust(o, x < h->x + w / 3 ? -1 : 1);   // the focused row: its left third back, the rest forward
++                return 0;
++            }
++        }
++        return 0;
++    }
++    return 0;
++}
++int menu_touch(int ev, int x, int y) {   // ev 0 down, 1 move, 2 up, 3 wheel up, 4 wheel down; 0 when the menu does not take it (closed: the game's)
++    pthread_mutex_lock(&g_mu);
++    static int down, drag, x0, y0, ay;
++    if (!(g_open || g_dlg) || atomic_load(&g_txt_on) || atomic_load(&g_prep)) { down = 0; pthread_mutex_unlock(&g_mu); return 0; }
++    int left = 0, answer = 0, redraw = 0;
++    if (ev == 0) { down = 1; drag = 0; x0 = x; y0 = y; ay = y; }
++    else if (ev == 1 && down) {
++        if (!drag && (abs(x - x0) > S(14) || abs(y - y0) > S(14))) drag = 1;
++        if (drag && g_open && !g_dlg && !g_pm) {   // a step a row; the finger up: the rows below
++            int step = FS(S(40)) > 0 ? FS(S(40)) : 40;
++            while (y - ay <= -step) { move_row(1); ay -= step; redraw = 1; }
++            while (y - ay >= step) { move_row(-1); ay += step; redraw = 1; }
++        }
++    }
++    else if (ev == 2 && down) { down = 0; if (!drag) { answer = touch_tap(x, y, &left); redraw = 1; } }
++    else if ((ev == 3 || ev == 4) && g_open && !g_dlg && !g_pm) { move_row(ev == 3 ? -1 : 1); redraw = 1; }
++    if (answer) { pthread_mutex_unlock(&g_mu); dialog_answer(left); return 1; }
++    if (redraw) { if (g_open) { draw_menu(); push_menu(); } else if (g_dlg) draw_dialog_scene(); }
 +    pthread_mutex_unlock(&g_mu);
 +    return 1;
 +}
