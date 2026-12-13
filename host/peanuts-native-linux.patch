@@ -2917,7 +2917,7 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..1ea79531
+index 00000000..177117f7
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
 @@ -0,0 +1,1924 @@
@@ -3355,7 +3355,7 @@ index 00000000..1ea79531
 +// The frame rate cap of a game with reviewed FPSLocker rows (Kirby and the Forgotten Land, Luigi's Mansion 3) is set at its start (plat_linux.c fps_env: the
 +// rows' memory writes for 60, or the game's own interval): a cap changed while it runs reached only the present limiter, so 60 -> 30 -> 60 left it at 30 until a
 +// restart that then lost the choice too (restart_now). There the option applies at the next start, and the menu offers the restart
-+static int fps_at_start(void) { return getenv("DM_FPSLOCKER") != NULL; }   // fps_env sets it (empty for Game owned) only for such a profile
++static int fps_at_start(void) { return getenv("DM_FPSLOCKER") != NULL || getenv("DM_FPS_AT_START") != NULL; }   // PEANUTS-LINUX: DM_FPS_AT_START: present pacing profiles (plat_linux.c fps_env)   // fps_env sets it (empty for Game owned) only for such a profile
 +static int row_live(const mopt *o) { return o->live && !(o->key && !strcmp(o->key, "DM_FPS_TARGET") && fps_at_start()); }
 +static int pending(const mopt *o) {
 +    if (row_live(o)) return 0;
@@ -3594,7 +3594,7 @@ index 00000000..1ea79531
 +    // The frame rate as the player chose it (game.env), not what this run's start made of it: plat_linux.c fps_env removes DM_FPS_TARGET for a 60 fps FPSLocker
 +    // start and sets the rows' switches, so a restart came back Game owned (Kirby at 30 after a restart from 60). Its switches go, and game.env's values back
 +    { static const char *const k[] = {"DM_FPS_TARGET", "DM_FPSLOCKER", "DM_FPSLOCKER_OWNED", "DM_FPSLOCKER_INTERVAL", "DM_FPSLOCKER_PLAN", "DM_FPS_LIMIT",
-+                                      "DM_PRESENT_INTERVAL", "DM_FPS_DECOUPLE", "DM_PRESENT_HZ", "DM_VSYNC_HZ"};
++                                      "DM_PRESENT_INTERVAL", "DM_FPS_DECOUPLE", "DM_PRESENT_HZ", "DM_VSYNC_HZ", "DM_FPS_AT_START"};
 +      for (size_t i = 0; i < sizeof k / sizeof *k; i++) { const char *v = kv_get(g_env, g_nenv, k[i]); if (v) setenv(k[i], v, 1); else unsetenv(k[i]); } }
 +    // The new process reads the settings file, not this run's resolved window: DM_X11_W/H/FULLSCREEN are left out
 +    extern char **environ;
@@ -4246,7 +4246,7 @@ index 00000000..1ea79531
 +    char fps[16], ms[24], gpu[24], lim[32], low[16];
 +    snprintf(fps, sizeof fps, "%.0f", g_fps[0]); snprintf(ms, sizeof ms, "%.1f ms", g_fps[2]);
 +    snprintf(gpu, sizeof gpu, g_fps[5] >= 0 ? "%.1f ms" : "-", g_fps[5]); snprintf(low, sizeof low, "%.0f", lo);
-+    { const char *t = getenv("DM_FPS_TARGET"); if (t && atoi(t) > 0) snprintf(lim, sizeof lim, "%s %s", TR("limite", "cap"), t); else snprintf(lim, sizeof lim, "%s", TR("limite do jogo", "game's cap")); }
++    { const char *t = getenv("DM_FPS_TARGET"); if (!(t && atoi(t) > 0)) t = getenv("DM_FPS_LIMIT"); if (t && atoi(t) > 0) snprintf(lim, sizeof lim, "%s %s", TR("limite", "cap"), t); else snprintf(lim, sizeof lim, "%s", TR("limite do jogo", "game's cap")); }
 +    if (!g_en) { for (char *c = ms; *c; c++) if (*c == '.') *c = ','; for (char *c = gpu; *c; c++) if (*c == '.') *c = ','; }
 +    int big = S(mode == 1 ? 15 : 17), sm = S(11), pad = S(8), w, h;
 +    int fw = text_w(big, fps), uw = text_w(sm, "fps");
@@ -5224,10 +5224,10 @@ index 7a99cf9b..db1fcabc 100644
 +
 diff --git a/dm/host/plat/plat_linux.c b/dm/host/plat/plat_linux.c
 new file mode 100644
-index 00000000..f73a53be
+index 00000000..ccaad5ed
 --- /dev/null
 +++ b/dm/host/plat/plat_linux.c
-@@ -0,0 +1,1076 @@
+@@ -0,0 +1,1093 @@
 +// Platform layer, Linux side (glibc, arm64): the services plat.h names, on the Linux kernel.
 +// Derived from plat_android.c (the Bionic side). Differences from Android are marked LINUX: below.
 +#ifndef _GNU_SOURCE
@@ -5491,9 +5491,10 @@ index 00000000..f73a53be
 +// rows nothing changes: DM_FPS_TARGET goes to the frame step as before (Tears of the Kingdom, Echoes of Wisdom). A plan that names no build of this main
 +// starts Game owned, as on Android (fpsLockerPlanMatches). Before this, a rate for such a game reached only DM_FPS_TARGET: the game's interval changed without
 +// the reviewed memory writes that keep its logic in step (Kirby at 60 crashed on a job worker; at 30, its own rate, it did not)
-+typedef struct { char locker[8192], plan[16384], plan120[8192], modes[64]; int owned_default, limit, nl, np, n120; } fps_rows;
++typedef struct { char locker[8192], plan[16384], plan120[8192], modes[64]; int owned_default, limit, nl, np, n120, present_only, decoupled; } fps_rows;
 +static void fps_env(const char *pack, const fps_rows *r) {
-+    if (!r->nl && !r->np && !r->n120 && !r->modes[0]) return;
++    int opt_in = r->present_only && r->limit <= 0 && !r->decoupled && !r->nl && !r->np && !r->n120;   // Android Profile.optInPresentRate
++    if (!r->nl && !r->np && !r->n120 && !r->modes[0] && !opt_in) return;
 +    char main_build[64] = "", path[4200], line[512];
 +    snprintf(path, sizeof path, "%s/pack.tsv", pack);
 +    FILE *f = fopen(path, "r");
@@ -5502,6 +5503,20 @@ index 00000000..f73a53be
 +    if (!plan_ok) { size_t ml = strlen(main_build); for (const char *q = r->plan; *q; ) { if (!strncmp(q, main_build, ml) && q[ml] == ',') { plan_ok = 1; break; } q = strchr(q, ';'); if (!q) break; q++; } }
 +    const char *t = getenv("DM_FPS_TARGET");
 +    int chosen = t && *t, rate = chosen ? atoi(t) : r->owned_default ? 0 : r->limit > 0 ? r->limit : 60;
++    if (opt_in) {
++        // PEANUTS-LINUX: opt-in present pacing (game.tsv fps_limit_present with no fps_limit: Yoshi's Crafted World, Hogwarts Legacy, Diablo III, ...), as the Android
++        // launcher starts it (GameActivity: Prefs.limited, optInPresentRate): the game's logic follows elapsed time, so the interval it sets (Yoshi: 2 = 30 fps
++        // in every scene) is not followed: one frame each 60 Hz tick (DM_PRESENT_INTERVAL=display) and the player's cap as the host's frame limit. Before this
++        // the cap went to DM_FPS_TARGET, which the host applies only to a game with a frame step or an engine limit it writes ("present cap 60 fps not applied"),
++        // so such a game kept 30. 0 (Game owned): the game's own interval. Read at the start (DM_FPS_AT_START: the in-game menu changes it at the next start)
++        setenv("DM_FPS_AT_START", "1", 1);
++        if (rate <= 0) { setenv("DM_FPS_TARGET", "0", 1); setenv("DM_FPS_LIMIT", "0", 1); setenv("DM_PRESENT_INTERVAL", "game", 1); fprintf(stderr, "[dm] peanuts: frame rate: Game owned (present pacing profile)\n"); return; }
++        char v[16]; snprintf(v, sizeof v, "%d", rate > 60 ? 60 : rate);
++        setenv("DM_PRESENT_INTERVAL", "display", 0); setenv("DM_PRESENT_HZ", "60", 0); setenv("DM_VSYNC_HZ", "60", 0);
++        setenv("DM_FPS_TARGET", "0", 1); setenv("DM_FPS_LIMIT", v, 1);
++        fprintf(stderr, "[dm] peanuts: frame rate: %s fps, one frame each 60 Hz tick (the profile's present pacing: the game follows elapsed time)\n", v);
++        return;
++    }
 +    if (!r->nl && !r->np && !r->n120) {   // fps_modes alone (Link's Awakening): the engine's mode is DM_FPS_TARGET, and the cap the player chose holds the presents
 +        if (chosen && rate > 0) { char v[16]; snprintf(v, sizeof v, "%d", rate); setenv("DM_FPS_LIMIT", v, 0); }
 +        return;
@@ -5546,6 +5561,8 @@ index 00000000..f73a53be
 +            f120 += (size_t)snprintf(fr.plan120 + f120, sizeof fr.plan120 - f120, "%s%s,%s,%s,%s", f120 ? ";" : "", c[1], c[2], c[3], c[4]); fr.n120++; }
 +        else if (n >= 1 && !strcmp(c[0], "fps_owned_default")) fr.owned_default = 1;
 +        else if (n >= 2 && !strcmp(c[0], "fps_limit")) fr.limit = atoi(c[1]);
++        else if (n >= 1 && !strcmp(c[0], "fps_limit_present")) fr.present_only = n < 2 || strcmp(c[1], "0");
++        else if (n >= 1 && !strcmp(c[0], "fps_decouple")) fr.decoupled = 1;
 +        else if (n >= 2 && !strcmp(c[0], "fps_modes")) snprintf(fr.modes, sizeof fr.modes, "%s", c[1]);
 +        else if (n >= 2 && !strcmp(c[0], "option") && nopt < 64) {
 +            snprintf(tsv_opts[nopt++], sizeof tsv_opts[0], "%s", c[1]);
