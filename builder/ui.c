@@ -1810,6 +1810,9 @@ static const opt_t OPTS[] = {
     {"DM_VK_STRETCH", "Esticar a imagem", "Stretch picture", "Padrão|Default=;Não|Off=0;Sim|On=1", "Estica a imagem na tela inteira em vez de manter a proporção.", "Stretches the picture over the whole screen instead of keeping its shape.", 0},
     {"DM_VK_PICTURE_SIZE", "Tamanho da imagem", "Picture size", "Padrão|Default=;100%|100%=100;90%|90%=90;80%|80%=80;70%|70%=70;60%|60%=60;50%|50%=50",
      "A imagem menor, com bordas pretas.", "A smaller picture, with black borders.", 0},
+    {"DM_RES_SCALE", "Escala de resolução", "Resolution scale", "100%|100%=;50%|50%=0.5;75%|75%=0.75;125%|125%=1.25;150%|150%=1.5;200%|200%=2",
+     "O jogo desenha nessa fração da resolução e o upscaling amplia até a tela. Menos de 100% ganha desempenho; mais deixa mais nítido e pesa mais.",
+     "The game draws at that fraction of its resolution and the upscaler scales it up to the screen. Below 100% gains speed; above is sharper and heavier.", 0},
     {"DM_LANG", "Idioma do jogo", "Game language", "Padrão|Default=;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;English (US)|English (US)=en-US;English (UK)|English (UK)=en-GB;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Français (CA)|French (CA)=fr-CA;Deutsch|German=de;Italiano|Italian=it;Nederlands|Dutch=nl;Russo|Russian=ru;Japonês|Japanese=ja;Coreano|Korean=ko;Chinês simplificado|Chinese (Simplified)=zh-Hans;Chinês tradicional|Chinese (Traditional)=zh-Hant;Polski|Polish=pl;Tailandês|Thai=th",
      "O idioma deste jogo. Padrão: o de Configurações › Aplicativo. Se o jogo não tiver, vale a alternativa de lá.", "This game's language. Default: Settings › App's. When the game lacks it, the alternative there applies.", 0},
     {"DM_RUMBLE", "Vibração", "Rumble", "Padrão|Default=;Não|Off=0;Sim|On=1", "A vibração do controle neste jogo (Padrão: a de Configurações › Controles).", "The controller's rumble in this game (Default: Settings › Controls).", 0},
@@ -1902,7 +1905,7 @@ static int gs_is_dyn(const opt_t *o);
 static int gc_of(const opt_t *o) {
     static const char *const perf[] = {"hud", "DM_FPS_TARGET", "DM_VK_PSO_ASYNC", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_MESH_PREPASS_SKIP", "DM_NVN_GPU_TS",
         "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", "DM_VK_IMG_LIMIT_MB", "DM_VK_IMG_PSI", "DM_MEM_FILEBACK", NULL};
-    static const char *const disp[] = {"window", "fullscreen", "DM_VK_STRETCH", "DM_VK_PICTURE_SIZE", "VKDRIVER", "DISABLE_GAMESCOPE_WSI", NULL};
+    static const char *const disp[] = {"window", "fullscreen", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_VK_PICTURE_SIZE", "VKDRIVER", "DISABLE_GAMESCOPE_WSI", NULL};
     static const char *const ctl[] = {"DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_MOTION", "DM_MOTION_INVERT", "DM_PAD_MAP", "DM_XBOX_LABELS", NULL};
     static const char *const game[] = {"DM_VK_VEGETATION", "DM_VK_PICTURE_ASPECT", NULL};
     if (gs_is_dyn(o) && strcmp(o->key, "DM_FPS_TARGET")) return GC_GAME;
