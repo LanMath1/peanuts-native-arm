@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.2.2"
+#define NXB_VERSION "0.2.3"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -2636,7 +2636,7 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.2.0/peanuts-tools.tar.zst"
 #endif
-#define TOOLS_TAG "v0.2.2"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.2.3"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
 // (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. At the start, and once the release check says so,
 // the player is asked to install them (once a run); the games are checked again afterwards (status_start)
@@ -2720,7 +2720,11 @@ static int inst_extract(void) {
     if (p == 0) {
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
+        // the repo of the tools before goes first (its built importer and modules, peanuts/.build, kept): extracted over it, the files a newer version no
+        // longer has stayed (an Odin 3 from 0.1.x kept hle_mk8_*.c, which then failed to compile and made the generic host look out of date)
         execlp("sh", "sh", "-c",
+               "if [ -d \"$2/peanuts-native\" ]; then rm -rf \"$2/.build-keep\"; mv \"$2/peanuts-native/peanuts/.build\" \"$2/.build-keep\" 2>/dev/null; "
+               "rm -rf \"$2/peanuts-native\"; mkdir -p \"$2/peanuts-native/peanuts\"; mv \"$2/.build-keep\" \"$2/peanuts-native/peanuts/.build\" 2>/dev/null; fi; "
                "tar --zstd -xf \"$1\" -C \"$2\" || zstd -dc \"$1\" | tar -xf - -C \"$2\"",
                "sh", inst.pkg, g_app, (char *)NULL);
         _exit(127);
