@@ -2917,7 +2917,7 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/dm/host/plat/menu_linux.c b/dm/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..8529d80a
+index 00000000..1ea79531
 --- /dev/null
 +++ b/dm/host/plat/menu_linux.c
 @@ -0,0 +1,1924 @@
@@ -3104,13 +3104,13 @@ index 00000000..8529d80a
 +     "O jogo desenha como no modo portátil (720p) ou na TV (1080p); a imagem ocupa a tela inteira.", "The game draws as in handheld mode (720p) or on a TV (1080p); the picture fills the screen.", 0, 0},
 +    {K_ENV, "DM_VK_STRETCH", "Proporção", "Aspect", "Manter|Keep=;Esticar|Stretch=1", "Manter deixa bordas; Esticar ocupa a tela toda.", "Keep leaves borders; Stretch fills the whole screen.", 1, 0},
 +    HEAD("Upscaling", "Upscaling"),
-+    // the resolution scale of every game (vka_resscale.inc, the Android launcher's Resolution scale): the game's render targets at that factor, the Method below
-+    // scales the picture up to the screen; read once at the start
-+    {K_ENV, "DM_RES_SCALE", "Escala de resolução", "Resolution scale", "100%|100%=;50%|50%=0.5;75%|75%=0.75;125%|125%=1.25;150%|150%=1.5;200%|200%=2",
-+     "O jogo desenha nessa fração da resolução e o Método amplia até a tela. Menos de 100% ganha desempenho; mais deixa mais nítido e pesa mais.",
-+     "The game draws at that fraction of its resolution and the Method scales it up to the screen. Below 100% gains speed; above is sharper and heavier.", 0, 0},
 +    {K_ENV, "@up", "Método", "Method", "Suave|Smooth=;Pixel|Pixel=DM_VK_PRESENT_NEAREST;FSR 1|FSR 1=DM_VK_FSR;SGSR 1|SGSR 1=DM_VK_PRESENT_SGSR",
 +     "Como a imagem do jogo é ampliada até a tela. FSR 1 e SGSR 1 reconstroem as bordas.", "How the game's picture is scaled up to the screen. FSR 1 and SGSR 1 rebuild the edges.", 1, 0},
++    // the resolution scale of every game (vka_resscale.inc, the Android launcher's Resolution scale): the game's render targets at that factor, the Method below
++    // scales the picture up to the screen; read once at the start
++    {K_ENV, "DM_RES_SCALE", "Qualidade", "Quality", "100%|100%=;75%|75%=0.75;50%|50%=0.5",
++     "O jogo desenha nessa fração da resolução e o Método acima amplia até a tela: menos ganha desempenho, 100% é a imagem inteira. Vale ao reiniciar.",
++     "The game draws at that fraction of its resolution and the Method above scales it up to the screen: lower gains speed, 100% is the whole picture. Applies on a restart.", 0, 0},
 +    {K_ENV, "DM_VK_FSR_SHARP", "Nitidez", "Sharpness", "Padrão|Default=;Forte|Strong=0;Média|Medium=0.5;Leve|Light=1;Mínima|Minimal=2",
 +     "A nitidez do FSR 1 depois de ampliar.", "FSR 1's sharpening after scaling up.", 1, 0, show_sharp},
 +    {-1},
