@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.2.1"
+#define NXB_VERSION "0.2.2"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -800,6 +800,10 @@ typedef struct {
     int bringup;        // the profile is marked bring-up (it may not play yet)
     int use_upd;        // install with the update (else the base and the DLC only)
     int force;          // ignore the compatibility check (peanuts_build.py --any-version)
+    // The installed game's .nup (its folder's: the base, the update and the DLC it was made with, already imported). An installed game is updated from it by
+    // default: no original files are needed (they may be gone, as on a console that got the game folder only) and the import step is skipped. The dumps are
+    // used when they bring a newer version than the installed one. from_nup: an installed game with no dump in the games folder (path is its .nup)
+    char nup[1000]; int from_nup;
 } det_t;
 static det_t det[MAXG]; static int ndet;
 static int autohost_done;   // the automatic host build already ran in this pass
@@ -856,7 +860,7 @@ static void det_profile(det_t *d) {
     d->bringup = profile_bringup(d->tid);
 }
 // the version the build checks: the newest update's with it, else 0 (peanuts_build.py: version or 0)
-static int det_want(const det_t *d, int with_upd) { return with_upd && d->upd_ver >= 0 ? d->upd_ver : 0; }
+static int det_want(const det_t *d, int with_upd) { if (d->from_nup) return d->base_ver; return with_upd && d->upd_ver >= 0 ? d->upd_ver : 0; }   // a .nup holds its version
 static int det_builds(const det_t *d, int v) { for (int k = 0; k < d->nbuild; k++) if (d->bver[k] == v) return 1; return 0; }
 // supported with (1) or without (0) the update
 static int det_sup(const det_t *d, int with_upd) { return d->prof && det_builds(d, det_want(d, with_upd)); }
@@ -900,6 +904,7 @@ static void detect_games(void) {
         for (int j = 0; j < ngames; j++)   // already built?
             if (!strncmp(games[j].tid, d->app, 13) && games[j].playable) {
                 d->done = 1;
+                if (is_file(games[j].nup)) snprintf(d->nup, sizeof d->nup, "%s", games[j].nup);
                 if (games[j].dir[0]) {
                     char own[1400]; snprintf(own, sizeof own, "%s/nxhost", games[j].dir);
                     int sb = stale_bits(games[j].dir);
@@ -920,6 +925,27 @@ static void detect_games(void) {
         // with the update when that is supported, or when neither way is (the newest is the best guess); without it when only that is
         d->use_upd = d->upd_ver >= 0 && (det_sup(d, 1) || !det_sup(d, 0));
         for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = sel_val[k]; d->use_upd = sel_upd[k] && d->upd_ver >= 0; d->force = sel_force[k]; break; }   // its place in the queue too
+        ndet++;
+    }
+    // the installed games whose dumps are not in the games folder: an entry each, made from its .nup (it updates from it; the Install list shows it)
+    for (int j = 0; j < ngames && ndet < MAXG; j++) {
+        if (!games[j].playable || !games[j].dir[0] || !is_file(games[j].nup) || strlen(games[j].tid) < 13) continue;
+        int dup = 0; for (int k = 0; k < ndet; k++) if (!strncmp(det[k].app, games[j].tid, 13)) { dup = 1; break; }
+        if (dup) continue;
+        det_t *d = &det[ndet];
+        memset(d, 0, sizeof *d);
+        const char *bn = strrchr(games[j].nup, '/'); bn = bn ? bn + 1 : games[j].nup;
+        snprintf(d->path, sizeof d->path, "%s", games[j].nup); snprintf(d->nup, sizeof d->nup, "%s", games[j].nup);
+        snprintf(d->name, sizeof d->name, "%s", bn);
+        snprintf(d->tid, sizeof d->tid, "%.16s", games[j].tid); snprintf(d->app, sizeof d->app, "%.13s", games[j].tid);
+        d->from_nup = 1; d->done = 1;
+        char own[1400]; snprintf(own, sizeof own, "%s/nxhost", games[j].dir);
+        int sb = stale_bits(games[j].dir);
+        if (!is_file(own) || (sb & (ST_HOST_MUST | ST_HOST_AUTO))) d->need_host = 1; else if (sb & ST_HOST) d->host_old = 1;
+        d->base_ver = ver_of(bn); if (d->base_ver < 0) d->base_ver = 0;
+        d->upd_ver = -1;
+        det_profile(d);
+        for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = sel_val[k]; d->force = sel_force[k]; break; }
         ndet++;
     }
     qsort(det, ndet, sizeof *det, cmp_det);
@@ -1875,6 +1901,16 @@ static int build_start(void) {
     if (!tid_of(base_file, tid)) snprintf(tid, sizeof tid, "game");
     snprintf(bld.inc, sizeof bld.inc, "%s/.incoming/%s", builds_dir, tid);
     rm_rf(bld.inc);
+    {   // a .nup (an installed game's, rebuilt from it): peanuts_build.py packs beside it, so it goes into the build folder, linked (no copy of gigabytes)
+        size_t bl = strlen(base_file);
+        if (bl > 4 && !strcasecmp(base_file + bl - 4, ".nup") && strncmp(base_file, bld.inc, strlen(bld.inc))) {
+            mkdir_p(bld.inc);
+            const char *bn = strrchr(base_file, '/'); bn = bn ? bn + 1 : base_file;
+            char ln[1400]; snprintf(ln, sizeof ln, "%s/%s", bld.inc, bn);
+            if (link(base_file, ln) != 0 && !copy_file(base_file, ln)) { snprintf(msg, sizeof msg, "%s", ui_lang ? "Could not prepare the game's .nup" : "Nao consegui preparar o .nup do jogo"); msg_until = sdl.GetTicks() + 5000; return 0; }
+            snprintf(base_file, sizeof base_file, "%s", ln);
+        }
+    }
     blog_open(tid, 0);
     mkdir_p(bld.inc);
     int pfd[2];
@@ -1953,11 +1989,22 @@ static int queue_pos(int i) {   // 1 for the next (or the one building), 2 after
     int n = 1; for (int k = 0; k < ndet; k++) if (det[k].sel && det[k].sel < det[i].sel) n++;
     return n;
 }
+// The version the dumps would install (the update's when chosen, else the base's) is newer than the installed one: a new version, from the dumps
+static int det_newer(const det_t *d) {
+    if (d->from_nup || !d->done) return 0;
+    int have = ver_of(d->nup[0] ? (strrchr(d->nup, '/') ? strrchr(d->nup, '/') + 1 : d->nup) : "");
+    int avail = d->use_upd && d->upd_ver >= 0 ? d->upd_ver : d->base_ver;
+    return have >= 0 && avail > have;
+}
 static int queue_prepare(int i) {
     if (i < 0 || i >= ndet) return 0;
     snprintf(base_file, sizeof base_file, "%s", det[i].path);
     snprintf(qapp, sizeof qapp, "%s", det[i].app);
     upd_n = 0;
+    if (det[i].done && det[i].nup[0] && is_file(det[i].nup) && !det_newer(&det[i])) {   // an update of the installed version: from its own .nup
+        snprintf(base_file, sizeof base_file, "%s", det[i].nup);
+        fprintf(stderr, "nxb: %s: rebuilt from its installed .nup (%s)\n", det[i].app, det[i].nup);
+    } else
     for (int k = 0; k < det[i].nadd && upd_n < (int)(sizeof upd_sel / sizeof *upd_sel); k++) {
         char t[17];
         if (!det[i].use_upd && tid_of(det[i].add[k], t) && (t[13] == '8' || t[13] == '0')) continue;   // installed without the update: the DLC only
@@ -2587,7 +2634,7 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.2.0/peanuts-tools.tar.zst"
 #endif
-#define TOOLS_TAG "v0.2.1"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.2.2"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
 // (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. At the start, and once the release check says so,
 // the player is asked to install them (once a run); the games are checked again afterwards (status_start)
