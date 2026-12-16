@@ -27,10 +27,10 @@ index 467b3f11..a61ced53 100644
  - **Two pixel shaders do not translate** (`9d8f6b8543355374`, `9338e3f1b597fe7c`: variants 0 and 1 of one program in `postprocess.bfsha` @0x252000; SPIRV-Cross throws on a null pointer). No run so far has loaded either.
  - development.md calls SDK 8.2.0 "the oldest so far"; Mario Kart 8 Deluxe (SDK 4.4.0) is older now.
 diff --git a/dm/games/0100F2C0115B6000/README.md b/dm/games/0100F2C0115B6000/README.md
-index 3418cf60..e8e88c4a 100644
+index 82d5f7fd..959aa98d 100644
 --- a/dm/games/0100F2C0115B6000/README.md
 +++ b/dm/games/0100F2C0115B6000/README.md
-@@ -140,6 +140,7 @@ General host changes first needed here; each applies to every game:
+@@ -141,6 +141,7 @@ General host changes first needed here; each applies to every game:
  - **Rewriter:** out-of-line atomic retry blocks (`retry_block` / `site_retry_window`, 8 sites) and jump tables relative to an `adr` (`jump_adr_offsets`, `main+0x393bb0`): [Out-of-line retry blocks of atomic updates](../../../peanuts-docs/reference/rewriter.md#out-of-line-retry-blocks-of-atomic-updates), [Offset tables relative to an adr](../../../peanuts-docs/reference/rewriter.md#offset-tables-relative-to-an-adr).
  - **Resolved: black screen at boot since `9a56ecf` (issue #247), handoffs that waited for the whole core:** [Same-core wake handoffs](../../../peanuts-docs/reference/threads.md#same-core-wake-handoffs). Each wake's handoff waited for every runnable higher-priority thread pinned to the caller's core. `BootupBackgroundWorkThread` (priority 58) then waited 200–290 ms at a time for `ARes Loading 1`, `Presentation Thread` and `BaseProcExecutor`, threads its wake had not made runnable. Checked on the Mac with update 1.4.3 and no shader libraries for chain `8393d85a4eae` (draws skipped), the issue #70 route for 180 s. On `82ab25b` the scene stayed empty (`84 functions 771 calls` a frame, no texture uploaded), and handoffs waited 250,008 ms in total. With handoffs limited to the threads the wake made runnable, they waited 1,221 ms, and the run matched `9feac2f` (before the change) frame by frame: 11 first uploads in both, 14,500–20,500 calls a frame. Gameplay with shaders has not been rechecked.
  - **Slotted command lists** (`OP_RESERVE`, `t_nvn` "slotted lists"): [Prerecorded lists in slots of their measured size](../../../peanuts-docs/reference/nvn-objects.md#prerecorded-lists-in-slots-of-their-measured-size).
@@ -39,10 +39,10 @@ index 3418cf60..e8e88c4a 100644
  ## Open
  
 diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
-index ff004a37..4143aba2 100644
+index 53787708..1c23ad76 100644
 --- a/dm/gfx/nvn/hle_nvn.c
 +++ b/dm/gfx/nvn/hle_nvn.c
-@@ -444,7 +444,7 @@ static uint64_t g_shk_n[SHK_N], g_shk_b[SHK_N]; static int g_shp_over;   // (und
+@@ -448,7 +448,7 @@ static uint64_t g_shk_n[SHK_N], g_shk_b[SHK_N]; static int g_shp_over;   // (und
  static int g_shp_place = -1, g_shp_log;   // DM_VK_PLACE_SHADER_POOLS, DM_VK_SHPOOL_LOG
  static int shp_on(void) {
      if (g_shp_place < 0) {
@@ -51,16 +51,16 @@ index ff004a37..4143aba2 100644
          enum { SHP_PLACE_DEFAULT = 0 };   // (the Vulkan replay: the GPU never reads shader code)
  #else
          enum { SHP_PLACE_DEFAULT = 1 };   // (Metal: every pool is a buffer from mtl_pool_add on; nothing to save)
-@@ -836,7 +836,7 @@ static void ft_add(const tex_t *t) {
+@@ -863,7 +863,7 @@ static void ft_add(const tex_t *t) {
      pthread_mutex_lock(&g_ft_mu);
-     if (g_nft == g_cft && !(g_ft = realloc(g_ft, (g_cft = g_cft ? 2 * g_cft : 1024) * sizeof *g_ft))) die("flush_tex allocation failed");
+     if (g_nft == g_cft && (!(g_ft = realloc(g_ft, (g_cft = g_cft ? 2 * g_cft : 1024) * sizeof *g_ft)) || !(g_ftbits = realloc(g_ftbits, (g_cft + 63) / 64 * sizeof *g_ftbits)))) die("flush_tex allocation failed");
      uint64_t st = nvn_dirty_now();
 -#ifndef __ANDROID__   // PEANUTS: Android write-protects a tex_dirty_upload texture at its first use instead (vka_tex.c storage_mode, dirty_first)
 +#if !defined(__ANDROID__) && !defined(DM_VK_REPLAY)   /* Metal only */   // PEANUTS: Android write-protects a tex_dirty_upload texture at its first use instead (vka_tex.c storage_mode, dirty_first)
      if (DM_GAME_TEX_DIRTY_UPLOAD) nvn_dirty_protect(t->mem, t->L.size);   // see nvn_ft_written
  #endif
      g_ft[g_nft++] = (flush_tex){t->mem, t->L.size, *t, st, nvn_dirty_span(t->mem, t->L.size)};
-@@ -877,7 +877,7 @@ int nvn_ft_tracked(uint64_t serial) {   // registered and not resolved yet: its
+@@ -905,7 +905,7 @@ int nvn_ft_tracked(uint64_t serial) {   // registered and not resolved yet: its
  // Checking every texture at every submission cost TOTK 0.4 ms of submit CPU per frame on the Mac; this way a texture is picked up a few submissions later at most
  enum { FT_POLL_BYTES = 128 << 20 };
  void nvn_ft_poll(void) {
@@ -69,7 +69,7 @@ index ff004a37..4143aba2 100644
      return;   // Android tracks tex_dirty_upload from first use in vka_tex.c (avoids pre-fill SIGSEGV faults and redundant re-uploads)
  #else
      if (!DM_GAME_TEX_DIRTY_UPLOAD) return;
-@@ -1646,7 +1646,7 @@ static void rec_draw(NVNcommandBuffer *c, p_draw d) { shp_bind(SHK_IND, d.ind, 1
+@@ -1738,7 +1738,7 @@ static void rec_draw(NVNcommandBuffer *c, p_draw d) {
  static void rec_draw_idx(NVNcommandBuffer *c, p_draw_idx d) {
      shp_bind(SHK_IBUF, d.ibuf, d.ind || d.count <= 0 ? 0 : (uint64_t)d.count << (d.itype == 0 ? 0 : d.itype == 1 ? 1 : 2)); shp_bind(SHK_IND, d.ind, 20); shp_bind(SHK_IND, d.mdi_cnt, 4);
      size_t n = d.ind || d.mdi_cnt ? sizeof d : offsetof(p_draw_idx, ind); memcpy(rec(c, OP_DRAW_IDX, n), &d, n); }
@@ -78,7 +78,7 @@ index ff004a37..4143aba2 100644
  // NVN2 mesh draw: count task workgroups (or mesh workgroups when the program has no task shader) from first, with the bound program's task and mesh shaders. A draw like the
  // others (it opens and joins render passes the same way); the Vulkan replay draws it with vkCmdDrawMeshTasksEXT (vka_draw.c). The signature is the game's calls' (switch2mac
  // hle_nvn.c, MIT: x1 = 0, x2 = workgroups in Mario Kart World). Indirect draw: arguments (groupCountX, Y, Z) read from ind by GPU. The 3D and multi-draw variants keep the unimplemented stub.
-@@ -1759,7 +1759,7 @@ static p_bind_handles *bind_handles(NVNcommandBuffer *c, int op, int st, int fir
+@@ -1856,7 +1856,7 @@ static p_bind_handles *bind_handles(NVNcommandBuffer *c, int op, int st, int fir
      // The driver writes each handle into the c2 table as a 32-bit word (texture ID in bits 0-19, sampler ID in bits 20-31), so the GPU never sees the upper half of the 64-bit handle.
      // EA SPORTS FC 27 binds separate textures with bit 32 set (0x1000001d1): read whole, its sampler ID was 4096, beyond any pool, where the GPU reads sampler 0
      for (int i = 0; i < n; i++) r->h[i] = (uint32_t)h[i];
@@ -87,7 +87,7 @@ index ff004a37..4143aba2 100644
      {   // this command buffer may have bound a pool other than the first: move its IDs to that pool's part of the table (handle: texture ID in bits 0-19, sampler ID from bit 20)
          int tb = CB(c)->tex_base, sb = CB(c)->samp_base;
          for (int i = 0; i < n && (tb || sb); i++) {
-@@ -2405,7 +2405,7 @@ static int thermal_capped(void) {
+@@ -2502,7 +2502,7 @@ static int thermal_capped(void) {
      static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
      static int on = -1, capped; static uint64_t last, calm_since;
      pthread_mutex_lock(&mu);
@@ -96,7 +96,7 @@ index ff004a37..4143aba2 100644
      if (on < 0) { const char *e = getenv("DM_THERMAL_CAP"); on = e && *e && strcmp(e, "0") != 0; }   // PEANUTS: opt-in on Android (a profile's thermal_cap 1 sets DM_THERMAL_CAP=1; vka_perf.c dm_thermal_now)
  #else
      if (on < 0) { const char *e = getenv("DM_THERMAL_CAP"); on = !(e && !strcmp(e, "0")); }
-@@ -3354,7 +3354,7 @@ NVN(nvnCommandBufferCallCommands, void, NVNcommandBuffer *c, int n, const NVNcom
+@@ -3460,7 +3460,7 @@ NVN(nvnCommandBufferCallCommands, void, NVNcommandBuffer *c, int n, const NVNcom
  // Combined texture handle (texture id | sampler id << 20) is recorded into the texture slot as is: the replay layer takes the texture from the low 20 bits and the sampler from the high bits (nvn_mtl.m NVN_RB_SAMPT)
  // One combined handle: recorded as the hardware lays the command out, the handle 16 bytes in, where Luigi's Mansion 3 patches it after recording (nvn_obj.h p_bind_tex1)
  NVN(nvnCommandBufferBindTexture, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNtextureHandle h) {
@@ -105,7 +105,7 @@ index ff004a37..4143aba2 100644
      int32_t tb = CB(c)->tex_base, sb = CB(c)->samp_base;
      if (tb || sb) { *REC(c, OP_BIND_TEX1, p_bind_tex1) = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; return; }
  #endif
-@@ -3368,7 +3368,7 @@ NVN(nvnCommandBufferBindTextures, void, NVNcommandBuffer *c, NVNshaderStage st,
+@@ -3474,7 +3474,7 @@ NVN(nvnCommandBufferBindTextures, void, NVNcommandBuffer *c, NVNshaderStage st,
  NVN_NOPROTO(nvnCommandBufferBindTexturesDeferred, void, NVNcommandBuffer *c, NVNshaderStage st, int first, int n, const NVNtextureHandle *h) {
      p_bind_handles *r = bind_handles(c, OP_BIND_TEX, st, first, n, (const uint64_t *)h);
      if (r && h) { r->defer = 1; r->src = (uint64_t)(uintptr_t)h; }
@@ -115,7 +115,7 @@ index ff004a37..4143aba2 100644
  #endif
  }
 diff --git a/dm/gfx/vk_android/vka.h b/dm/gfx/vk_android/vka.h
-index f610728c..c13afc32 100644
+index 9e684656..dfcf60df 100644
 --- a/dm/gfx/vk_android/vka.h
 +++ b/dm/gfx/vk_android/vka.h
 @@ -5,6 +5,13 @@
@@ -132,7 +132,7 @@ index f610728c..c13afc32 100644
  #include <vulkan/vulkan_android.h>
  #include <pthread.h>
  #include <stdatomic.h>
-@@ -28,7 +35,7 @@ static inline int vka_red_repeat(void) { static int n = -1; if (n < 0) { const c
+@@ -29,7 +36,7 @@ static inline int vka_red_repeat(void) { static int n = -1; if (n < 0) { const c
      X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceProperties2) X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceFeatures2) \
      X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceFormatProperties) X(vkGetPhysicalDeviceImageFormatProperties) X(vkGetPhysicalDeviceSparseImageFormatProperties) \
      X(vkEnumerateDeviceExtensionProperties) X(vkGetPhysicalDeviceExternalBufferProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
@@ -141,7 +141,7 @@ index f610728c..c13afc32 100644
      X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfacePresentModesKHR)
  #define VKA_DEVICE_FNS(X) \
      X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkQueueBindSparse) X(vkGetImageSparseMemoryRequirements) \
-@@ -110,7 +117,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
+@@ -111,7 +118,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
  typedef struct {
      VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
      VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
@@ -151,7 +151,7 @@ index f610728c..c13afc32 100644
      void *perf_hint;                                // vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor
      // The draw path's device facts: push descriptors (and how many a set may hold), vertex input dynamic state, robustness2's null descriptors, 8-bit indices,
 diff --git a/dm/gfx/vk_android/vka_capture.c b/dm/gfx/vk_android/vka_capture.c
-index 34d45779..6d6363ea 100644
+index c66db40e..d3b627e9 100644
 --- a/dm/gfx/vk_android/vka_capture.c
 +++ b/dm/gfx/vk_android/vka_capture.c
 @@ -7,7 +7,7 @@
@@ -162,7 +162,7 @@ index 34d45779..6d6363ea 100644
 +#if defined(__ANDROID__) || defined(DM_VK_REPLAY)
  #include "vka_capture.h"
  #include "../nvn/nvn_hmap.h"
- #include "../../host/plat/plat.h"
+ #include "../nvn/nvn_progsnap.h"
 diff --git a/dm/gfx/vk_android/vka_ctl.c b/dm/gfx/vk_android/vka_ctl.c
 index 2d3870fc..440cae1e 100644
 --- a/dm/gfx/vk_android/vka_ctl.c
@@ -177,7 +177,7 @@ index 2d3870fc..440cae1e 100644
  #include "vk_android.h"
  #include "vka_dgate.h"
 diff --git a/dm/gfx/vk_android/vka_dev.c b/dm/gfx/vk_android/vka_dev.c
-index 7bdbcb5f..03dc35c4 100644
+index 5bf99404..bbd7c294 100644
 --- a/dm/gfx/vk_android/vka_dev.c
 +++ b/dm/gfx/vk_android/vka_dev.c
 @@ -1,6 +1,6 @@
@@ -188,7 +188,7 @@ index 7bdbcb5f..03dc35c4 100644
  #include "vka.h"
  #include <dlfcn.h>
  #include <sys/mman.h>
-@@ -178,6 +178,9 @@ static int init_once(void) {
+@@ -179,6 +179,9 @@ static int init_once(void) {
      VkExtensionProperties *ie = calloc(ne ? ne : 1, sizeof *ie); vk.vkEnumerateInstanceExtensionProperties(NULL, &ne, ie);
      const char *iext[4]; uint32_t niext = 0;
      if (has_ext(ie, ne, VK_KHR_SURFACE_EXTENSION_NAME) && has_ext(ie, ne, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME)) { iext[niext++] = VK_KHR_SURFACE_EXTENSION_NAME; iext[niext++] = VK_KHR_ANDROID_SURFACE_EXTENSION_NAME; V.has_android_surface = 1; }
@@ -212,7 +212,7 @@ index 578d7f79..a155e81f 100644
  #include "vka_dlss_fsr.h"
  #include "gsr2/vka_gsr2_spv.h"
 diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
-index 2d9e124d..a8bb2556 100644
+index 2e72c0ad..5e7418f1 100644
 --- a/dm/gfx/vk_android/vka_draw.c
 +++ b/dm/gfx/vk_android/vka_draw.c
 @@ -5,7 +5,7 @@
@@ -251,7 +251,7 @@ index 4b634133..bb215522 100644
  #include <linux/futex.h>
  #include <sys/syscall.h>
 diff --git a/dm/gfx/vk_android/vka_exec.c b/dm/gfx/vk_android/vka_exec.c
-index 08b93b29..d47a3543 100644
+index 241a3d5f..0214ebf4 100644
 --- a/dm/gfx/vk_android/vka_exec.c
 +++ b/dm/gfx/vk_android/vka_exec.c
 @@ -3,7 +3,7 @@
@@ -262,7 +262,7 @@ index 08b93b29..d47a3543 100644
 +#if defined(__ANDROID__) || defined(DM_VK_REPLAY)
  #include "vka.h"
  #include "../nvn/nvn_mtl.h"
- #include "../nvn/nvn_timestamp.h"
+ #include "../nvn/nvn_progsnap.h"   // BindProgram records' program copies
 diff --git a/dm/gfx/vk_android/vka_fps.c b/dm/gfx/vk_android/vka_fps.c
 index 9cd4c9b5..31a7a26f 100644
 --- a/dm/gfx/vk_android/vka_fps.c
@@ -277,7 +277,7 @@ index 9cd4c9b5..31a7a26f 100644
  #include "vk_android.h"
  
 diff --git a/dm/gfx/vk_android/vka_framegen.c b/dm/gfx/vk_android/vka_framegen.c
-index 80972c28..00019df4 100644
+index 3af9478b..ad0367ec 100644
 --- a/dm/gfx/vk_android/vka_framegen.c
 +++ b/dm/gfx/vk_android/vka_framegen.c
 @@ -6,7 +6,7 @@
@@ -342,7 +342,7 @@ index e79b25c0..a49807a2 100644
  #include "vka_extents.h"
  #include "vka_zshare.h"
 diff --git a/dm/gfx/vk_android/vka_mem.c b/dm/gfx/vk_android/vka_mem.c
-index 25e1d3a3..74d7adff 100644
+index bb2f4fdc..fc2bb994 100644
 --- a/dm/gfx/vk_android/vka_mem.c
 +++ b/dm/gfx/vk_android/vka_mem.c
 @@ -16,7 +16,7 @@
@@ -425,7 +425,7 @@ index 00000000..85245af1
 +void vka_gpu_floor(void) { }
 +#endif
 diff --git a/dm/gfx/vk_android/vka_present.c b/dm/gfx/vk_android/vka_present.c
-index 2bc758c7..180005da 100644
+index 7bd1d1f9..f1678c98 100644
 --- a/dm/gfx/vk_android/vka_present.c
 +++ b/dm/gfx/vk_android/vka_present.c
 @@ -7,7 +7,8 @@
@@ -438,7 +438,7 @@ index 2bc758c7..180005da 100644
  #include "vka.h"
  #include <stdio.h>
  #include "vk_android.h"
-@@ -23,6 +24,7 @@
+@@ -24,6 +25,7 @@
  #include "vka_ovl.h"
  #include "vka_panel.h"   // PEANUTS: the panel's measured refresh grid (DM_VK_PACE_PANEL, DM_VK_PRESENT_GRID)
  #include <android/native_window.h>
@@ -446,7 +446,7 @@ index 2bc758c7..180005da 100644
  #include <dlfcn.h>
  #include <math.h>
  #include <stdlib.h>
-@@ -788,12 +790,25 @@ static int swap_create(void) {
+@@ -790,12 +792,25 @@ static int swap_create(void) {
      else if (rot && !rot_quarter(pre)) ext = (VkExtent2D){ext.height, ext.width};
      if (!ext.width || !ext.height) return 0;
      uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount; if (n > MAXIMG) n = MAXIMG;
@@ -473,7 +473,7 @@ index 2bc758c7..180005da 100644
      if (old) { vka_queue_idle(); }
      VkSwapchainKHR sw; r = vk.vkCreateSwapchainKHR(V.dev, &ci, NULL, &sw);
      if (old) {
-@@ -834,12 +849,24 @@ static void window_take(void) {   // g_pmu held
+@@ -836,12 +851,24 @@ static void window_take(void) {   // g_pmu held
          if (r || !ok) { VRED("surface on window %p: %d, present support %d", (void *)w, r, ok); if (!r) vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
          else swap_create();
      }
@@ -498,7 +498,7 @@ index 2bc758c7..180005da 100644
  static pq_item g_pq[PQ];
  static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved, taken by the present thread, shown; filled (a ticket is reserved by the game's present, filled when the replay reaches it: vka_worker.c)
  
-@@ -849,11 +876,36 @@ static vkpanel g_panel; static vkgrid g_grid;
+@@ -851,11 +878,36 @@ static vkpanel g_panel; static vkgrid g_grid;
  static _Atomic uint64_t g_panel_ns, g_panel_seed;
  static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
  static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
@@ -537,7 +537,7 @@ index 2bc758c7..180005da 100644
      // PEANUTS: raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
      if (VKA_ENV("DM_VK_PRESENT_TRACE", 0)) for (uint32_t i = 0; i < n; i++)
          VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
-@@ -1135,6 +1187,7 @@ static int present_one(const pq_item *it) {
+@@ -1143,6 +1195,7 @@ static int present_one(const pq_item *it) {
                          pt.presentID, (unsigned long long)now_ns(), (unsigned long long)want, (unsigned long long)grid,
                          (unsigned long long)g_panel.period, (unsigned long long)period, (unsigned long long)(th1 - th0),
                          (unsigned long long)atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed));
@@ -545,7 +545,7 @@ index 2bc758c7..180005da 100644
          pr = vk.vkQueuePresentKHR(V.q, &pi);
          if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
      }
-@@ -1159,10 +1212,21 @@ static void *present_main(void *arg) {
+@@ -1167,10 +1220,21 @@ static void *present_main(void *arg) {
      uint64_t prev_acq_ns = 0, prev_gpu_ns = 0;   // PEANUTS(upstream-candidate)
      for (;;) {
          uint64_t pq_t0 = now_ns();
@@ -568,8 +568,15 @@ index 2bc758c7..180005da 100644
          pthread_mutex_unlock(&g_pmu);
          vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0;   // frame generation: the images shown before this frame, each for hold seconds
          if (vka_rs_on()) pthread_mutex_lock(&vka_rs_mu);   // PEANUTS: DM_RES_SCALE: frame generation reads the window texture's size and handle too (present_one)
-@@ -1205,8 +1269,10 @@ void vka_present_init(void) {
+@@ -1210,13 +1274,15 @@ void vka_present_init(void) {
+ 
+ // The present in two steps: the ticket when the game presents (vka_present_reserve, the game's thread: its order and the bound on frames in flight), the frame when the replay
+ // has handed every submission before it to the queue (vka_present_fill, the replay's thread). Without the replay worker both run at once (mtl_present)
+-void vka_floor_present(uint64_t dt_ns);   // PEANUTS: actual game-frame present interval for host-DCVS floor_auto
++void vka_floor_present(uint64_t dt_ns) __attribute__((weak));   // PEANUTS: actual game-frame present interval for host-DCVS floor_auto; PEANUTS-LINUX: weak, vka_dev.c defines it only on Android (the KGSL floor)
  uint64_t vka_present_reserve(void) {
+-    { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0) vka_floor_present(pn - p0); }   // PEANUTS: actual game-frame present interval for host-DCVS floor_auto
++    { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0 && vka_floor_present) vka_floor_present(pn - p0); }   // PEANUTS: actual game-frame present interval for host-DCVS floor_auto
      pthread_mutex_lock(&g_pmu);
      if (!g_thread_up) { uint64_t tk = ++g_pq_in; g_pq_read = g_pq_done = g_pq_fill = tk; pres_note(tk, -1); pthread_mutex_unlock(&g_pmu); return tk; }
 +    uint64_t t_game = now_ns();   // PEANUTS: latency: the game presents now (a full queue makes it wait below, and that wait is part of what the player feels)
@@ -580,7 +587,7 @@ index 2bc758c7..180005da 100644
      return tk;
  }
 diff --git a/dm/gfx/vk_android/vka_pso.c b/dm/gfx/vk_android/vka_pso.c
-index 39171ef5..fa14d833 100644
+index c6e0a8d8..4056abff 100644
 --- a/dm/gfx/vk_android/vka_pso.c
 +++ b/dm/gfx/vk_android/vka_pso.c
 @@ -4,7 +4,7 @@
@@ -619,7 +626,7 @@ index 3c396c1e..cff6fd27 100644
  #include <dlfcn.h>
  #include <stdarg.h>
 diff --git a/dm/gfx/vk_android/vka_replay.c b/dm/gfx/vk_android/vka_replay.c
-index f018317a..57618876 100644
+index f2a18328..03a7a909 100644
 --- a/dm/gfx/vk_android/vka_replay.c
 +++ b/dm/gfx/vk_android/vka_replay.c
 @@ -8,7 +8,7 @@
@@ -645,7 +652,7 @@ index 6866b1e6..0ec6d397 100644
  #include "vk_android.h"
  #include "vka_selftest_spv.h"
 diff --git a/dm/gfx/vk_android/vka_shader.c b/dm/gfx/vk_android/vka_shader.c
-index 6ac9217f..5390b6cc 100644
+index 200baaf6..95742107 100644
 --- a/dm/gfx/vk_android/vka_shader.c
 +++ b/dm/gfx/vk_android/vka_shader.c
 @@ -4,7 +4,7 @@
@@ -671,7 +678,7 @@ index 48ee871f..d3099f94 100644
  #include <stdlib.h>
  
 diff --git a/dm/gfx/vk_android/vka_tex.c b/dm/gfx/vk_android/vka_tex.c
-index 1afba7df..132946a3 100644
+index db3451f2..7abbc8a5 100644
 --- a/dm/gfx/vk_android/vka_tex.c
 +++ b/dm/gfx/vk_android/vka_tex.c
 @@ -4,7 +4,7 @@
@@ -710,7 +717,7 @@ index a2017186..963d3753 100644
  // The capture variant of the draw's vertex shader when this draw can be captured (feedback is on in d): a shader of its own key whose modules carry the capture, to draw
  // with in place of sh[0], followed by vka_tf_begin / vka_tf_end around the draw call. NULL = not captured, the reason logged once (the caller draws as it did before)
 diff --git a/dm/gfx/vk_android/vka_worker.c b/dm/gfx/vk_android/vka_worker.c
-index 55bc91fa..e9385dbd 100644
+index 9fe8266e..398eaa3c 100644
 --- a/dm/gfx/vk_android/vka_worker.c
 +++ b/dm/gfx/vk_android/vka_worker.c
 @@ -17,7 +17,7 @@
@@ -721,7 +728,7 @@ index 55bc91fa..e9385dbd 100644
 +#if defined(__ANDROID__) || defined(DM_VK_REPLAY)
  #include "vka.h"
  #include "vka_qsched.h"
- #include "../nvn/nvn_mtl.h"
+ #include "vka_cmdhandle.h"
 diff --git a/dm/host/button_icons.h b/dm/host/button_icons.h
 new file mode 100755
 index 00000000..e0ead186
@@ -772,10 +779,10 @@ index 5b7fba88..5bf8a242 100644
  
  // What the faulting address was, for SIGSEGV / SIGBUS: the kernel's code (unmapped or no permission), whether the access was a write, and the mappings of
 diff --git a/dm/host/hle_fpslock.c b/dm/host/hle_fpslock.c
-index 07a8029a..93708dc6 100644
+index ddbbc392..263d5568 100644
 --- a/dm/host/hle_fpslock.c
 +++ b/dm/host/hle_fpslock.c
-@@ -560,7 +560,7 @@ static _Atomic int g_fps_limit = -1; static _Atomic uint32_t g_fps_limit_gen; st
+@@ -573,7 +573,7 @@ static _Atomic int g_fps_limit = -1; static _Atomic uint32_t g_fps_limit_gen; st
  void dm_fps_step_fold(void);
  __attribute__((visibility("default"))) void nxhost_fps_limit_set(int fps) { atomic_store(&g_fps_limit, fps > 0 ? fps : 0); atomic_fetch_add(&g_fps_limit_gen, 1); g_fps_limit_src = "the launcher's in-game panel"; LOG("main: frame limit %d fps%s", fps, fps > 0 ? "" : " (none)"); dm_fps_step_fold(); }   // PEANUTS(upstream-candidate)
  static int fps_limit_start(void) {
@@ -784,7 +791,7 @@ index 07a8029a..93708dc6 100644
      if (l < 0) l = 0;
      int was = -1;
      if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOG("main: frame limit %d fps (%s)", l, g_fps_limit_src); }
-@@ -643,7 +643,7 @@ int nxhost_fps_decoupled(void) {
+@@ -656,7 +656,7 @@ int nxhost_fps_decoupled(void) {
      return PLAT_ANDROID && gate_obs_present(OBS_SEAD_RATE) && sead_rate_on();   // live: the in-game panel may turn it off
  }
  static void fps_limit_wait(void) {
@@ -793,7 +800,7 @@ index 07a8029a..93708dc6 100644
      int lim = limit_raw();
      // PEANUTS: Preserve fixed-rate cinematics.
      int fixed = dm_fps_elapsed_step() && (__atomic_load_n((const uint32_t *)(dm_fps_state + 0x24), __ATOMIC_RELAXED) || dm_movie_playing());
-@@ -679,7 +679,7 @@ static int hold60_on(void) {
+@@ -692,7 +692,7 @@ static int hold60_on(void) {
  }
  // The host's frame step (hle_nvn.c fstep_hold, a game with FRAME_STEP stubs: Ocarina of Time) takes Hold 60 fps as fps_hold off: frames are not held longer than the cap's
  // vsyncs, each shown as soon as it is ready, and a late frame's time is paid back one extra step a frame (game time = real time down to 30 fps) instead of the hold going to 2
@@ -803,10 +810,10 @@ index 07a8029a..93708dc6 100644
  static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
  static void steps_tick(const lock_t *L, int r, int target, const char *src) {
 diff --git a/dm/host/hle_fs.c b/dm/host/hle_fs.c
-index ac95f35e..7e7e7eb4 100644
+index 94007886..c1bef39f 100644
 --- a/dm/host/hle_fs.c
 +++ b/dm/host/hle_fs.c
-@@ -934,6 +934,19 @@ HLE_FORCE("_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE", "fsp-srv; save d
+@@ -964,6 +964,19 @@ HLE_FORCE("_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE", "fsp-srv; save d
  HLE_FORCE("_ZN2nn2fs18GetSaveDataSizeMaxEPlS1_", "fsp-srv; largest save data size: 256 MB data + 256 MB journal", Result, h_fs_SaveSizeMax, int64_t *size, int64_t *journal) {
      if (size) *size = 256 << 20; if (journal) *journal = 256 << 20; return RES_OK;
  }
@@ -826,7 +833,7 @@ index ac95f35e..7e7e7eb4 100644
  // nn::fs::GetCacheStorageMax(int *index_max, int64_t *size_max): the highest cache storage index and the most data and journal one may take, which the SDK reads from the
  // application's control data (NACP CacheStorageIndexMax +0x3188, CacheStorageDataAndJournalSizeMax +0x3180). The host reads them from the control data the .nup carries (the
  // package's meta record 2, nup_image.h nup_meta_record); without it (a folder dump, an NSP read in place) 0 and 0, a game that declared no cache storage. Without the take-over
-@@ -1623,12 +1636,54 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
+@@ -1668,12 +1681,54 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
  static int labels_on(void) {
      static int on = -1;
      if (on < 0) {
@@ -883,7 +890,7 @@ index ac95f35e..7e7e7eb4 100644
  static __thread int g_labels_busy;
  // An anonymous file for the patched archive: a memfd on Linux and Android; elsewhere (the Mac host has no memfd_create) an unlinked temporary file
  static int lb_anon_fd(void) {
-@@ -1642,8 +1697,332 @@ static int lb_anon_fd(void) {
+@@ -1687,8 +1742,332 @@ static int lb_anon_fd(void) {
      return fd;
  #endif
  }
@@ -1216,7 +1223,7 @@ index ac95f35e..7e7e7eb4 100644
      size_t pl = strlen(path); if (pl < 9 || strcmp(path + pl - 9, ".bfarc.zs") || !strstr(path, "/Font/")) return -1;   // content:/Font/Font.Nin_Ounce_NVN2.bfarc.zs
      g_labels_busy = 1; int fd = -1; uint8_t *z = NULL, *a = NULL, *o = NULL; uint64_t h = 0; int64_t zn = 0;
      if (h_fs_OpenFile(&h, path, MODE_READ) != RES_OK) goto out;
-@@ -1673,6 +2052,7 @@ out:
+@@ -1718,6 +2097,7 @@ out:
  }
  #else
  static int labels_open(const char *path, int mode) { (void)path; (void)mode; return -1; }
@@ -1285,7 +1292,7 @@ index 627469a0..4673a44d 100644
  }
  
 diff --git a/dm/host/hle_sdk16.c b/dm/host/hle_sdk16.c
-index 272d3c49..6949d0cb 100644
+index 8507eadf..9b555fd3 100644
 --- a/dm/host/hle_sdk16.c
 +++ b/dm/host/hle_sdk16.c
 @@ -155,6 +155,7 @@ static font_t font_resolve(int t) {
@@ -1297,7 +1304,7 @@ index 272d3c49..6949d0cb 100644
      // PEANUTS begin: with DM_SHARED_FONT set (the app sets it to the firmware's standard font) the Chinese and Korean types got that font, which has only the
      // characters Japanese shares: the rest drew as "?" (Pokemon Shield in Chinese). The firmware's own fonts for these types, when they lie beside the standard
 diff --git a/dm/host/loader.c b/dm/host/loader.c
-index b8e6e544..23c62d41 100644
+index c49610b9..6e037da6 100644
 --- a/dm/host/loader.c
 +++ b/dm/host/loader.c
 @@ -290,7 +290,8 @@ static void read_layout(module_t *m, const char *dir) {
@@ -5170,7 +5177,7 @@ index 00000000..b935d030
 +size_t pn_rt_status(PnRt *rt, char *buf, size_t n) { (void)rt; if (buf && n) snprintf(buf, n, "no companion runtime on Linux"); return strlen("no companion runtime on Linux"); }
 +void pn_rt_stop_stats(uint64_t *stops, uint64_t *failed, uint64_t *longest_us) { if (stops) *stops = 0; if (failed) *failed = 0; if (longest_us) *longest_us = 0; }
 diff --git a/dm/host/plat/plat.h b/dm/host/plat/plat.h
-index 7a99cf9b..db1fcabc 100644
+index 04d5d2ba..b571ec07 100644
 --- a/dm/host/plat/plat.h
 +++ b/dm/host/plat/plat.h
 @@ -12,10 +12,19 @@
@@ -11693,35 +11700,34 @@ index 754163d5..cf4c47c4 100644
          key = 'FPS_LIMIT_STATE_OFF' if LIMIT_STATE else 'FPS_STATE_OFF'
          f.write(f'# {key}\t{FS_STATE_OFF:#x}\n')
 diff --git a/peanuts-docs/agents/symptoms.md b/peanuts-docs/agents/symptoms.md
-index 72f407f1..b12a1ebf 100644
+index 64ada4ee..8af349cb 100644
 --- a/peanuts-docs/agents/symptoms.md
 +++ b/peanuts-docs/agents/symptoms.md
-@@ -205,6 +205,7 @@ One line per symptom in the [subsystem references](../reference/): what you see
- - GPU memory grows with repeated `nvnTextureReadTexels` calls on a long-lived game thread, even after each readback completes. → [GPU readback without an autorelease pool](../reference/memory.md#gpu-readback-without-an-autorelease-pool)
+@@ -228,6 +228,7 @@ One line per symptom in the [subsystem references](../reference/): what you see
  - process footprint and Metal allocation grow during stationary gameplay even after readback fences complete; the deferred-release queue and command allocator sizes remain bounded. → [Completion readbacks survive a guest waiter's pool](../reference/memory.md#completion-readbacks-survive-a-guest-waiters-pool)
  - readiness passes, then a black picture with audio; `pool memory ... placed map -5`, missing placed RAM and skipped index-buffer draws. Issue #47's Pokémon Sword 1.3.2 log on Mali-G57/PanVK `58f2c55854` contains 375 placement failures. `-5` is `VK_ERROR_MEMORY_MAP_FAILED`; it does not establish why that driver rejected the map. <!-- PEANUTS: guest-memory probe --> → [Advertised placed maps reject guest-buffer remaps (Android)](../reference/memory.md#advertised-placed-maps-reject-guest-buffer-remaps-android)
+ - The game aborts when its first worker thread tries to map a stack outside the Android guest reservation. → [Relocate the legacy SDK thread-stack allocator](../reference/memory.md#relocate-the-legacy-sdk-thread-stack-allocator)
 +- A game crashes with SIGSEGV a few seconds into its start, reading a module-relative address past the end of `main` (`CRASH sig=11 ... pc=main+0x1c180`, the fault address in a `---p` mapping: a glibc arena's reserved tail). Whether it crashes depends on what the process happened to map after `main`: the same pack ran on one console and crashed on another. → [Modules back to back on the Linux host](../reference/memory.md#modules-back-to-back-on-the-linux-host)
  
  ## Threads
  
-@@ -959,6 +960,8 @@ One line per symptom in the [subsystem references](../reference/): what you see
- - <!-- PEANUTS(upstream-candidate) -->(Android, TBDR Adreno) vegetation/foliage and geometry flickering on meshes (grass, vines) drawn by a fragment shader that writes the bound colour target through a writable storage image (`imageStore`) without raster colour outputs. → [Image-only fragment draws into a loaded colour attachment overwrite tiles with DONT_CARE/STORE (Android)](../reference/rendering.md#image-only-fragment-draws-into-a-loaded-colour-attachment-overwrite-tiles-with-dont_carestore-android)
- - (Android) Intermittent pitch-black crowd and arena probes (~50% of cold fast-skip launches) even with `DM_VK_EAGER_TEX=1`, while players and court remain lit. → [Mid-submission VkImage replacement leaves Set 1 bindless pool descriptors stale until next submission (Android)](../reference/rendering.md#mid-submission-vkimage-replacement-leaves-set-1-bindless-pool-descriptors-stale-until-next-submission-android)
+@@ -1031,6 +1032,8 @@ One line per symptom in the [subsystem references](../reference/): what you see
  - (Android) `[RED] vk: depth resolve is not on Vulkan yet` once per run; 3D geometry occludes inconsistently or disappears behind backgrounds when a game resolves an MSAA depth buffer (`DM_COPY_RESOLVE` with `samples > 1` on a depth aspect). <!-- PEANUTS(upstream-candidate) --> → [Multisample depth resolves skipped on Vulkan (Android)](../reference/rendering.md#multisample-depth-resolves-skipped-on-vulkan-android)
+ - (Android) rectangular dark-box dropouts aligned to `32x32` screen tiles across lit floors and pillars in clustered-lighting passes, shifting with camera pitch; no Vulkan validation or shader errors. → [Multi-target GlobalToStorage bounds checks on non-c0 uniform pointers return zero (Android)](../reference/rendering.md#multi-target-globaltostorage-bounds-checks-on-non-c0-uniform-pointers-return-zero-android)
+ - Gameplay freezes after loading or moving while the Android menu stays responsive. The game waits for an end timestamp that was recorded but never replayed. → [NVN command tails reused across disjoint guest grants](../reference/rendering.md#nvn-command-tails-reused-across-disjoint-guest-grants)
 +- Started from Steam's Game Mode (`ENABLE_GAMESCOPE_WSI=1`, Gamescope's WSI layer on), a game crashes within its first presents, at a different place each run: SIGSEGV in the driver while the present records its copy into the swapchain image (`vkCmdBlitImage` from `present_one`, `vkCmdBeginRendering` from `ovl_draw`), in the layer's swapchain map, in `wl_list_remove`, or a GPU hang. Started from the game folder (no layer), or with `DISABLE_GAMESCOPE_WSI=1`, the same pack runs. → [Gamescope's WSI layer corrupts the heap on a past-timing query (Linux, Steam's Game Mode)](../reference/rendering.md#gamescopes-wsi-layer-corrupts-the-heap-on-a-past-timing-query-linux-steams-game-mode)
 +- Shader-compile hitches at every start, in places played before: `pipeline made on the frame path (… ms, linked), not in the prewarm list`, the `[longframe]` line's new pipelines taking 10-165 ms each (one frame of 996 ms with 10), and the shader parts line saying `0 programs of the profile (0 prepared), … set by the game, 0 of them new to the lists (0 compiled in the background)`. → [The Linux host never prepared the shader parts of the programs it had learned (Linux)](../reference/rendering.md#the-linux-host-never-prepared-the-shader-parts-of-the-programs-it-had-learned-linux)
  
  ## Shaders
  
 diff --git a/peanuts-docs/reference/memory.md b/peanuts-docs/reference/memory.md
-index e777aaf6..47f8f82b 100644
+index 46fbfe60..ab77ddd3 100644
 --- a/peanuts-docs/reference/memory.md
 +++ b/peanuts-docs/reference/memory.md
-@@ -739,3 +739,10 @@ The guest address space, heaps, pools, virtual address memory and the allocators
- - **Change:** `dm/peanuts/peanuts_memory_probe.h` allocates a buffer with guest usage and the selected guest memory type, writes through an ordinary map, remaps at an aligned reserved address, checks both ends, writes back and verifies those bytes through another ordinary map. Both readiness and launch test advertised support. Failure tries the existing exported-memory alias probe; only a passing alias is selected. Without either path, readiness fails with `memory.placedProbe` instead of reporting the advertised feature as usable. A small successful probe does not promise every larger allocation or guest address will map.
- - **Checks:** `python3 -m unittest peanuts.tests.test_placed_memory_probe`; `python3 dm/tools/tests/test_android_readiness.py`. Mock drivers cover rejected remaps, wrong addresses, lost bytes, initial-map and unmap failures, cleanup and a valid remap. Readiness checks cover a failed advertised feature and a tested alias rescuing it. The probe passed during a Three Houses launch on AYN Thor/Turnip V39; no Mali device was available, so neither a working Mali fallback nor corrected Sword rendering is claimed.
- <!-- PEANUTS end -->
-+
+@@ -770,3 +770,9 @@ The guest address space, heaps, pools, virtual address memory and the allocators
+ - **Cause:** SDK 0.12.17 sets fixed stack bounds before the stack-region GetInfo types existed.
+ - **Fix:** After Horizon startup, use the host stack reservation only if the exported resource manager lies in writable SDK data and the initialized page bounds and guard match the legacy layout.
+ - **Found on:** Minecraft: Story Mode - The Complete Adventure 1.0.0.
 +### Modules back to back on the Linux host
 +
 +- **Symptom:** A game crashes with SIGSEGV a few seconds into its start, reading a module-relative address past the end of `main` (`CRASH sig=11 ... pc=main+0x1c180`, the fault address in a `---p` mapping: a glibc arena's reserved tail). Whether it crashes depends on what the process happened to map after `main`: the same pack ran on one console and crashed on another.
@@ -11729,14 +11735,13 @@ index e777aaf6..47f8f82b 100644
 +- **Fix:** The arena is reserved on the Linux host too (`#if PLAT_ANDROID || PLAT_LINUX`), as `DM_MODULE_ARENA` in [env_switches.tsv](../env_switches.tsv) already described. The log shows `module arena ...: 4 modules back to back in load order`.
 +- **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#found-on-this-game) (Pocknix on an AYN Odin 2, glibc 2.43).
 diff --git a/peanuts-docs/reference/rendering.md b/peanuts-docs/reference/rendering.md
-index e12a77a8..fc396277 100644
+index b096eb93..65bb5ca6 100644
 --- a/peanuts-docs/reference/rendering.md
 +++ b/peanuts-docs/reference/rendering.md
-@@ -2272,3 +2272,17 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
- - **Found on:** DARK SOULS: REMASTERED 1.0.3 (`01004AB00A260000`) on AYN Thor (`PurpleVK T30` and Qualcomm `512.676.53`: `[dm] [vk] depth resolve drawn (format 130): serial 24 level 0 -> serial 12 level 0, 1920x1080`, `0` depth-resolve REDs, restored depth occlusion).
- - **Check:** `make -C dm/host/tests GAME=0100000000010000 B=/tmp/b /tmp/b/t_android_depth_resolve` (validates embedded `vka_depthcopy_frag` / `vka_depthresolve_frag` SPIR-V headers and `vka_t2tpath.h`), `spirv-val --target-env vulkan1.1`, plus `nxreplay` on Turnip and Qualcomm (`0` depth-resolve REDs).
- <!-- PEANUTS(upstream-candidate) end -->
-+
+@@ -2382,3 +2382,16 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
+ - **Cause:** A recording can switch guest blocks with AddCommandMemory. Its handle stays in the first block. Treating all bytes from that handle through the last jump as one range makes an unrelated grant in the gap release the live host segment. Two command lists then jump to the same segment and the later one overwrites the first list's tail.
+ - **Fix:** In hostseg_take limit the origin to the current recording within the latest guest grant. The byte count resets on a guest grant. Chained host segments inherit the original range. The t_nvn regression checks that a grant in the gap preserves the report and a grant covering the actual jump releases the tail.
+ - **Found on:** Borderlands 3 Ultimate Edition 1.0.3, AYN Odin3, Android 15, Turnip Gen8 V41. The Spendopticon reproduced this on a 0.2.0 build.
 +### Gamescope's WSI layer corrupts the heap on a past-timing query (Linux, Steam's Game Mode)
 +
 +- **Symptom:** Started from Steam's Game Mode (`ENABLE_GAMESCOPE_WSI=1`, Gamescope's WSI layer on), a game crashes within its first presents, at a different place each run: SIGSEGV in the driver while the present records its copy into the swapchain image (`vkCmdBlitImage` from `present_one`, `vkCmdBeginRendering` from `ovl_draw`), in the layer's swapchain map, in `wl_list_remove`, or a GPU hang. Started from the game folder (no layer), or with `DISABLE_GAMESCOPE_WSI=1`, the same pack runs.
@@ -11751,7 +11756,7 @@ index e12a77a8..fc396277 100644
 +- **Fix:** `front_linux.c` calls `vka_pso_prepare_launch` before the guest, as the Android front end does, after opening the controller and before handing the window to the replay. While it runs, `menu_linux.c` draws a preparing screen on the window with Xlib (`front_x11_put_rgba`, from the event pump's thread): progress, time left, and B for Play anyway (`nxhost_prewarm_skip`). Tears of the Kingdom on the Odin 2: 5,076 learned programs prepared in 62.6 s on 4 threads at the first start, 0.2 s at the next; no frame-path pipeline in the start that followed. A thread-local added to the host moves its thread slots (`DM_SLOT_TLS_NEG`, baked into each pack): stb_image's, for the screen's cover, moved them from 0xe48 to 0xe50 and the host refused the packs, so it is built with `STBI_NO_THREAD_LOCALS`.
 +- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md#found-on-this-game) (Pocknix on an AYN Odin 2).
 diff --git a/scripts/pack_android.py b/scripts/pack_android.py
-index f04cd674..4fea8694 100755
+index d0fd3ec6..dbc2401b 100755
 --- a/scripts/pack_android.py
 +++ b/scripts/pack_android.py
 @@ -41,6 +41,7 @@ import game
@@ -11762,7 +11767,7 @@ index f04cd674..4fea8694 100755
  REWRITER = ('patch_nso.py', 'nso.py', 'nso_code.py', 'nso_asm.py', 'nso_match.py', 'sdk_patches.py', 'ue_cvar.py', 'ue_malloc.py', 'fps_target.py', 'ue_region.py', 'loader_census.py')
  FORMAT = 1   # pack.tsv format; the launcher refuses another. Never raised: a new fact is a new optional row, which every reader skips when it does not know it (contract_rows)
  
-@@ -907,8 +908,8 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
+@@ -926,8 +927,8 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
              print(f'  {m}: rewriting {src} (in process)', flush=True)
              t0 = time.monotonic()
              width = 1000 * size[m] // total
@@ -11773,7 +11778,7 @@ index f04cd674..4fea8694 100755
              if rc:
                  tail = (out / f'rewrite_{m}.log').read_text(errors='replace').splitlines()[-20:]
                  raise Error(f'patch_nso.py exit code {rc} on {m}:\n' + '\n'.join(tail))
-@@ -930,7 +931,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
+@@ -949,7 +950,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
                  m = pending.pop(0); kf = out / f'{m}.android.key'; kf.unlink(missing_ok=True); shutil.rmtree(staging(out, m), ignore_errors=True)
                  print(f'  {m}: rewriting {todo[m][0]}', flush=True)
                  log = open(out / f'rewrite_{m}.log', 'w')
@@ -11782,7 +11787,7 @@ index f04cd674..4fea8694 100755
              for m in list(procs):
                  p, log = procs[m]
                  if p.poll() is None: continue
-@@ -972,7 +973,7 @@ def rewrite_variants(py, srcs, out, g, in_process=False, modded=(), xmod=None):
+@@ -991,7 +992,7 @@ def rewrite_variants(py, srcs, out, g, in_process=False, modded=(), xmod=None):
              (vout / f'{m}.xmod.tsv').unlink(missing_ok=True)   # PEANUTS: an earlier build's table, which the loader would apply; this rewrite writes it again when m has one (cross_module removes the pack's own the same way)
              print(f'  {m} ({v}): rewriting', flush=True)
              t0, src, log = time.monotonic(), rewriter_src(srcs[m], out, m), vout / f'rewrite_{m}.log'
