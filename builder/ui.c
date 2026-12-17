@@ -3914,7 +3914,7 @@ void ui_cheat_pick_done(const char *path) {
     char m[200]; snprintf(m, sizeof m, L("%d cheat(s) importado(s): ligue os que quiser", "%d cheat(s) imported: turn on the ones you want"), n); say_ok(m);
 }
 // mods
-typedef struct { char name[200], romfs[400], port[64]; int on, code, shd; } mod_t;   // port: the game's mod port that knows this mod, not run yet (pn_mods.py port)   // shd: 0 none (no romfs), 1 to do, 2 its library, 3 no new shader, 4 failed
+typedef struct { char name[200], romfs[400], port[64], sd[400]; int on, code, shd; } mod_t;   // sd: its SD card files (DM_SDCARD_OVERLAY): sdcard/ (the Android app's layout), else the mod's folder when it is an SD card's root (atmosphere/ beside Cobalt's engage/, a log folder...)   // port: the game's mod port that knows this mod, not run yet (pn_mods.py port)   // shd: 0 none (no romfs), 1 to do, 2 its library, 3 no new shader, 4 failed
 // The shader library version of the tools (dm/gfx/nvn/dmsh_chain_vk.h DMSH_VK_CHAIN): a mod's own shaders are made for one (pn_mods.py shaders)
 static const char *mod_chain(void) {
     static char c[40]; static int done;
@@ -3942,6 +3942,10 @@ static void mods_load(const game_t *g) {
             char rel[200]; snprintf(rel, sizeof rel, cand[k], tid);
             char q[1900]; snprintf(q, sizeof q, "%s/%s", p, rel);
             if (is_dir(q)) snprintf(m->romfs, sizeof m->romfs, "mods/%s/%s", e->d_name, rel);
+        }
+        {   char q[1900]; snprintf(q, sizeof q, "%s/sdcard", p);
+            if (is_dir(q)) snprintf(m->sd, sizeof m->sd, "mods/%s/sdcard", e->d_name);
+            else { snprintf(q, sizeof q, "%s/atmosphere", p); if (is_dir(q)) snprintf(m->sd, sizeof m->sd, "mods/%s", e->d_name); }
         }
         // its code: modules (exefs/), patch sets (exefs_patches/), Skyline plugins (romfs/skyline/plugins): the same test as pn_mods.py Mod.code
         const char *ex[6] = {"exefs", "atmosphere/contents/%s/exefs", "contents/%s/exefs", "%s/exefs", "exefs_patches", "atmosphere/exefs_patches"};
@@ -4016,6 +4020,10 @@ static void mods_save(const game_t *g) {
     }
     if (f) fclose(f);
     env_put("DM_ROMFS_OVERLAY", ov);
+    // the mods' SD card files, read before the game's own card folder (DM_SDCARD, run.sh): first mod first, as the overlay (hle_fs.c MountSdCard)
+    char sd[4000] = ""; n = 0;
+    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].sd[0]) n += (size_t)snprintf(sd + n, n < sizeof sd ? sizeof sd - n : 0, "%s%s", n ? ":" : "", mods[i].sd);
+    env_put("DM_SDCARD_OVERLAY", sd);
     // the mods' own shaders (pn_mods.py shaders), first mod first, as the overlay
     char sl[4000] = ""; n = 0;
     for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].shd == 2)
@@ -4065,7 +4073,12 @@ static void mc_rows(const game_t *g) {
         for (int i = 0; i < nch_files; i++) { arow_t *r = row_add(RW_ACT, AC_CH_DELFILE, ch_files[i], L("Remover", "Remove"), U_BAD, L("Tira este arquivo e os cheats dele.", "Takes this file and its cheats out.")); r->arg = i; }
     }
     row_add(RW_HEAD, 0, L("Mods", "Mods"), "", U_DIM, "");
-    if (!nmods) row_add(RW_INFO, 0, L("Nenhum mod ainda", "No mods yet"), "", U_DIM, "");
+    {   // where to put them: <builds>/Peanuts Mods/<game name [titleID]> (nxb.c game_mods_link; mods/ in the game's folder is a link to it)
+        char md[1300], rp[PATH_MAX]; snprintf(md, sizeof md, "%s/mods", g->dir);
+        const char *w = realpath(md, rp) ? rp : md; const char *r = strstr(w, "/" MODS_ROOT "/"); if (r) w = r + 1;
+        row_add(RW_INFO, 0, L("Pasta dos mods", "Mods folder"), w, U_DIM, "");
+    }
+    if (!nmods) row_add(RW_INFO, 0, L("Nenhum mod ainda: coloque as pastas dos mods na pasta acima", "No mods yet: put the mods' folders in the folder above"), "", U_DIM, "");
     int place = 0;
     for (int i = 0; i < nmods && narow < 76; i++) {
         mod_t *m = &mods[i];
@@ -4079,8 +4092,8 @@ static void mc_rows(const game_t *g) {
     {   // the mods' code and their own shaders
         int np = 0; for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].port[0]) np++;
         if (np) row_add(RW_ACT, AC_MOD_PORT, L("Converter mods para esta versão do jogo", "Convert mods for this version of the game"), L("Precisa converter", "To do"), U_WARN,
-                        L("Um mod ligado foi feito para outra versão, e o Peanuts tem a conversão dele (como o CTGP Deluxe no Mario Kart 8): o código dele sai e os arquivos vão para os lugares desta versão. Precisa de Java 17+.",
-                          "A mod that is on was made for another version, and Peanuts has its conversion (as CTGP Deluxe on Mario Kart 8): its code goes and its files go to this version's places. Needs Java 17+."));
+                        L("Um mod ligado foi feito para outra versão, e o Peanuts tem a conversão dele (como o CTGP Deluxe no Mario Kart 8): o código dele sai e os arquivos vão para os lugares desta versão. O Peanuts já traz o Java que ela usa.",
+                          "A mod that is on was made for another version, and Peanuts has its conversion (as CTGP Deluxe on Mario Kart 8): its code goes and its files go to this version's places. Peanuts carries the Java it uses."));
         int ps = mod_pack_state(g), sh = 0, shf = 0;
         for (int i = 0; i < nmods; i++) if (mods[i].on) { if (mods[i].shd == 1) sh++; if (mods[i].shd == 4) shf++; }
         if (ps) row_add(RW_ACT, AC_MOD_BUILD, L("Montar com o código dos mods", "Build with the mods' code"), ps == 1 ? L("Pronto", "Ready") : L("Precisa montar", "To do"), ps == 1 ? U_OK : U_WARN,
@@ -4091,7 +4104,7 @@ static void mc_rows(const game_t *g) {
                           "Translates the new shaders the mods' files bring (models of their own), once per mod. Without it those models are not drawn."));
     }
     row_add(RW_ACT, AC_MOD_IMPORT, L("Importar mod (pasta)…", "Import a mod (folder)…"), "", U_DIM,
-            L("A pasta do mod com romfs/ dentro (ou atmosphere/contents/<title ID>/romfs). Ela é copiada para mods/ na pasta do jogo.", "The mod's folder with romfs/ inside (or atmosphere/contents/<title ID>/romfs). It is copied into mods/ in the game's folder."));
+            L("A pasta do mod com romfs/ dentro (ou atmosphere/contents/<title ID>/romfs). Ela é copiada para a pasta dos mods (Peanuts Mods). Também dá para copiar direto para lá.", "The mod's folder with romfs/ inside (or atmosphere/contents/<title ID>/romfs). It is copied into the mods folder (Peanuts Mods); copying it there yourself works too."));
     int off = 0; for (int i = 0; i < nmods; i++) if (!mods[i].on) off++;
     if (off) row_add(RW_ACT, AC_MOD_PURGE, L("Apagar os mods desligados", "Delete the mods that are off"), "", U_BAD, L("Apaga do disco as pastas dos mods que estão desligados.", "Deletes the folders of the mods that are off."));
 }

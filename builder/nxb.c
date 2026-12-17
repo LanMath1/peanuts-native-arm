@@ -729,6 +729,36 @@ static void add_flat_nups(const char *dir) {
     }
     closedir(d);
 }
+// Every game's mods live in one folder the user can reach (and share over the network): <builds>/Peanuts Mods/<game name [titleID]>/,
+// one folder per installed game (the name without the version, so the mods stay through an update), linked as <game>/mods.
+// The mods of a game folder from before (a real mods/ folder) move in once. Removing a game keeps its mods (rm_rf does not follow links).
+#define MODS_ROOT "Peanuts Mods"
+static void game_mods_link(const char *dir) {
+    const char *b = strrchr(dir, '/'); b = b ? b + 1 : dir;
+    char name[400]; snprintf(name, sizeof name, "%s", b);
+    char *v = strstr(name, "][v"); if (v) v[1] = 0;   // "Game [titleID][v393216]" -> "Game [titleID]"
+    char root[1200], tgt[1700], link[1400];
+    snprintf(root, sizeof root, "%s/" MODS_ROOT, builds_dir); mkdir_p(root);
+    snprintf(tgt, sizeof tgt, "%s/%s", root, name); mkdir_p(tgt);
+    snprintf(link, sizeof link, "%s/mods", dir);
+    struct stat ls;
+    if (lstat(link, &ls) == 0 && S_ISLNK(ls.st_mode)) {
+        char cur[1700]; ssize_t n = readlink(link, cur, sizeof cur - 1); if (n < 0) n = 0; cur[n] = 0;
+        if (!strcmp(cur, tgt) || is_dir(link)) return;   // in place (or still reaching the mods of a builds folder from before)
+        unlink(link);
+    } else if (lstat(link, &ls) == 0 && S_ISDIR(ls.st_mode)) {
+        DIR *d = opendir(link); struct dirent *e; int left = 0;
+        while (d && (e = readdir(d))) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            char a[1600], z[1900]; snprintf(a, sizeof a, "%s/%s", link, e->d_name); snprintf(z, sizeof z, "%s/%s", tgt, e->d_name);
+            if (lstat(z, &ls) == 0 || rename(a, z)) { left++; fprintf(stderr, "nxb: mods: %s stays in %s (%s has one of that name, or it did not move)\n", e->d_name, link, tgt); }
+        }
+        if (d) closedir(d);
+        if (left || rmdir(link)) return;
+        printf("nxb: mods: the mods of %s moved to %s\n", b, tgt);
+    } else if (lstat(link, &ls) == 0) return;   // a file named mods: left alone
+    if (symlink(tgt, link)) fprintf(stderr, "nxb: mods: link %s -> %s failed: %s\n", link, tgt, strerror(errno));
+}
 static void lib_sort(void);   // ui.c: Settings > Library order
 static void scan_library(void) {
     ngames = 0;
@@ -739,8 +769,9 @@ static void scan_library(void) {
             if (e->d_name[0] == '.') continue;   // hidden (and the .incoming build folder)
             char full[1400]; snprintf(full, sizeof full, "%s/%s", builds_dir, e->d_name);
             if (!is_dir(full)) continue;
-            if (strstr(e->d_name, "-work")) continue;
-            add_game_folder(full);
+            if (strstr(e->d_name, "-work") || !strcmp(e->d_name, MODS_ROOT)) continue;
+            int had = ngames; add_game_folder(full);
+            if (ngames > had) game_mods_link(full);   // a game: its folder in Peanuts Mods
         }
         closedir(d);
     }
@@ -1379,13 +1410,15 @@ static void fmt_eta(int sec, char *out, size_t n) {
 }
 
 static void rm_rf(const char *path) {
+    { struct stat ls; if (lstat(path, &ls) == 0 && S_ISLNK(ls.st_mode)) { unlink(path); return; } }
     DIR *d = opendir(path);
     if (d) {
         struct dirent *e;
         while ((e = readdir(d))) {
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
             char full[1600]; snprintf(full, sizeof full, "%s/%s", path, e->d_name);
-            if (is_dir(full)) rm_rf(full); else unlink(full);
+            struct stat ls;   // a symlink (a game's mods/ link into Peanuts Mods, android-pack-mods/shaders) goes, never what it points to
+            if (lstat(full, &ls) == 0 && S_ISDIR(ls.st_mode)) rm_rf(full); else unlink(full);
         }
         closedir(d);
     }
@@ -1422,7 +1455,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 14"   // 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
+#define LAUNCHER_TAG "# nxb-launcher 15"   // 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1508,6 +1541,9 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "case \"$DM_CHEATS\" in \"\"|/*) ;; *) export DM_CHEATS=\"$D/$DM_CHEATS\" ;; esac\n"
             "if [ -n \"$DM_ROMFS_OVERLAY\" ]; then O=\"\"; IFS=:; for P in $DM_ROMFS_OVERLAY; do case \"$P\" in /*) ;; *) P=\"$D/$P\" ;; esac; O=\"${O:+$O:}$P\"; done; unset IFS; export DM_ROMFS_OVERLAY=\"$O\"; fi\n"
             "if [ -n \"$DM_VK_SHLIB_MODS\" ]; then O=\"\"; IFS=:; for P in $DM_VK_SHLIB_MODS; do case \"$P\" in /*) ;; *) P=\"$D/$P\" ;; esac; O=\"${O:+$O:}$P\"; done; unset IFS; export DM_VK_SHLIB_MODS=\"$O\"; fi\n"
+            "if [ -n \"$DM_SDCARD_OVERLAY\" ]; then O=\"\"; IFS=:; for P in $DM_SDCARD_OVERLAY; do case \"$P\" in /*) ;; *) P=\"$D/$P\" ;; esac; O=\"${O:+$O:}$P\"; done; unset IFS; export DM_SDCARD_OVERLAY=\"$O\"; fi\n"
+            "# the game's SD card (mods with code use it: Skyline's log, Cobalt's mods and config): its own folder, which takes the writes\n"
+            "[ -n \"$DM_SDCARD\" ] || export DM_SDCARD=\"$D/sdcard\"\n"
             "# the game built with the code of its mods (Mods & cheats > Build with the mods' code), when its mods with code are on; else the game's own\n"
             "PK=\"$D/%s-work/android-pack\"\n"
             "[ \"$NXB_MOD_PACK\" = 1 ] && [ -f \"$D/%s-work/android-pack-mods/pack.tsv\" ] && PK=\"$D/%s-work/android-pack-mods\"\n"

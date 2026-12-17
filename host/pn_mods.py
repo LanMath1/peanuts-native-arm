@@ -10,6 +10,7 @@
 #   pn_mods.py status <game folder>    what each mod has and whether the build with mods is current
 #   pn_mods.py port <game folder>      a mod that one of the game's mod ports knows (dm/games/<titleID>/mod_ports/*.tsv: CTGP Deluxe on Mario Kart 8 Deluxe) converted
 #                                      in place as the Android app installs it (dev.peanuts.mods.ModPort / PortInstall, run with a Java 17+: port/PnPort.java)
+#   pn_mods.py precompile <dir>        the mod port's Java classes into <dir>/<hash> (make_appimage: the AppImage then needs only its Java runtime)
 #   pn_mods.py gamefile <game> <path>  one file of the game's RomFS to standard output (the port reads the game's own files with it)
 #
 # The rules are the Android app's (dev.peanuts.build.ModBuild, dev.peanuts.mods.ModStore / ModShaders): mods in mods/enabled.txt order, the first one on wins a
@@ -252,29 +253,53 @@ def cmd_gamefile(game, path):
     return 1   # not in the game (a Booster Course Pass track without the pass): the port skips it
 
 
-def java_bin():
-    """A Java 17+ with javac: JAVA_HOME, a JDK unpacked in ~/.local/jdk, else the system's"""
-    cands = []
+def java_bin(compiler=False):
+    """A Java 17+ (its bin folder): the one the AppImage carries (peanuts-port/jre, java.base only), JAVA_HOME, a JDK unpacked in ~/.local/jdk, else the system's.
+    compiler: one with javac too (only when the port's classes are not compiled yet: the AppImage carries them compiled)"""
+    cands = [_port / 'jre/bin']
     if os.environ.get('JAVA_HOME'): cands.append(Path(os.environ['JAVA_HOME']) / 'bin')
     cands += sorted((Path.home() / '.local/jdk').glob('*/bin'), reverse=True)
     for c in cands:
-        if (c / 'java').is_file() and (c / 'javac').is_file(): return c
-    w = shutil.which('javac')
+        if (c / 'java').is_file() and (not compiler or (c / 'javac').is_file()): return c
+    w = shutil.which('javac' if compiler else 'java')
     return Path(w).parent if w else None
 
 
-def port_classes(jb):
-    """dev.peanuts.mods' port classes and PnPort, compiled once per source version into the cache"""
-    import hashlib
+def port_sources():
     src = REPO / 'android/app/src/main/java/dev/peanuts/mods'
-    files = [src / f'{n}.java' for n in ('ModPort', 'PortInstall', 'Sarc', 'Msbt', 'Bflyt', 'Bntx', 'Bflan', 'ModStore')] + [Path(__file__).resolve().parent / 'port/PnPort.java']
-    h = hashlib.sha256(b''.join(f.read_bytes() for f in files)).hexdigest()[:16]
-    out = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'peanuts/pnport' / h
-    if not (out / 'dev/peanuts/mods/PnPort.class').is_file():
-        out.mkdir(parents=True, exist_ok=True)
-        say('port: compiling the mod port (Java)')
-        if subprocess.call([str(jb / 'javac'), '-nowarn', '-d', str(out)] + [str(f) for f in files]): raise SystemExit('[RED] the mod port did not compile')
+    return [src / f'{n}.java' for n in ('ModPort', 'PortInstall', 'Sarc', 'Msbt', 'Bflyt', 'Bntx', 'Bflan', 'ModStore')] + [Path(__file__).resolve().parent / 'port/PnPort.java']
+
+
+def port_hash():
+    import hashlib
+    return hashlib.sha256(b''.join(f.read_bytes() for f in port_sources())).hexdigest()[:16]
+
+
+def compile_port(out):
+    """javac the port's classes into out; None when there is no javac"""
+    jc = java_bin(compiler=True)
+    if not jc: return None
+    out.mkdir(parents=True, exist_ok=True)
+    say('port: compiling the mod port (Java)')
+    if subprocess.call([str(jc / 'javac'), '--release', '17', '-nowarn', '-d', str(out)] + [str(f) for f in port_sources()]): raise SystemExit('[RED] the mod port did not compile')
     return out
+
+
+def port_classes():
+    """dev.peanuts.mods' port classes and PnPort: the ones the AppImage carries (port/classes/<hash>, compiled by make_appimage), else compiled once per source version into the cache"""
+    h = port_hash()
+    for d in (Path(__file__).resolve().parent / 'port/classes' / h, Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'peanuts/pnport' / h):
+        if (d / 'dev/peanuts/mods/PnPort.class').is_file(): return d
+    out = compile_port(d)
+    if not out: raise SystemExit('[RED] the mod port is not compiled and there is no javac to compile it (a JDK 17+ in ~/.local/jdk or JAVA_HOME)')
+    return out
+
+
+def cmd_precompile(out):
+    """make_appimage: the port's classes into <out>/<hash>, so the AppImage needs only its Java runtime"""
+    d = compile_port(Path(out) / port_hash())
+    if not d: raise SystemExit('[RED] precompile: no javac (a JDK 17+ in ~/.local/jdk or JAVA_HOME)')
+    print(d); return 0
 
 
 def unlink_hard(d):
@@ -298,8 +323,8 @@ def cmd_port(game):
         for pf in ports:
             if pf.stem != stem: continue
             jb = java_bin()
-            if not jb: raise SystemExit('[RED] the mod port needs Java 17 or newer (a JDK in ~/.local/jdk, JAVA_HOME or the system\'s)')
-            cls = port_classes(jb)
+            if not jb: raise SystemExit('[RED] the mod port needs Java 17 or newer (the AppImage carries one: peanuts-port/jre)')
+            cls = port_classes()
             say(f'== mod: {m.name} ({pf.stem})')
             unlink_hard(m.dir)
             rc = subprocess.call([str(jb / 'java'), '-cp', str(cls), 'dev.peanuts.mods.PnPort', str(m.dir), tid, str(pf), str(PY), str(Path(__file__).resolve()), str(game)])
@@ -326,6 +351,7 @@ def cmd_status(game):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == 'precompile': sys.exit(cmd_precompile(sys.argv[2]))
     if len(sys.argv) == 4 and sys.argv[1] == 'gamefile': sys.exit(cmd_gamefile(Path(sys.argv[2]).resolve(), sys.argv[3]))
     if len(sys.argv) != 3 or sys.argv[1] not in ('build', 'shaders', 'status', 'port'): raise SystemExit('usage: pn_mods.py build|shaders|status|port <game folder>')
     g = Path(sys.argv[2]).resolve()

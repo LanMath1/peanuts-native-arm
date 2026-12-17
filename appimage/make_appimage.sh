@@ -17,6 +17,9 @@ rm -rf "$A"; mkdir -p "$A/usr/bin" "$A/usr/lib" "$A/usr/share/peanuts"
 cp "$A_SRC/builder/nxb" "$A/usr/bin/nxb"
 cp "$A_SRC/host/link7.sh" "$A_SRC/host/build_host.sh" "$A_SRC/host/game_status.py" "$A_SRC/host/pn_mods.py" "$A_SRC/host/paths.sh" "$A_SRC/host/setup_tools.sh" "$A/usr/share/peanuts/"
 mkdir -p "$A/usr/share/peanuts/port" && cp "$A_SRC/host/port/PnPort.java" "$A/usr/share/peanuts/port/"   # pn_mods.py port: the Android app's mod ports run with Java
+# the port's classes compiled here (a JDK 17+: JAVA_HOME or ~/.local/jdk), so the AppImage runs them with its own Java runtime (peanuts-port/jre, made by appimage/make_jre.sh)
+PEANUTS_ROOT="$ROOT" python3 "$A/usr/share/peanuts/pn_mods.py" precompile "$A/usr/share/peanuts/port/classes" || { echo "precompile do mod port falhou (precisa de um JDK 17+)"; exit 1; }
+[ -x "$ROOT/peanuts-port/jre/bin/java" ] || { echo "sem peanuts-port/jre: rode appimage/make_jre.sh"; exit 1; }
 # the Lexend font inside nxb (builder/ui_font.h) goes with its licence
 mkdir -p "$A/usr/share/peanuts" && cp "$A_SRC/builder/LEXEND-OFL.txt" "$A/usr/share/peanuts/"
 copy_sdl "$A/usr/lib"
@@ -28,7 +31,7 @@ rsync -a --exclude='.build' --exclude='obj*' --exclude='.git' "$ROOT/peanuts-nat
 if [ -d "$ROOT/peanuts-native/peanuts/.build/pymod" ]; then mkdir -p "$A/usr/share/peanuts/peanuts-native/peanuts/.build"; cp -a "$ROOT/peanuts-native/peanuts/.build/pymod" "$A/usr/share/peanuts/peanuts-native/peanuts/.build/"; fi
 echo "--- toolchain"
 mkdir -p "$A/usr/share/peanuts/peanuts-port"
-for d in env dotnet cmake bin toolchain zlib-install lib third_party; do
+for d in env dotnet cmake bin toolchain zlib-install lib third_party jre; do
   [ -d "$ROOT/peanuts-port/$d" ] && rsync -a "$ROOT/peanuts-port/$d" "$A/usr/share/peanuts/peanuts-port/"
 done
 [ -f "$ROOT/peanuts-port/nxhost" ] && cp "$ROOT/peanuts-port/nxhost" "$A/usr/share/peanuts/peanuts-port/nxhost"
