@@ -7,7 +7,12 @@ A=$STAGE/AppDir
 OUT=$OUTDIR/peanuts-native-complete.AppImage
 
 command -v rsync >/dev/null || { echo "sem rsync"; exit 1; }
-[ -x "$A_SRC/builder/nxb" ] || { echo "falta $A_SRC/builder/nxb (builder/build.sh)"; exit 1; }
+# the builder compiled here, from these sources: a binary left from before would carry another NXB_VERSION / TOOLS_TAG (v0.2.6's first build did:
+# the app said 0.2.5, saw its own release as newer and downloaded it again at every start, and never offered its tools)
+( cd "$A_SRC/builder" && sh build.sh ) || { echo "builder/build.sh falhou"; exit 1; }
+V=$(sed -n 's/^#define NXB_VERSION "\(.*\)".*/\1/p' "$A_SRC/builder/nxb.c")
+grep -aq "$V" "$A_SRC/builder/nxb" || { echo "o nxb compilado nao diz a versao $V"; exit 1; }
+echo "nxb $V"
 echo "=== runtime aarch64 ==="
 get_runtime
 ls -l "$RUNTIME"
