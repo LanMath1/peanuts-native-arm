@@ -1422,7 +1422,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 12"   // 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH)
+#define LAUNCHER_TAG "# nxb-launcher 14"   // 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1493,6 +1493,8 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# same version) crashed the movies\n"
             "unset LD_LIBRARY_PATH\n"
             "[ -d \"$D/lib\" ] && export LD_LIBRARY_PATH=\"$D/lib\"\n"
+            "# the host's mod libraries (build_host.sh: dm/mods/<name>), opened only when the game's code names one of their gates\n"
+            "M=\"\"; for F in \"$D\"/lib/libpn_mod_*.so; do [ -f \"$F\" ] && M=\"${M:+$M:}$F\"; done; [ -n \"$M\" ] && export DM_MOD_LIBS=\"$M\"\n"
             "for F in \"$D\"/fonts/*.ttf; do [ -f \"$F\" ] && [ \"${F##*/}\" != nintendo_ext.ttf ] && export DM_SHARED_FONT=\"$F\" && break; done\n"
             "# the button icons (A, B, X, Y, +, -, ...) that games draw their prompts with\n"
             "[ -f \"$D/fonts/nintendo_ext.ttf\" ] && export DM_SHARED_FONT_EXT=\"$D/fonts/nintendo_ext.ttf\"\n"
@@ -1505,21 +1507,27 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# the game's cheats and mods (its page's Mods & cheats) are named from the game folder: made whole here\n"
             "case \"$DM_CHEATS\" in \"\"|/*) ;; *) export DM_CHEATS=\"$D/$DM_CHEATS\" ;; esac\n"
             "if [ -n \"$DM_ROMFS_OVERLAY\" ]; then O=\"\"; IFS=:; for P in $DM_ROMFS_OVERLAY; do case \"$P\" in /*) ;; *) P=\"$D/$P\" ;; esac; O=\"${O:+$O:}$P\"; done; unset IFS; export DM_ROMFS_OVERLAY=\"$O\"; fi\n"
+            "if [ -n \"$DM_VK_SHLIB_MODS\" ]; then O=\"\"; IFS=:; for P in $DM_VK_SHLIB_MODS; do case \"$P\" in /*) ;; *) P=\"$D/$P\" ;; esac; O=\"${O:+$O:}$P\"; done; unset IFS; export DM_VK_SHLIB_MODS=\"$O\"; fi\n"
+            "# the game built with the code of its mods (Mods & cheats > Build with the mods' code), when its mods with code are on; else the game's own\n"
+            "PK=\"$D/%s-work/android-pack\"\n"
+            "[ \"$NXB_MOD_PACK\" = 1 ] && [ -f \"$D/%s-work/android-pack-mods/pack.tsv\" ] && PK=\"$D/%s-work/android-pack-mods\"\n"
             "# the host's output: this run's and the one before (a run from Steam has no other log)\n"
             "mkdir -p \"$D/logs\"\n"
             "[ -f \"$D/logs/last-run.log\" ] && mv -f \"$D/logs/last-run.log\" \"$D/logs/previous-run.log\"\n"
             "# the play time: one line per run in playtime.tsv (start, seconds, exit code), read by the builder's library\n"
             "S=$(date +%%s)\n"
             "# the generic host (one binary for every game) reads the game's profile from these files (build_host.sh writes them beside it)\n"
-            "[ -f \"$D/nxhost.profile\" ] && export DM_PROFILE_PATH=\"$D/nxhost.profile\" DM_PROFILE_SEED=\"$D/nxhost.seed\"\n"
-            "\"$D/nxhost\" \"$D/%s-work/android-pack\" \"$@\" > \"$D/logs/last-run.log\" 2>&1 &\n"
+            "# (the build with mods brings its own when a mod adds a part of the game's code: its module list is not the game's)\n"
+            "if [ -f \"$PK/profile.bin\" ]; then export DM_PROFILE_PATH=\"$PK/profile.bin\" DM_PROFILE_SEED=\"$D/nxhost.seed\"\n"
+            "elif [ -f \"$D/nxhost.profile\" ]; then export DM_PROFILE_PATH=\"$D/nxhost.profile\" DM_PROFILE_SEED=\"$D/nxhost.seed\"; fi\n"
+            "\"$D/nxhost\" \"$PK\" \"$@\" > \"$D/logs/last-run.log\" 2>&1 &\n"
             "P=$!\n"
             "trap 'kill -TERM $P 2>/dev/null' TERM INT HUP\n"
             "wait $P; RC=$?\n"
             "while kill -0 $P 2>/dev/null; do wait $P; RC=$?; done\n"
             "printf '%%s\\t%%s\\t%%s\\n' \"$S\" \"$(( $(date +%%s) - S ))\" \"$RC\" >> \"$D/playtime.tsv\"\n"
             "exit $RC\n",
-            nupname, tid);
+            nupname, tid, tid, tid);
     fclose(f);
     chmod(path, 0755);
 }
@@ -1629,6 +1637,16 @@ static void build_finish_output(void) {
         for (int i = 0; i < 2; i++) {
             snprintf(hs, sizeof hs, "%s/%s", inc, prof[i]); snprintf(hd, sizeof hd, "%s/%s", final, prof[i]);
             unlink(hd); if (is_file(hs) && rename(hs, hd)) fprintf(stderr, "nxb: move %s failed\n", hs);
+        }
+        {   // the host's mod libraries (build_host.sh puts them in lib/ beside the host)
+            char ls[1600], ld[1700]; snprintf(ls, sizeof ls, "%s/lib", inc); snprintf(ld, sizeof ld, "%s/lib", final);
+            DIR *ldir = opendir(ls); struct dirent *le;
+            while (ldir && (le = readdir(ldir))) {
+                if (strncmp(le->d_name, "libpn_mod_", 10)) continue;
+                mkdir_p(ld); char a[1900], b[1900]; snprintf(a, sizeof a, "%s/%s", ls, le->d_name); snprintf(b, sizeof b, "%s/%s", ld, le->d_name);
+                unlink(b); if (rename(a, b)) fprintf(stderr, "nxb: move %s failed\n", a);
+            }
+            if (ldir) closedir(ldir);
         }
         snprintf(ks, sizeof ks, "%s/slot_tls_neg", inc); snprintf(kd, sizeof kd, "%s/android-pack/slot_tls_neg", work_dst);
         if (is_file(ks) && is_dir(work_dst)) { unlink(kd); if (rename(ks, kd)) fprintf(stderr, "nxb: move %s failed\n", ks); }

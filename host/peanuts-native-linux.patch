@@ -810,10 +810,26 @@ index ddbbc392..263d5568 100644
  static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
  static void steps_tick(const lock_t *L, int r, int target, const char *src) {
 diff --git a/dm/host/hle_fs.c b/dm/host/hle_fs.c
-index 94007886..c1bef39f 100644
+index 94007886..3f31a424 100644
 --- a/dm/host/hle_fs.c
 +++ b/dm/host/hle_fs.c
-@@ -964,6 +964,19 @@ HLE_FORCE("_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE", "fsp-srv; save d
+@@ -395,7 +395,15 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
+     atomic_store(&g_mnt[s].first_write_ns, 0);
+     const char *ovl = getenv(rom == 2 ? "DM_SDCARD_OVERLAY" : "DM_ROMFS_OVERLAY");   // PEANUTS: rom 2, the SD card, takes the mods' SD card folders
+     if ((rom || !strcmp(name, "rom")) && ovl)   // PEANUTS: set before the mount is logged, so "(overlay first)" shows for every name the RomFS is mounted under
++    {
+         strlcpy(g_mnt[s].overlay, ovl, sizeof g_mnt[0].overlay);
++        // PEANUTS-LINUX: which mods a start takes files from, once a run (a crash report then says which mods were on, not only that some were)
++        static int said[3]; if (!said[rom == 2 ? 2 : 1]++) {
++            LOG("fs mods: %s folders searched before the game's, the first one with a file wins:", rom == 2 ? "SD card" : "RomFS");
++            char tmp[sizeof g_mnt[0].overlay]; strlcpy(tmp, ovl, sizeof tmp);
++            for (char *sv = NULL, *t = strtok_r(tmp, ":", &sv); t; t = strtok_r(NULL, ":", &sv)) LOG("fs mods:   %s%s", t, access(t, R_OK) ? " (missing)" : "");
++        }
++    }
+     // The transaction directory cannot be set up (leftovers cannot be cleared / clone failed, which really happens on a full disk): do not exit; mount the committed directory read-only -- saves still read, every write fails, commits are no-ops, the committed version is untouched, and the front end is told
+     // (each of these three failures used to call die: with the phone's storage full the game exited as soon as it mounted its saves)
+     int txn_err = 0, k = 0;
+@@ -964,6 +972,19 @@ HLE_FORCE("_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE", "fsp-srv; save d
  HLE_FORCE("_ZN2nn2fs18GetSaveDataSizeMaxEPlS1_", "fsp-srv; largest save data size: 256 MB data + 256 MB journal", Result, h_fs_SaveSizeMax, int64_t *size, int64_t *journal) {
      if (size) *size = 256 << 20; if (journal) *journal = 256 << 20; return RES_OK;
  }
@@ -833,7 +849,7 @@ index 94007886..c1bef39f 100644
  // nn::fs::GetCacheStorageMax(int *index_max, int64_t *size_max): the highest cache storage index and the most data and journal one may take, which the SDK reads from the
  // application's control data (NACP CacheStorageIndexMax +0x3188, CacheStorageDataAndJournalSizeMax +0x3180). The host reads them from the control data the .nup carries (the
  // package's meta record 2, nup_image.h nup_meta_record); without it (a folder dump, an NSP read in place) 0 and 0, a game that declared no cache storage. Without the take-over
-@@ -1668,12 +1681,54 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
+@@ -1668,12 +1689,54 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
  static int labels_on(void) {
      static int on = -1;
      if (on < 0) {
@@ -890,7 +906,7 @@ index 94007886..c1bef39f 100644
  static __thread int g_labels_busy;
  // An anonymous file for the patched archive: a memfd on Linux and Android; elsewhere (the Mac host has no memfd_create) an unlinked temporary file
  static int lb_anon_fd(void) {
-@@ -1687,8 +1742,332 @@ static int lb_anon_fd(void) {
+@@ -1687,8 +1750,332 @@ static int lb_anon_fd(void) {
      return fd;
  #endif
  }
@@ -1223,7 +1239,7 @@ index 94007886..c1bef39f 100644
      size_t pl = strlen(path); if (pl < 9 || strcmp(path + pl - 9, ".bfarc.zs") || !strstr(path, "/Font/")) return -1;   // content:/Font/Font.Nin_Ounce_NVN2.bfarc.zs
      g_labels_busy = 1; int fd = -1; uint8_t *z = NULL, *a = NULL, *o = NULL; uint64_t h = 0; int64_t zn = 0;
      if (h_fs_OpenFile(&h, path, MODE_READ) != RES_OK) goto out;
-@@ -1718,6 +2097,7 @@ out:
+@@ -1718,6 +2105,7 @@ out:
  }
  #else
  static int labels_open(const char *path, int mode) { (void)path; (void)mode; return -1; }

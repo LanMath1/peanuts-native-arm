@@ -2029,14 +2029,20 @@ static int opt_index(const opt_t *o) {   // the current choice
 }
 
 // ------------------------------------------------------------------ jobs: copy / move a game folder, back up / restore saves
-static struct { pid_t pid; int kind; char src[1100], dst[1200], label[200]; long long total; uint32_t t0; } job;   // kind 1 copy, 2 move, 3 backup, 4 restore
+static struct { pid_t pid; int kind; char src[1100], dst[1200], label[200]; long long total; uint32_t t0; } job;   // kind 1 copy, 2 move, 3 backup, 4 restore, 5 a mods step (src: the game, dst: its log)
+static void mods_refresh(const char *dir);   // the Mods screen's env lines again after a mods step (below)
 static int job_start(int kind, const char *label, const char *src, const char *dst, char *const argv[]) {
     if (job.pid > 0) { say_warn(L("Espere a tarefa atual terminar", "Wait for the current task to finish")); return 0; }
     memset(&job, 0, sizeof job); job.kind = kind;
     snprintf(job.label, sizeof job.label, "%s", label); snprintf(job.src, sizeof job.src, "%s", src); snprintf(job.dst, sizeof job.dst, "%s", dst);
     job.total = kind <= 2 ? dir_bytes(src, 0) : 0; job.t0 = sdl.GetTicks();
     pid_t p = fork();
-    if (p == 0) { int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execvp(argv[0], argv); _exit(127); }
+    if (p == 0) {
+        int nul = kind == 5 ? open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644) : open("/dev/null", O_WRONLY);
+        if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
+        if (kind == 5) { build_low_priority(); build_env(); setenv("PEANUTS_ROOT", g_app, 1); }   // as an install: low priority, the tools' environment
+        execvp(argv[0], argv); _exit(127);
+    }
     if (p < 0) return 0;
     job.pid = p; return 1;
 }
@@ -2049,7 +2055,8 @@ static void job_pump(void) {
     if (ok && job.kind == 2) rm_rf(job.src);   // a move between file systems: the copy is complete, the original goes
     char s[300];
     snprintf(s, sizeof s, "%s: %s", job.label, ok ? L("concluído", "done") : L("falhou", "failed"));
-    say(s);
+    if (ok) say(s); else if (job.kind == 5) { char e[1500]; snprintf(e, sizeof e, "%s (%s)", s, job.dst); say_err(e); } else say(s);
+    if (job.kind == 5) mods_refresh(job.src);
     scan_library(); detect_games(); cache_clear();
 }
 static void job_card(void) {
@@ -2057,6 +2064,14 @@ static void job_card(void) {
     int w = 900, h = 150, x = (DW - w) / 2, y = DH - 300;
     rrect(x, y, w, h, 24, alpha(U_CARD2, 250));
     text(x + 40, y + 26, F_ROW, job.label, U_TEXT, w - 80);
+    if (job.kind == 5) {   // the step's last line (a mod's name, the build's stage)
+        static char last[300]; static uint32_t at; uint32_t now = sdl.GetTicks();
+        if (now - at > 500) {
+            at = now; FILE *f = fopen(job.dst, "r");
+            if (f) { char ln[300]; while (fgets(ln, sizeof ln, f)) if (ln[0] && ln[0] != '\n' && ln[0] != '+') { ln[strcspn(ln, "\r\n")] = 0; snprintf(last, sizeof last, "%s", ln); } fclose(f); }
+        }
+        text(x + 40, y + 58, F_SMALL, last, U_DIM, w - 80);
+    }
     int pct = -1;
     if (job.total > 0) { long long done = dir_bytes(job.dst, 0); pct = (int)(done * 100 / job.total); if (pct > 99) pct = 99; }
     rrect(x + 40, y + 88, w - 80, 14, 7, U_BG2);
@@ -3782,7 +3797,7 @@ static void area_icon(int a, int cx, int cy, SDL_Color c) {
 // an area's rows: an option (‹ ›), an action (A), a switch (A), a line of facts, or a heading
 enum { RW_OPT, RW_ACT, RW_INFO, RW_HEAD, RW_SWITCH };
 enum { AC_NONE, AC_PRESET, AC_COPYNOW, AC_AUTOSAVE, AC_RESTORE, AC_STEAM, AC_COPY, AC_MOVE, AC_REMOVE, AC_REBUILD, AC_USEUPD, AC_FORCE, AC_BUILD, AC_PLAY,
-       AC_CH_MASTER, AC_CH_TOGGLE, AC_CH_IMPORT, AC_CH_DELFILE, AC_MOD_TOGGLE, AC_MOD_IMPORT, AC_MOD_PURGE };
+       AC_CH_MASTER, AC_CH_TOGGLE, AC_CH_IMPORT, AC_CH_DELFILE, AC_MOD_TOGGLE, AC_MOD_IMPORT, AC_MOD_PURGE, AC_MOD_BUILD, AC_MOD_SHADERS, AC_MOD_PORT };
 typedef struct { int type, act, arg; const opt_t *o; char lab[160], val[300]; SDL_Color vc; const char *help; } arow_t;
 static arow_t arow[80]; static int narow;
 static arow_t *row_add(int type, int act, const char *lab, const char *val, SDL_Color vc, const char *help) {
@@ -3899,7 +3914,18 @@ void ui_cheat_pick_done(const char *path) {
     char m[200]; snprintf(m, sizeof m, L("%d cheat(s) importado(s): ligue os que quiser", "%d cheat(s) imported: turn on the ones you want"), n); say_ok(m);
 }
 // mods
-typedef struct { char name[200], romfs[400]; int on, code; } mod_t;
+typedef struct { char name[200], romfs[400], port[64]; int on, code, shd; } mod_t;   // port: the game's mod port that knows this mod, not run yet (pn_mods.py port)   // shd: 0 none (no romfs), 1 to do, 2 its library, 3 no new shader, 4 failed
+// The shader library version of the tools (dm/gfx/nvn/dmsh_chain_vk.h DMSH_VK_CHAIN): a mod's own shaders are made for one (pn_mods.py shaders)
+static const char *mod_chain(void) {
+    static char c[40]; static int done;
+    if (!done) {
+        done = 1; char p[1300]; snprintf(p, sizeof p, "%s/dm/gfx/nvn/dmsh_chain_vk.h", g_repo);
+        FILE *f = fopen(p, "r"); char ln[300];
+        while (f && fgets(ln, sizeof ln, f)) { char *q = strstr(ln, "#define DMSH_VK_CHAIN \""); if (q) { q += 23; int k = 0; while (isxdigit((unsigned char)q[k]) && k < 39) { c[k] = q[k]; k++; } c[k] = 0; break; } }
+        if (f) fclose(f);
+    }
+    return c;
+}
 static mod_t mods[48]; static int nmods;
 static void mods_load(const game_t *g) {
     nmods = 0;
@@ -3917,8 +3943,30 @@ static void mods_load(const game_t *g) {
             char q[1900]; snprintf(q, sizeof q, "%s/%s", p, rel);
             if (is_dir(q)) snprintf(m->romfs, sizeof m->romfs, "mods/%s/%s", e->d_name, rel);
         }
-        const char *ex[3] = {"exefs", "atmosphere/contents/%s/exefs", "exefs_patches"};
-        for (int k = 0; k < 3; k++) { char rel[200]; snprintf(rel, sizeof rel, ex[k], tid); char q[1900]; snprintf(q, sizeof q, "%s/%s", p, rel); if (is_dir(q)) m->code = 1; }
+        // its code: modules (exefs/), patch sets (exefs_patches/), Skyline plugins (romfs/skyline/plugins): the same test as pn_mods.py Mod.code
+        const char *ex[6] = {"exefs", "atmosphere/contents/%s/exefs", "contents/%s/exefs", "%s/exefs", "exefs_patches", "atmosphere/exefs_patches"};
+        for (int k = 0; k < 6; k++) { char rel[200]; snprintf(rel, sizeof rel, ex[k], tid); char q[1900]; snprintf(q, sizeof q, "%s/%s", p, rel); if (is_dir(q)) m->code = 1; }
+        if (m->romfs[0]) {
+            char q[1900]; snprintf(q, sizeof q, "%s/%s/skyline/plugins", g->dir, m->romfs); if (is_dir(q)) m->code = 1;
+            const char *ch = mod_chain(); m->shd = 1;
+            snprintf(q, sizeof q, "%s/pn-shaders/v-%s/dmsh_vk.lib", p, ch); if (is_file(q)) m->shd = 2;
+            snprintf(q, sizeof q, "%s/pn-shaders/v-%s/none", p, ch); if (m->shd == 1 && is_file(q)) m->shd = 3;
+            snprintf(q, sizeof q, "%s/pn-shaders/v-%s/failed", p, ch); if (m->shd == 1 && is_file(q)) m->shd = 4;
+        }
+        {   // a mod one of the game's mod ports knows (dm/games/<titleID>/mod_ports/*.tsv: every "match" path is in the mod), not converted yet (.port/port.tsv)
+            char pd[1300], q[1900]; snprintf(pd, sizeof pd, "%s/dm/games/%s/mod_ports", g_repo, tid); snprintf(q, sizeof q, "%s/.port/port.tsv", p);
+            DIR *pdir = is_file(q) ? NULL : opendir(pd); struct dirent *pe;
+            while (pdir && (pe = readdir(pdir)) && !m->port[0]) {
+                size_t nl = strlen(pe->d_name); if (nl < 5 || strcmp(pe->d_name + nl - 4, ".tsv")) continue;
+                char pf[1600]; snprintf(pf, sizeof pf, "%s/%s", pd, pe->d_name);
+                FILE *f = fopen(pf, "r"); if (!f) continue;
+                char ln[600]; int nm = 0, ok = 1;
+                while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "match\t", 6)) { ln[strcspn(ln, "\r\n")] = 0; nm++; snprintf(q, sizeof q, "%s/%s", p, ln + 6); struct stat st; if (stat(q, &st)) ok = 0; }
+                fclose(f);
+                if (nm && ok) snprintf(m->port, sizeof m->port, "%.*s", (int)(nl - 4), pe->d_name);
+            }
+            if (pdir) closedir(pdir);
+        }
         nmods++;
     }
     closedir(d);
@@ -3931,6 +3979,33 @@ static void mods_load(const game_t *g) {
     for (int i = 0; i < nt; i++) for (int j = i + 1; j < nt; j++) if (!tmp[i].on && !tmp[j].on && strcasecmp(tmp[i].name, tmp[j].name) > 0) { mod_t t = tmp[i]; tmp[i] = tmp[j]; tmp[j] = t; }
     memcpy(mods, tmp, sizeof(mod_t) * (size_t)nt); nmods = nt;
 }
+// What the build with mods is made from, as pn_mods.py signature writes it to <pack>/../android-pack-mods/mods.sig: the mods on that have code, in order, and the
+// normal pack's main key (it moves when the game or the tools change)
+static void mods_sig(const game_t *g, char *out, size_t n) {
+    size_t k = 0; out[0] = 0;
+    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].code && !mods[i].port[0]) k += (size_t)snprintf(out + k, k < n ? n - k : 0, "%s\n", mods[i].name);
+    char p[1400], key[200] = ""; snprintf(p, sizeof p, "%s/main.android.key", g->pack);
+    FILE *f = fopen(p, "r"); if (f) { if (!fgets(key, sizeof key, f)) key[0] = 0; fclose(f); }
+    key[strcspn(key, "\r\n")] = 0;
+    char *e = key + strlen(key); while (e > key && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+    if (k < n) snprintf(out + k, n - k, "key=%s\n", key);
+}
+// 0: no mod on has code; 1: the build with mods is of these mods; 2: it is to be made (again)
+static int mod_pack_state(const game_t *g) {
+    int any = 0; for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].code && !mods[i].port[0]) any = 1;   // a mod its port converts loses its code: not built with it
+    if (!any) return 0;
+    char want[4000], have[4000] = "", p[1500]; mods_sig(g, want, sizeof want);
+    snprintf(p, sizeof p, "%s/../android-pack-mods/mods.sig", g->pack);
+    FILE *f = fopen(p, "r"); if (f) { size_t r = fread(have, 1, sizeof have - 1, f); have[r] = 0; fclose(f); }
+    return strcmp(want, have) ? 2 : 1;
+}
+static void mods_job(const game_t *g, const char *cmd, const char *label) {
+    char sc[1300], dir[1100], lg[1200]; snprintf(sc, sizeof sc, "%s", g_hostbuild); char *sl = strrchr(sc, '/'); if (sl) snprintf(sl + 1, sizeof sc - (size_t)(sl + 1 - sc), "pn_mods.py");
+    snprintf(dir, sizeof dir, "%s", g->dir); snprintf(lg, sizeof lg, "%s/logs", g->dir); mkdir_p(lg); snprintf(lg, sizeof lg, "%s/logs/mods-%s.log", g->dir, cmd);
+    if (!is_file(sc)) { say_err(L("pn_mods.py não está nas ferramentas: atualize as ferramentas de build", "pn_mods.py is not in the tools: update the build tools")); return; }
+    char *argv[] = {g_python, sc, (char *)cmd, dir, NULL};
+    job_start(5, label, dir, lg, argv);
+}
 static void mods_save(const game_t *g) {
     char p[1300]; snprintf(p, sizeof p, "%s/mods/enabled.txt", g->dir);
     FILE *f = fopen(p, "w");
@@ -3941,6 +4016,18 @@ static void mods_save(const game_t *g) {
     }
     if (f) fclose(f);
     env_put("DM_ROMFS_OVERLAY", ov);
+    // the mods' own shaders (pn_mods.py shaders), first mod first, as the overlay
+    char sl[4000] = ""; n = 0;
+    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].shd == 2)
+        n += (size_t)snprintf(sl + n, n < sizeof sl ? sizeof sl - n : 0, "%smods/%s/pn-shaders/v-%s/dmsh_vk.lib", n ? ":" : "", mods[i].name, mod_chain());
+    env_put("DM_VK_SHLIB_MODS", sl);
+    env_put("NXB_MOD_PACK", mod_pack_state(g) == 1 ? "1" : NULL);   // the build with the mods' code, when it is of the mods that are on now
+}
+// The Mods screen's lines of a game folder again (a mods step ended: its library or its build is there now)
+static void mods_refresh(const char *dir) {
+    char e[1400]; snprintf(e, sizeof e, "%s/game.env", dir);
+    if (strcmp(gp_env, e)) return;   // env_put writes the open game's game.env: another game's page is open, its Mods screen writes them when it opens
+    for (int i = 0; i < ngames; i++) if (!strcmp(games[i].dir, dir)) { mods_load(&games[i]); mods_save(&games[i]); return; }
 }
 void ui_mod_pick_done(const char *path) {
     game_t *g = gpage(); if (!g) return;
@@ -3982,12 +4069,26 @@ static void mc_rows(const game_t *g) {
     int place = 0;
     for (int i = 0; i < nmods && narow < 76; i++) {
         mod_t *m = &mods[i];
-        const char *st = !m->romfs[0] ? (m->code ? L("só código: não roda", "code only: does not run") : L("sem romfs", "no romfs")) : m->on ? L("Sim", "On") : L("Não", "Off");
+        const char *st = !m->romfs[0] && !m->code ? L("sem romfs", "no romfs") : m->on ? L("Sim", "On") : L("Não", "Off");
         char lab[260]; if (m->on) snprintf(lab, sizeof lab, "%d. %s", ++place, m->name); else snprintf(lab, sizeof lab, "%s", m->name);
-        arow_t *r = row_add(RW_SWITCH, AC_MOD_TOGGLE, lab, st, m->on && m->romfs[0] ? U_OK : U_DIM,
-                            m->code ? L("Este mod tem código (exefs): os arquivos dele valem, o código não (precisaria refazer o jogo com ele).", "This mod has code (exefs): its files work, its code does not (the game would need building with it).")
+        arow_t *r = row_add(RW_SWITCH, AC_MOD_TOGGLE, lab, st, m->on && (m->romfs[0] || m->code) ? U_OK : U_DIM,
+                            m->code ? L("Este mod tem código (exefs): ligado, o jogo é montado com ele em \"Montar com o código dos mods\". X sobe na ordem.", "This mod has code (exefs): when it is on, the game is built with it by \"Build with the mods' code\". X moves it up.")
                                     : L("A liga ou desliga; X sobe na ordem (o primeiro vence quando dois trocam o mesmo arquivo).", "A turns it on or off; X moves it up (the first wins when two replace the same file)."));
         r->arg = i;
+    }
+    {   // the mods' code and their own shaders
+        int np = 0; for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].port[0]) np++;
+        if (np) row_add(RW_ACT, AC_MOD_PORT, L("Converter mods para esta versão do jogo", "Convert mods for this version of the game"), L("Precisa converter", "To do"), U_WARN,
+                        L("Um mod ligado foi feito para outra versão, e o Peanuts tem a conversão dele (como o CTGP Deluxe no Mario Kart 8): o código dele sai e os arquivos vão para os lugares desta versão. Precisa de Java 17+.",
+                          "A mod that is on was made for another version, and Peanuts has its conversion (as CTGP Deluxe on Mario Kart 8): its code goes and its files go to this version's places. Needs Java 17+."));
+        int ps = mod_pack_state(g), sh = 0, shf = 0;
+        for (int i = 0; i < nmods; i++) if (mods[i].on) { if (mods[i].shd == 1) sh++; if (mods[i].shd == 4) shf++; }
+        if (ps) row_add(RW_ACT, AC_MOD_BUILD, L("Montar com o código dos mods", "Build with the mods' code"), ps == 1 ? L("Pronto", "Ready") : L("Precisa montar", "To do"), ps == 1 ? U_OK : U_WARN,
+                        L("Refaz o código do jogo com o exefs dos mods ligados, numa cópia à parte (a normal fica). Leva de segundos a poucos minutos. Desligar os mods de código volta ao jogo normal.",
+                          "Rewrites the game's code with the exefs of the mods that are on, in a copy of its own (the normal one stays). Seconds to a few minutes. Turning the code mods off goes back to the normal game."));
+        if (sh || shf) row_add(RW_ACT, AC_MOD_SHADERS, L("Preparar os shaders dos mods", "Prepare the mods' shaders"), sh ? L("Precisa preparar", "To do") : L("Falhou", "Failed"), sh ? U_WARN : U_BAD,
+                        L("Traduz os shaders novos que os arquivos dos mods trazem (modelos próprios), uma vez por mod. Sem isso, esses modelos não aparecem.",
+                          "Translates the new shaders the mods' files bring (models of their own), once per mod. Without it those models are not drawn."));
     }
     row_add(RW_ACT, AC_MOD_IMPORT, L("Importar mod (pasta)…", "Import a mod (folder)…"), "", U_DIM,
             L("A pasta do mod com romfs/ dentro (ou atmosphere/contents/<title ID>/romfs). Ela é copiada para mods/ na pasta do jogo.", "The mod's folder with romfs/ inside (or atmosphere/contents/<title ID>/romfs). It is copied into mods/ in the game's folder."));
@@ -4014,7 +4115,7 @@ static int mc_do(arow_t *r) {
         case AC_CH_TOGGLE: cheats_load(g); if (r->arg < nchent) { chent[r->arg].on = !chent[r->arg].on; cheats_save(g); } return 1;
         case AC_CH_IMPORT: pick_start(PICK_CHEAT); return 1;
         case AC_CH_DELFILE: ch_del_i = r->arg; ask(L("Remover este arquivo de cheats?", "Remove this cheat file?"), cheat_file_del); return 1;
-        case AC_MOD_TOGGLE: mods_load(g); if (r->arg < nmods && mods[r->arg].romfs[0]) {
+        case AC_MOD_TOGGLE: mods_load(g); if (r->arg < nmods && (mods[r->arg].romfs[0] || mods[r->arg].code)) {
                                 mod_t m = mods[r->arg]; m.on = !m.on;   // turned on: last of the ones on; off: out of the order
                                 for (int i = r->arg; i < nmods - 1; i++) mods[i] = mods[i + 1];
                                 int k = 0; while (k < nmods - 1 && mods[k].on) k++;
@@ -4023,6 +4124,9 @@ static int mc_do(arow_t *r) {
                             } else if (r->arg < nmods) say_warn(L("Este mod não tem arquivos que o Peanuts use", "This mod has no files Peanuts uses"));
                             return 1;
         case AC_MOD_IMPORT: pick_start(PICK_MOD); return 1;
+        case AC_MOD_BUILD: mods_job(g, "build", L("Montando o jogo com o código dos mods", "Building the game with the mods' code")); return 1;
+        case AC_MOD_SHADERS: mods_job(g, "shaders", L("Preparando os shaders dos mods", "Preparing the mods' shaders")); return 1;
+        case AC_MOD_PORT: mods_job(g, "port", L("Convertendo os mods para esta versão", "Converting the mods for this version")); return 1;
         case AC_MOD_PURGE: ask(L("Apagar os mods desligados? As pastas deles saem do disco.", "Delete the mods that are off? Their folders leave the disk."), mods_purge); return 1;
     }
     return 0;

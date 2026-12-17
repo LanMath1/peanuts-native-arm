@@ -16,3 +16,4 @@ builder/nxb.ini
 builder/link7.sh
 builder/fonts/
 builder/build_history.tsv
+__pycache__/

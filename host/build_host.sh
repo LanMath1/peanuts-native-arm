@@ -45,8 +45,23 @@ if [ "${NXB_PER_GAME_HOST:-0}" != 1 ]; then
     RC=$?
     [ "$RC" = 0 ] && [ -x "$GH.build" ] || { rm -f "$GH.build"; exit "${RC:-1}"; }
     mv -f "$GH.build" "$GH" && printf '%s\n' "$WANT" > "$GH.stamp" || exit 1
+    rm -rf "$G/mods"   # the mod libraries go with the host they were built for
   else
     echo "host: o host genérico já está compilado para estas ferramentas"
+  fi
+  # The mod libraries (dm/mods/<name>/*.c: libpn_mod_<name>.so, as android/host/CMakeLists.txt makes them): the host code a game's mod needs that the mod's own
+  # code cannot do here (CTGP Deluxe's extra cups and HUD on Mario Kart 8 Deluxe 4.0.1, dm/mods/ctgp). The host opens one only when the game's code names one of
+  # its gates (hle_mod.c), from DM_MOD_LIBS, which run.sh makes from the game folder's lib/libpn_mod_*.so
+  if [ ! -f "$G/mods/.done" ]; then
+    mkdir -p "$G/mods" && rm -f "$G/mods"/*.so
+    ZIG=$(pn_zig "$W")
+    for M in "$R"/dm/mods/*/; do
+      [ -d "$M" ] || continue; N=$(basename "$M")
+      # shellcheck disable=SC2086
+      "$ZIG" cc -target aarch64-linux-gnu -O1 -shared -fPIC -fvisibility=hidden -D_GNU_SOURCE -I"$R/dm/host" -o "$G/mods/libpn_mod_$N.so" "$M"*.c -lm 2>"$G/mods/$N.log" \
+        && echo "host: mod library $N" || echo "host: [RED] mod library $N did not build ($G/mods/$N.log)"
+    done
+    touch "$G/mods/.done"
   fi
   [ "$GONLY" = 1 ] && exit 0
   echo "host: perfil $TID"
@@ -54,6 +69,7 @@ if [ "${NXB_PER_GAME_HOST:-0}" != 1 ]; then
   "$PY" "$R/dm/peanuts/profile/gen_runtime_profile.py" seed "$TID" "$OUT.seed.tmp" || exit 1
   cp -f "$GH" "$OUT.build" || exit 1
   mv -f "$OUT.profile.tmp" "$OUT.profile" && mv -f "$OUT.seed.tmp" "$OUT.seed" && mv -f "$OUT.build" "$OUT" || exit 1
+  mkdir -p "$DIR/lib" && rm -f "$DIR/lib"/libpn_mod_*.so && for F in "$G/mods"/libpn_mod_*.so; do [ -f "$F" ] && cp -f "$F" "$DIR/lib/"; done
   stamp
   exit 0
 fi
