@@ -407,7 +407,8 @@ static char games_dir[1024];                    // the folder of the dumps (Game
 static char addons_dir[1024];                   // updates/DLC folder ("" = the same as games_dir)
 static char host_path[1024];
 static char base_file[1024];
-static char upd_sel[64][1024]; static int upd_n;   // the update and the DLC files of the game being installed
+static char upd_sel[64][1024]; static int upd_n;
+static int g_dlc_job;   // the queued game gets its new DLC only (pn_dlc.py): its files in upd_sel, its folder in bld.final   // the update and the DLC files of the game being installed
 static int build_anyver;   // the game being built ignores the compatibility check (--any-version)
 static char msg[256]; static uint64_t msg_until;
 static char font_file[512];
@@ -811,6 +812,45 @@ static char tid_kind(const char *tid, char app[14]) {
 }
 static rom_t roms[MAXROM]; static int nroms;
 
+// A dump whose name has no title id ("[010015200002300x]": a pack of several DLC, named by hand): the importer reads it from the file (probe, the
+// first "title <16 hex digits>" line). Asked once a file (its path and mtime), so a rescan opens nothing again; no importer or no keys yet: no title id
+static int tid_probe(const char *path, char out[17]) {
+    static struct { char path[1000]; time_t mt; char tid[17]; } memo[64]; static int nmemo;
+    struct stat st; if (stat(path, &st)) return 0;
+    for (int i = 0; i < nmemo; i++) if (!strcmp(memo[i].path, path) && memo[i].mt == st.st_mtime) { snprintf(out, 17, "%s", memo[i].tid); return out[0] != 0; }
+    char xb[1300], tid[17] = ""; snprintf(xb, sizeof xb, "%s/peanuts/.build/nximport/nximport_cli", g_repo);
+    if (is_exec(xb) && keys_path[0] && is_file(keys_path)) {
+        int pfd[2];
+        if (!pipe(pfd)) {
+            pid_t p = fork();
+            if (p == 0) { dup2(pfd[1], 1); int nul = open("/dev/null", O_WRONLY); if (nul >= 0) dup2(nul, 2); close(pfd[0]); close(pfd[1]);
+                          execl(xb, xb, "--keys", keys_path, "probe", path, (char *)NULL); _exit(127); }
+            close(pfd[1]);
+            FILE *f = p > 0 ? fdopen(pfd[0], "r") : NULL; char ln[512];
+            while (f && fgets(ln, sizeof ln, f)) {
+                const char *t = strstr(ln, "  title ");
+                if (t && !tid[0]) { t += 8; int ok = 1; for (int k = 0; k < 16; k++) if (!isxdigit((unsigned char)t[k])) ok = 0;
+                                    if (ok) { for (int k = 0; k < 16; k++) tid[k] = (char)toupper((unsigned char)t[k]); tid[16] = 0; } }
+            }
+            if (f) fclose(f); else close(pfd[0]);
+            if (p > 0) waitpid(p, NULL, 0);
+        }
+        if (tid[0]) fprintf(stderr, "nxb: %s: no title id in its name, the file says %s\n", strrchr(path, '/') ? strrchr(path, '/') + 1 : path, tid);
+    }
+    if (nmemo < 64) { snprintf(memo[nmemo].path, sizeof memo[0].path, "%s", path); memo[nmemo].mt = st.st_mtime; snprintf(memo[nmemo].tid, 17, "%s", tid); nmemo++; }
+    snprintf(out, 17, "%s", tid);
+    return tid[0] != 0;
+}
+// a dump's title id: from its name, else from the file (tid_probe)
+static int file_tid(const char *path, char out[17]) { return tid_of(path, out) || tid_probe(path, out); }
+// the installed game's add-ons (its folder's addons.txt: those its .nup was made with and those pn_dlc.py added in dlc/; none before 0.2.7, when no DLC went in)
+static int dlc_have(const char *gamedir, const char *tid) {
+    char af[1400], ln[64]; int have = 0; snprintf(af, sizeof af, "%s/addons.txt", gamedir);
+    FILE *f = fopen(af, "r");
+    while (f && fgets(ln, sizeof ln, f)) if (!strncasecmp(ln, tid, 16)) { have = 1; break; }
+    if (f) fclose(f);
+    return have;
+}
 static void walk_roms(const char *dir, int depth) {
     if (depth > 4 || nroms >= MAXROM) return;
     DIR *d = opendir(dir);
@@ -822,7 +862,7 @@ static void walk_roms(const char *dir, int depth) {
         if (is_dir(full)) { walk_roms(full, depth + 1); continue; }
         if (!game_ext(e->d_name)) continue;
         char tid[17];
-        if (!tid_of(e->d_name, tid)) continue;
+        if (!tid_of(e->d_name, tid) && !tid_probe(full, tid)) continue;
         rom_t *r = &roms[nroms];
         snprintf(r->path, sizeof r->path, "%s", full);
         snprintf(r->tid, sizeof r->tid, "%s", tid);
@@ -848,7 +888,7 @@ typedef struct {
     int base_ver;       // the base dump's version (0 for a plain base)
     int upd_ver;        // the newest update among the add-ons, -1 without one
     int ndlc;           // DLC files
-    int dlc_new;        // installed, and the folders have a DLC its .nup was not made with (the game folder's addons.txt): installed again from the dumps
+    int dlc_new;        // installed, and the folders have a DLC it has not got (the game folder's addons.txt): added on its own (pn_dlc.py, g_dlc_job)
     int prof;           // a profile exists in the repo
     int nbuild; int bver[12]; char bdisp[12][24];   // the versions the profile builds, and their display names ("1.1.2")
     int bringup;        // the profile is marked bring-up (it may not play yet)
@@ -860,6 +900,11 @@ typedef struct {
     char nup[1000]; int from_nup;
 } det_t;
 static det_t det[MAXG]; static int ndet;
+// an installed game with a DLC in the folders it has not got: dlc_new (the Install list's Updates: "New DLC", added by pn_dlc.py, the game is not imported again)
+static void det_dlc_mark(det_t *d, const char *gamedir) {
+    if (!gamedir || !gamedir[0]) return;
+    for (int k = 0; k < d->nadd; k++) { char t[17], ow[14]; if (file_tid(d->add[k], t) && tid_kind(t, ow) == 'D' && !dlc_have(gamedir, t)) { d->dlc_new = 1; return; } }
+}
 static int autohost_done;   // the automatic host build already ran in this pass
 static void auto_host_queue(void);
 static int qactive;   // the install queue is running (below)
@@ -971,22 +1016,13 @@ static void detect_games(void) {
         d->base_ver = ver_of(d->name); if (d->base_ver < 0) d->base_ver = 0;
         d->upd_ver = -1; d->ndlc = 0;
         for (int k = 0; k < d->nadd; k++) {
-            char t[17]; if (!tid_of(d->add[k], t)) continue;
+            char t[17]; if (!file_tid(d->add[k], t)) continue;
             const char *bn = strrchr(d->add[k], '/'); bn = bn ? bn + 1 : d->add[k];
             char ow[14];
             if (tid_kind(t, ow) != 'D') { int v = ver_of(bn); if (v > d->upd_ver) d->upd_ver = v; if (v < 0 && d->upd_ver < 0) d->upd_ver = 0; }
-            else {
-                d->ndlc++;
-                // a DLC the installed game was not made with (addons.txt: the add-ons of its last installation; none before 0.2.7, when no DLC went in)
-                if (gdone >= 0 && games[gdone].dir[0] && !d->from_nup) {
-                    char af[1400], ln[64]; int have = 0; snprintf(af, sizeof af, "%s/addons.txt", games[gdone].dir);
-                    FILE *f = fopen(af, "r");
-                    while (f && fgets(ln, sizeof ln, f)) if (!strncasecmp(ln, t, 16)) { have = 1; break; }
-                    if (f) fclose(f);
-                    if (!have) d->dlc_new = 1;
-                }
-            }
+            else d->ndlc++;
         }
+        if (gdone >= 0) det_dlc_mark(d, games[gdone].dir);
         det_profile(d);
         // with the update when that is supported, or when neither way is (the newest is the best guess); without it when only that is
         d->use_upd = d->upd_ver >= 0 && (det_sup(d, 1) || !det_sup(d, 0));
@@ -1010,6 +1046,9 @@ static void detect_games(void) {
         if (!is_file(own) || (sb & (ST_HOST_MUST | ST_HOST_AUTO))) d->need_host = 1; else if (sb & ST_HOST) d->host_old = 1;
         d->base_ver = ver_of(bn); if (d->base_ver < 0) d->base_ver = 0;
         d->upd_ver = -1;
+        for (int k = 0; k < nroms && d->nadd < (int)(sizeof d->add / sizeof *d->add); k++)   // its DLC in the folders (the game's own dumps are gone)
+            if (roms[k].type == 'D' && !strcmp(roms[k].app, d->app)) { snprintf(d->add[d->nadd++], sizeof d->add[0], "%s", roms[k].path); d->ndlc++; }
+        det_dlc_mark(d, games[j].dir);
         det_profile(d);
         for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = sel_val[k]; d->force = sel_force[k]; break; }
         ndet++;
@@ -1297,7 +1336,7 @@ static struct {
     uint64_t start, killed;
     char nup[760], err[300];
     char inc[1200];     // <builds>/.incoming/<titleID>, where the current build writes
-    int phase;          // 0 = the game pipeline, 1 = building the game's own nxhost
+    int phase;          // 0 = the game pipeline, 1 = building the game's own nxhost, 2 = a new DLC on its own (pn_dlc.py)
     int host_only;      // the game is already built: only its nxhost is missing
     char final[1400];   // <builds>/<Game Name>, where the finished game goes
     char tid[17];
@@ -1490,7 +1529,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 16"   // 16: the DLC (DM_AOC_DIR from the pack's aoc rows); 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
+#define LAUNCHER_TAG "# nxb-launcher 17"   // 16: the DLC (DM_AOC_DIR from the pack's aoc rows); 17: and dlc/<index>.nup (pn_dlc.py); 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1589,6 +1628,9 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "  mkdir -p \"$A\"; grep \"^aoc\t\" \"$PK/pack.tsv\" | while IFS=\"$(printf \"\\t\")\" read -r _ I _; do ln -sf \"$DM_ROMFS\" \"$A/$I.nup\"; done\n"
             "  export DM_AOC_DIR=\"$A\"\n"
             "fi\n"
+            "# DLC added after the installation (Install > Updates > New DLC: pn_dlc.py): dlc/<index>.nup, each a link to the .nup it was imported into\n"
+            "if [ -d \"$D/dlc\" ]; then for F in \"$D\"/dlc/*.nup; do B=$(basename \"$F\" .nup); case \"$B\" in \"\"|*[!0-9]*) continue ;; esac\n"
+            "  [ -e \"$F\" ] || continue; mkdir -p \"$A\"; ln -sf \"$(readlink -f \"$F\")\" \"$A/$B.nup\"; export DM_AOC_DIR=\"$A\"; done; fi\n"
             "# the host's output: this run's and the one before (a run from Steam has no other log)\n"
             "mkdir -p \"$D/logs\"\n"
             "[ -f \"$D/logs/last-run.log\" ] && mv -f \"$D/logs/last-run.log\" \"$D/logs/previous-run.log\"\n"
@@ -1693,7 +1735,7 @@ static void build_finish_output(void) {
     {   // the add-ons (DLC) this installation went in with: the Install list offers the game again when the folders get one it lacks (det_t.dlc_new)
         char af[1500]; snprintf(af, sizeof af, "%s/addons.txt", final);
         FILE *f = fopen(af, "w");
-        for (int i = 0; f && i < upd_n; i++) { char t[17], ow[14]; if (tid_of(upd_sel[i], t) && tid_kind(t, ow) == 'D') fprintf(f, "%s\n", t); }
+        for (int i = 0; f && i < upd_n; i++) { char t[17], ow[14]; if (file_tid(upd_sel[i], t) && tid_kind(t, ow) == 'D') fprintf(f, "%s\n", t); }
         if (f) fclose(f);
     }
 
@@ -1996,8 +2038,38 @@ static int py_modules_ok(void) {
     if (!ok) fprintf(stderr, "nxb: %s cannot import capstone / lz4 (tools env %s): the build tools are incomplete\n", g_python, g_pysite[0] ? g_pysite : "missing");
     return ok;
 }
+static int dlc_build_start(void) {   // pn_dlc.py beside build_host.sh (the AppImage's usr/share/peanuts, or host/): the new DLC of an installed game, on its own
+    if (!bld.final[0] || !upd_n || !build_keys[0]) return -1;
+    char sc[1300]; snprintf(sc, sizeof sc, "%s", g_hostbuild); char *sl = strrchr(sc, '/'); if (!sl) return -1;
+    snprintf(sl + 1, sizeof sc - (size_t)(sl + 1 - sc), "pn_dlc.py");
+    if (!is_file(sc)) { fprintf(stderr, "nxb: sem %s\n", sc); return -1; }
+    int pfd[2]; if (pipe(pfd)) return -1;
+    pid_t p = fork();
+    if (p == 0) {
+        build_low_priority(); dup2(pfd[1], 1); dup2(pfd[1], 2); close(pfd[0]); close(pfd[1]);
+        build_env(); setenv("PYTHONUNBUFFERED", "1", 1);
+        char *argv[80]; int a = 0;
+        argv[a++] = g_python; argv[a++] = sc; argv[a++] = "add"; argv[a++] = bld.final; argv[a++] = "--keys"; argv[a++] = build_keys;
+        for (int i = 0; i < upd_n && a < 78; i++) argv[a++] = upd_sel[i];
+        argv[a] = NULL;
+        execv(g_python, argv); _exit(127);
+    }
+    if (p < 0) { close(pfd[0]); close(pfd[1]); return -1; }
+    close(pfd[1]); fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    blog_open(bld.tid, 0);
+    bld.pid = p; bld.fd = pfd[0]; bld.active = 1; bld.phase = 2;
+    prog_seg(SEG_HOST, 0, ui_lang ? "importing the DLC" : "importando a DLC");
+    fprintf(stderr, "nxb: DLC nova: %d arquivo(s) para %s\n", upd_n, bld.final);
+    return 1;
+}
 static int build_start(void) {
     if (!tools_ok()) { snprintf(msg, sizeof msg, "Ferramentas nao instaladas: Settings > Ferramentas de build (A)"); msg_until = sdl.GetTicks() + 7000; return 0; }
+    if (g_dlc_job) {   // a new DLC only (queue_prepare)
+        if (!is_file(build_keys)) { snprintf(msg, sizeof msg, "prod.keys nao encontrado"); msg_until = sdl.GetTicks() + 4000; return 0; }
+        bld_reset(); prog_start(sdl.GetTicks());
+        if (dlc_build_start() != 1) { bld.active = 0; snprintf(msg, sizeof msg, "Nao consegui importar a DLC"); msg_until = sdl.GetTicks() + 5000; return 0; }
+        return 1;
+    }
     if (!py_modules_ok()) { snprintf(msg, sizeof msg, "Ferramentas incompletas (o Python delas nao abre): reinstale em Settings > Ferramentas de build"); msg_until = sdl.GetTicks() + 9000; return 0; }
     if (bld.host_only) {   // the game is built: only its own host is missing
         if (!bld.final[0]) { snprintf(msg, sizeof msg, "Pasta do jogo nao encontrada"); msg_until = sdl.GetTicks() + 4000; return 0; }
@@ -2164,13 +2236,13 @@ static int queue_pos(int i) {   // 1 for the next (or the one building), 2 after
 // The version the dumps would install (the update's when chosen, else the base's) is newer than the installed one: a new version, from the dumps
 static int det_newer(const det_t *d) {
     if (d->from_nup || !d->done) return 0;
-    if (d->dlc_new) return 1;   // a DLC to add: the installed .nup lacks it, so the game is imported again from its dumps
     int have = ver_of(d->nup[0] ? (strrchr(d->nup, '/') ? strrchr(d->nup, '/') + 1 : d->nup) : "");
     int avail = d->use_upd && d->upd_ver >= 0 ? d->upd_ver : d->base_ver;
     return have >= 0 && avail > have;
 }
 static int queue_prepare(int i) {
     if (i < 0 || i >= ndet) return 0;
+    g_dlc_job = 0;
     snprintf(base_file, sizeof base_file, "%s", det[i].path);
     snprintf(qapp, sizeof qapp, "%s", det[i].app);
     upd_n = 0;
@@ -2181,13 +2253,27 @@ static int queue_prepare(int i) {
     for (int k = 0; k < det[i].nadd && upd_n < (int)(sizeof upd_sel / sizeof *upd_sel); k++) {
         char t[17];
         char ow[14];
-        if (!det[i].use_upd && tid_of(det[i].add[k], t) && tid_kind(t, ow) != 'D') continue;   // installed without the update: the DLC only
+        if (!det[i].use_upd && file_tid(det[i].add[k], t) && tid_kind(t, ow) != 'D') continue;   // installed without the update: the DLC only
         snprintf(upd_sel[upd_n++], sizeof upd_sel[0], "%s", det[i].add[k]);
     }
     build_anyver = det[i].force;
     bld.host_only = det[i].done && (det[i].need_host || det[i].host_old);   // only the host is missing, unusable or (the player asked) older than the tools
     for (int j = 0; bld.host_only && j < ngames; j++)    // unless the code or the shaders are behind too: then the whole game is redone
         if (!strncmp(games[j].tid, det[i].app, 13) && (stale_bits(games[j].dir) & (ST_CODE | ST_SHADERS))) bld.host_only = 0;
+    if (det[i].done && det[i].dlc_new && !det_newer(&det[i])) {   // a new DLC and nothing newer to install: the DLC on its own
+        upd_n = 0; g_dlc_job = 1; bld.host_only = 0;
+        for (int j = 0; j < ngames; j++)
+            if (!strncmp(games[j].tid, det[i].app, 13) && games[j].dir[0]) {
+                snprintf(bld.final, sizeof bld.final, "%s", games[j].dir); snprintf(bld.tid, sizeof bld.tid, "%s", det[i].tid);
+                for (int k = 0; k < det[i].nadd && upd_n < (int)(sizeof upd_sel / sizeof *upd_sel); k++) {
+                    char t[17], ow[14];
+                    if (file_tid(det[i].add[k], t) && tid_kind(t, ow) == 'D' && !dlc_have(games[j].dir, t)) snprintf(upd_sel[upd_n++], sizeof upd_sel[0], "%s", det[i].add[k]);
+                }
+                break;
+            }
+        if (!upd_n) g_dlc_job = 0;
+        return 1;
+    }
     if (bld.host_only) {
         for (int j = 0; j < ngames; j++)
             if (!strncmp(games[j].tid, det[i].app, 13) && games[j].dir[0]) {
@@ -2339,13 +2425,13 @@ static void build_pump(void) {
                 }
                 snprintf(bld.err, sizeof bld.err, "%.*s%s%s", rl, red, why[0] ? ": " : "", why);
             }
-            else snprintf(bld.err, sizeof bld.err, "%s", bld.phase ? "O host do jogo falhou (veja o Log)" : "O build falhou (veja o Log)");
+            else snprintf(bld.err, sizeof bld.err, "%s", bld.phase == 2 ? "A DLC falhou (veja o Log)" : bld.phase ? "O host do jogo falhou (veja o Log)" : "O build falhou (veja o Log)");
             if (g_blog) fprintf(g_blog, "# falhou: %s\n", bld.err);
         }
         if (g_blog) fprintf(g_blog, "# %s\n", bld.ok ? "ok" : bld.canceled ? "cancelado" : "falhou");
         blog_close();
         hist_record(bld.ok, bld.canceled, bld.start);   // ui.c: the Builds page's history and the time estimates
-        if (bld.ok && bld.final[0]) {   // what was just built is current now: the lists do not wait for game_status.py, which runs only once the queue is over
+        if (bld.ok && bld.final[0] && bld.phase != 2) {   // what was just built is current now (a DLC job changes nothing of that): the lists do not wait for game_status.py, which runs only once the queue is over
             stale_t *t = (stale_t *)stale_of_dir(bld.final);
             if (t) t->bits &= bld.host_only ? ~(ST_HOST | ST_HOST_MUST | ST_HOST_AUTO) : 0;
         }

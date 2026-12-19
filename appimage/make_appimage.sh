@@ -20,7 +20,7 @@ ls -l "$RUNTIME"
 echo "=== montando o AppDir ==="
 rm -rf "$A"; mkdir -p "$A/usr/bin" "$A/usr/lib" "$A/usr/share/peanuts"
 cp "$A_SRC/builder/nxb" "$A/usr/bin/nxb"
-cp "$A_SRC/host/link7.sh" "$A_SRC/host/build_host.sh" "$A_SRC/host/game_status.py" "$A_SRC/host/pn_mods.py" "$A_SRC/host/paths.sh" "$A_SRC/host/setup_tools.sh" "$A/usr/share/peanuts/"
+cp "$A_SRC/host/link7.sh" "$A_SRC/host/build_host.sh" "$A_SRC/host/game_status.py" "$A_SRC/host/pn_mods.py" "$A_SRC/host/pn_dlc.py" "$A_SRC/host/paths.sh" "$A_SRC/host/setup_tools.sh" "$A/usr/share/peanuts/"
 mkdir -p "$A/usr/share/peanuts/port" && cp "$A_SRC/host/port/PnPort.java" "$A/usr/share/peanuts/port/"   # pn_mods.py port: the Android app's mod ports run with Java
 # the port's classes compiled here (a JDK 17+: JAVA_HOME or ~/.local/jdk), so the AppImage runs them with its own Java runtime (peanuts-port/jre, made by appimage/make_jre.sh)
 PEANUTS_ROOT="$ROOT" python3 "$A/usr/share/peanuts/pn_mods.py" precompile "$A/usr/share/peanuts/port/classes" || { echo "precompile do mod port falhou (precisa de um JDK 17+)"; exit 1; }

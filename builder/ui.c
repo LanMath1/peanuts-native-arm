@@ -1219,8 +1219,8 @@ static int upd_note(const det_t *d, const char **title, char *desc, size_t n, SD
                             "The games folder has a newer version (%s). Updating installs the game again with it (%s); the save stays."), v, et);
     } else if (u == 4) {
         *title = L("DLC nova", "New DLC"); *c = U_ACC; *bg = U_CARD2;
-        snprintf(desc, n, L("A pasta tem DLC que este jogo ainda não tem. Atualizar instala o jogo de novo com ela (%s); o save continua.",
-                            "The folder has DLC this game does not have yet. Updating installs the game again with it (%s); the save stays."), et);
+        snprintf(desc, n, "%s", L("A pasta tem DLC que este jogo ainda não tem. Atualizar importa só a DLC (de segundos a poucos minutos): o jogo instalado não muda e o save continua.",
+                                  "The folder has DLC this game does not have yet. Updating imports the DLC only (seconds to a few minutes): the installed game stays as it is, and so does the save."));
     } else if (u == 2) {
         *title = L("Atualização de perfil", "Profile update"); *c = U_WARN; *bg = U_WTINT;
         snprintf(desc, n, L("O perfil deste jogo mudou (código ou shaders). Recomendada: o jogo é recompilado com o perfil novo (%s); o save continua.",
