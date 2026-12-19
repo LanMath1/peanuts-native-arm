@@ -216,6 +216,7 @@ static int is_file(const char *p);
 static int is_dir(const char *p);
 static char g_root[1024], g_exe_dir[1024], g_home[1024];
 static char g_app[1024], g_repo[1100], g_port[1100];
+static char g_pysite[1300];   // the toolchain env's site-packages, used with the system's python when the env's own link does not run (see the python lookup)
 static char g_python[1200], g_builder[1200], g_host[1200], g_hostbuild[1200], g_config[1100], g_default_builds[1100];
 static char g_dotnet[1200];   // the dotnet executable ("" = none found)
 static char g_keys[1200], g_src[1100];
@@ -289,6 +290,18 @@ static void paths_init(void) {
         const char *pp = getenv("PEANUTS_PYTHON");
         if (pp && is_exec(pp)) snprintf(g_python, sizeof g_python, "%s", pp);
         else if (!which("python3.14", g_python, sizeof g_python)) which("python3", g_python, sizeof g_python);
+        // the env is there but its python does not run: its bin/python3 links to /usr/bin/python3, absent on some systems (only python3.14), or the
+        // tools were unpacked in part. Its modules (capstone, lz4, zbic) are still in lib/python3.*/site-packages: the system's python reads them
+        // through PYTHONPATH (build_env). Before, the build ran with the system's python alone and stopped at "capstone is missing" (Kirby, armadaOS)
+        char lib[1300]; snprintf(lib, sizeof lib, "%s/env/lib", g_port);
+        DIR *ld = opendir(lib); struct dirent *le;
+        while (ld && (le = readdir(ld)) && !g_pysite[0]) {
+            if (strncmp(le->d_name, "python3.", 8)) continue;
+            char sp[1600]; snprintf(sp, sizeof sp, "%s/%s/site-packages", lib, le->d_name);
+            if (is_dir(sp)) snprintf(g_pysite, sizeof g_pysite, "%s", sp);
+        }
+        if (ld) closedir(ld);
+        if (g_pysite[0]) fprintf(stderr, "nxb: the tools' python (%s/env/bin/python) does not run: %s with %s\n", g_port, g_python, g_pysite);
     }
     // dotnet: the toolchain's, else DOTNET_ROOT, else ~/.dotnet (dotnet-install.sh), else PATH
     snprintf(g_dotnet, sizeof g_dotnet, "%s/dotnet/dotnet", g_port);
@@ -1820,6 +1833,10 @@ static void build_env(void) {
         for (size_t i = 0; i < sizeof lib / sizeof *lib; i++) if (is_file(lib[i])) { setenv("SPIRV_VAL", lib[i], 1); break; }
     }
     setenv("PEANUTS_ROOT", g_root, 1);   // build_host.sh / link7.sh find the same root as nxb
+    if (g_pysite[0]) {   // the system's python with the toolchain env's modules (see the python lookup)
+        const char *pp = getenv("PYTHONPATH"); char v[3000];
+        if (!pp || !strstr(pp, g_pysite)) { snprintf(v, sizeof v, "%s%s%s", g_pysite, pp && *pp ? ":" : "", pp && *pp ? pp : ""); setenv("PYTHONPATH", v, 1); }
+    }
     const char *oldpath = getenv("PATH");
     char path[4096] = "";
     const char *sub[] = {"/bin", "/cmake/bin", "/dotnet", "/env/bin"};
@@ -1933,8 +1950,20 @@ static void status_pump(void) {
 }
 
 // one dump's files (base + updates/DLC) are already in base_file/upd_sel when this is called
+// The build's python has the modules the rewrite needs (capstone, lz4), checked once a run in the build's own environment: without them an installation
+// imported the whole game first (minutes, gigabytes) and then stopped at "capstone is missing in /usr/bin/python3.14"
+static int py_modules_ok(void) {
+    static int ok = -1;
+    if (ok >= 0) return ok;
+    pid_t p = fork();
+    if (p == 0) { build_env(); int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execl(g_python, g_python, "-c", "import capstone, lz4", (char *)NULL); _exit(127); }
+    int st = 0; ok = p > 0 && waitpid(p, &st, 0) == p && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    if (!ok) fprintf(stderr, "nxb: %s cannot import capstone / lz4 (tools env %s): the build tools are incomplete\n", g_python, g_pysite[0] ? g_pysite : "missing");
+    return ok;
+}
 static int build_start(void) {
     if (!tools_ok()) { snprintf(msg, sizeof msg, "Ferramentas nao instaladas: Settings > Ferramentas de build (A)"); msg_until = sdl.GetTicks() + 7000; return 0; }
+    if (!py_modules_ok()) { snprintf(msg, sizeof msg, "Ferramentas incompletas (o Python delas nao abre): reinstale em Settings > Ferramentas de build"); msg_until = sdl.GetTicks() + 9000; return 0; }
     if (bld.host_only) {   // the game is built: only its own host is missing
         if (!bld.final[0]) { snprintf(msg, sizeof msg, "Pasta do jogo nao encontrada"); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset();
