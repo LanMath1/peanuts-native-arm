@@ -407,7 +407,7 @@ static char games_dir[1024];                    // the folder of the dumps (Game
 static char addons_dir[1024];                   // updates/DLC folder ("" = the same as games_dir)
 static char host_path[1024];
 static char base_file[1024];
-static char upd_sel[16][1024]; static int upd_n;
+static char upd_sel[64][1024]; static int upd_n;   // the update and the DLC files of the game being installed
 static int build_anyver;   // the game being built ignores the compatibility check (--any-version)
 static char msg[256]; static uint64_t msg_until;
 static char font_file[512];
@@ -795,10 +795,20 @@ static void scan_library(void) {
 }
 
 // ------------------------------------------------------------------ detection (Games Folder / Update-DLCs Folder)
-// Every dump found under the two folders, classified by the type digit of its title id: 0 = game, 8 = update,
-// 1..7 = DLC. A "game" is a type-0 dump; its add-ons are the files of the same application id (first 13 digits).
+// Every dump found under the two folders, classified by its title id as Horizon numbers them: a game xxxxxxxxxxxxx000, its update the game + 0x800, its
+// add-ons (DLC) the game + 0x1000 + n. A "game" is a base dump; its add-ons are the files whose owner is that game (tid_kind: the owner's first 13 digits).
+// Before, a DLC was read by its 14th digit (0: a game of its own) and grouped by its own first 13 digits (the game's + 1): it never went in with its game
 #define MAXROM 768
-typedef struct { char path[1000]; char name[220]; char tid[17]; char app[14]; char type; } rom_t;
+typedef struct { char path[1000]; char name[220]; char tid[17]; char app[14]; char type; } rom_t;   // type: '0' a game, '8' an update, 'D' an add-on (DLC)
+// tid's kind ('0', '8', 'D') and its owner, the game's application id (its first 13 hex digits) in app
+static char tid_kind(const char *tid, char app[14]) {
+    unsigned long long v = strtoull(tid, NULL, 16), lo = v & 0xFFF, own; char k;
+    if (!lo) { own = v; k = '0'; }
+    else if (lo == 0x800) { own = v - 0x800; k = '8'; }
+    else { own = (v & ~0xFFFull) - 0x1000; k = 'D'; }
+    char b[17]; snprintf(b, sizeof b, "%016llX", own); memcpy(app, b, 13); app[13] = 0;
+    return k;
+}
 static rom_t roms[MAXROM]; static int nroms;
 
 static void walk_roms(const char *dir, int depth) {
@@ -816,8 +826,7 @@ static void walk_roms(const char *dir, int depth) {
         rom_t *r = &roms[nroms];
         snprintf(r->path, sizeof r->path, "%s", full);
         snprintf(r->tid, sizeof r->tid, "%s", tid);
-        memcpy(r->app, tid, 13); r->app[13] = 0;
-        r->type = tid[13];
+        r->type = tid_kind(tid, r->app);
         size_t len = strlen(e->d_name);
         snprintf(r->name, sizeof r->name, "%.*s", (int)(len > 4 ? len - 4 : len), e->d_name);
         nroms++;
@@ -830,7 +839,7 @@ typedef struct {
     char name[220];
     char tid[17];
     char app[14];
-    int nadd; char add[40][1000];   // updates and DLC of the same application
+    int nadd; char add[64][1000];   // updates and DLC of the same application
     int sel;            // in the install queue: 0 no, else its place (the order it was added in: queue_mark)
     int done;           // already built (a game folder with this title id exists)
     int need_host;      // built, but its folder has no nxhost yet (the game's own host binary), or one that cannot run its pack: built on its own
@@ -839,6 +848,7 @@ typedef struct {
     int base_ver;       // the base dump's version (0 for a plain base)
     int upd_ver;        // the newest update among the add-ons, -1 without one
     int ndlc;           // DLC files
+    int dlc_new;        // installed, and the folders have a DLC its .nup was not made with (the game folder's addons.txt): installed again from the dumps
     int prof;           // a profile exists in the repo
     int nbuild; int bver[12]; char bdisp[12][24];   // the versions the profile builds, and their display names ("1.1.2")
     int bringup;        // the profile is marked bring-up (it may not play yet)
@@ -945,9 +955,10 @@ static void detect_games(void) {
             if (d->nadd >= (int)(sizeof d->add / sizeof *d->add)) break;
             snprintf(d->add[d->nadd++], sizeof d->add[0], "%s", roms[j].path);
         }
+        int gdone = -1;
         for (int j = 0; j < ngames; j++)   // already built?
             if (!strncmp(games[j].tid, d->app, 13) && games[j].playable) {
-                d->done = 1;
+                d->done = 1; gdone = j;
                 if (is_file(games[j].nup)) snprintf(d->nup, sizeof d->nup, "%s", games[j].nup);
                 if (games[j].dir[0]) {
                     char own[1400]; snprintf(own, sizeof own, "%s/nxhost", games[j].dir);
@@ -962,8 +973,19 @@ static void detect_games(void) {
         for (int k = 0; k < d->nadd; k++) {
             char t[17]; if (!tid_of(d->add[k], t)) continue;
             const char *bn = strrchr(d->add[k], '/'); bn = bn ? bn + 1 : d->add[k];
-            if (t[13] == '8' || t[13] == '0') { int v = ver_of(bn); if (v > d->upd_ver) d->upd_ver = v; if (v < 0 && d->upd_ver < 0) d->upd_ver = 0; }
-            else d->ndlc++;
+            char ow[14];
+            if (tid_kind(t, ow) != 'D') { int v = ver_of(bn); if (v > d->upd_ver) d->upd_ver = v; if (v < 0 && d->upd_ver < 0) d->upd_ver = 0; }
+            else {
+                d->ndlc++;
+                // a DLC the installed game was not made with (addons.txt: the add-ons of its last installation; none before 0.2.7, when no DLC went in)
+                if (gdone >= 0 && games[gdone].dir[0] && !d->from_nup) {
+                    char af[1400], ln[64]; int have = 0; snprintf(af, sizeof af, "%s/addons.txt", games[gdone].dir);
+                    FILE *f = fopen(af, "r");
+                    while (f && fgets(ln, sizeof ln, f)) if (!strncasecmp(ln, t, 16)) { have = 1; break; }
+                    if (f) fclose(f);
+                    if (!have) d->dlc_new = 1;
+                }
+            }
         }
         det_profile(d);
         // with the update when that is supported, or when neither way is (the newest is the best guess); without it when only that is
@@ -1468,7 +1490,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 15"   // 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
+#define LAUNCHER_TAG "# nxb-launcher 16"   // 16: the DLC (DM_AOC_DIR from the pack's aoc rows); 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1560,6 +1582,13 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# the game built with the code of its mods (Mods & cheats > Build with the mods' code), when its mods with code are on; else the game's own\n"
             "PK=\"$D/%s-work/android-pack\"\n"
             "[ \"$NXB_MOD_PACK\" = 1 ] && [ -f \"$D/%s-work/android-pack-mods/pack.tsv\" ] && PK=\"$D/%s-work/android-pack-mods\"\n"
+            "# the game's DLC: the pack's aoc rows (index, its addon package in the .nup) as DM_AOC_DIR/<index>.nup links to the game's .nup (hle_fs.c aoc_dir, as the Android launcher\n"
+            "# makes them); a .nup without that add-on is one [RED] line and the game runs without it (dm_aoc_usable)\n"
+            "A=\"$D/cache/aoc\"; rm -rf \"$A\"\n"
+            "if [ -f \"$PK/pack.tsv\" ] && grep -q \"^aoc\t\" \"$PK/pack.tsv\"; then\n"
+            "  mkdir -p \"$A\"; grep \"^aoc\t\" \"$PK/pack.tsv\" | while IFS=\"$(printf \"\\t\")\" read -r _ I _; do ln -sf \"$DM_ROMFS\" \"$A/$I.nup\"; done\n"
+            "  export DM_AOC_DIR=\"$A\"\n"
+            "fi\n"
             "# the host's output: this run's and the one before (a run from Steam has no other log)\n"
             "mkdir -p \"$D/logs\"\n"
             "[ -f \"$D/logs/last-run.log\" ] && mv -f \"$D/logs/last-run.log\" \"$D/logs/previous-run.log\"\n"
@@ -1661,6 +1690,12 @@ static void build_finish_output(void) {
     char pretty[300]; snprintf(pretty, sizeof pretty, "%.*s", (int)(strlen(bn) - 4), bn);
     char final[1400]; snprintf(final, sizeof final, "%s/%s", builds_dir, pretty);
     mkdir_p(final);
+    {   // the add-ons (DLC) this installation went in with: the Install list offers the game again when the folders get one it lacks (det_t.dlc_new)
+        char af[1500]; snprintf(af, sizeof af, "%s/addons.txt", final);
+        FILE *f = fopen(af, "w");
+        for (int i = 0; f && i < upd_n; i++) { char t[17], ow[14]; if (tid_of(upd_sel[i], t) && tid_kind(t, ow) == 'D') fprintf(f, "%s\n", t); }
+        if (f) fclose(f);
+    }
 
     char dest[1600]; snprintf(dest, sizeof dest, "%s/%s", final, bn);
     if (strcmp(dest, nup)) { unlink(dest); if (rename(nup, dest)) fprintf(stderr, "nxb: move %s failed\n", nup); }
@@ -2034,7 +2069,7 @@ static int build_start(void) {
         }
         setenv("PYTHONUNBUFFERED", "1", 1);
         setenv("PYTHONUTF8", "1", 1);
-        char *argv[64]; int a = 0;
+        char *argv[112]; int a = 0;
         argv[a++] = g_python;
         argv[a++] = g_builder;
         argv[a++] = base_file;
@@ -2129,6 +2164,7 @@ static int queue_pos(int i) {   // 1 for the next (or the one building), 2 after
 // The version the dumps would install (the update's when chosen, else the base's) is newer than the installed one: a new version, from the dumps
 static int det_newer(const det_t *d) {
     if (d->from_nup || !d->done) return 0;
+    if (d->dlc_new) return 1;   // a DLC to add: the installed .nup lacks it, so the game is imported again from its dumps
     int have = ver_of(d->nup[0] ? (strrchr(d->nup, '/') ? strrchr(d->nup, '/') + 1 : d->nup) : "");
     int avail = d->use_upd && d->upd_ver >= 0 ? d->upd_ver : d->base_ver;
     return have >= 0 && avail > have;
@@ -2144,7 +2180,8 @@ static int queue_prepare(int i) {
     } else
     for (int k = 0; k < det[i].nadd && upd_n < (int)(sizeof upd_sel / sizeof *upd_sel); k++) {
         char t[17];
-        if (!det[i].use_upd && tid_of(det[i].add[k], t) && (t[13] == '8' || t[13] == '0')) continue;   // installed without the update: the DLC only
+        char ow[14];
+        if (!det[i].use_upd && tid_of(det[i].add[k], t) && tid_kind(t, ow) != 'D') continue;   // installed without the update: the DLC only
         snprintf(upd_sel[upd_n++], sizeof upd_sel[0], "%s", det[i].add[k]);
     }
     build_anyver = det[i].force;

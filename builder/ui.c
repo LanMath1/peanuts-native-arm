@@ -1034,6 +1034,7 @@ static int inst_update(const det_t *d) {
         int avail = d->upd_ver >= 0 && det_sup(d, 1) ? d->upd_ver : -1;
         if (d->base_ver > avail && det_sup(d, 0)) avail = d->base_ver;
         if (have >= 0 && avail > have) return 1;
+        if (d->dlc_new) return 4;   // a DLC in the folders the installed game lacks
         int sb = games[j].dir[0] ? stale_bits(games[j].dir) : 0;
         if (sb & (ST_CODE | ST_SHADERS)) return 2;
         if (d->need_host || d->host_old) return 3;
@@ -1216,6 +1217,10 @@ static int upd_note(const det_t *d, const char **title, char *desc, size_t n, SD
         *title = L("Nova versão do jogo", "New version of the game"); *c = U_ACC; *bg = U_CARD2;
         snprintf(desc, n, L("A pasta dos jogos tem uma versão mais nova (%s). Atualizar instala o jogo de novo com ela (%s); o save continua.",
                             "The games folder has a newer version (%s). Updating installs the game again with it (%s); the save stays."), v, et);
+    } else if (u == 4) {
+        *title = L("DLC nova", "New DLC"); *c = U_ACC; *bg = U_CARD2;
+        snprintf(desc, n, L("A pasta tem DLC que este jogo ainda não tem. Atualizar instala o jogo de novo com ela (%s); o save continua.",
+                            "The folder has DLC this game does not have yet. Updating installs the game again with it (%s); the save stays."), et);
     } else if (u == 2) {
         *title = L("Atualização de perfil", "Profile update"); *c = U_WARN; *bg = U_WTINT;
         snprintf(desc, n, L("O perfil deste jogo mudou (código ou shaders). Recomendada: o jogo é recompilado com o perfil novo (%s); o save continua.",
@@ -1510,8 +1515,8 @@ static void scr_install(void) {
         if (d->done) {   // installed: that, or what it can be updated to
             int u = inst_update(d);
             bc = u ? U_WARN : U_OK;
-            bd = u == 1 ? L("Versão nova", "New version") : u == 2 ? L("Perfil novo", "New profile") : u == 3 ? (d->need_host ? L("Host (obrigatório)", "Host (required)") : L("Host (opcional)", "Host (optional)")) : L("Instalado", "Installed");
-            bc = u == 1 ? U_ACC : u == 2 ? U_WARN : u == 3 ? (d->need_host ? U_BAD : U_DIM) : U_OK;
+            bd = u == 4 ? L("DLC nova", "New DLC") : u == 1 ? L("Versão nova", "New version") : u == 2 ? L("Perfil novo", "New profile") : u == 3 ? (d->need_host ? L("Host (obrigatório)", "Host (required)") : L("Host (opcional)", "Host (optional)")) : L("Instalado", "Installed");
+            bc = u == 1 || u == 4 ? U_ACC : u == 2 ? U_WARN : u == 3 ? (d->need_host ? U_BAD : U_DIM) : U_OK;
         }
         char st[80]; snprintf(st, sizeof st, "%s", bd);
         if (bld.active && !strcmp(d->app, qapp)) { snprintf(st, sizeof st, "%s", qstopped ? L("Pausado", "Paused") : L("Instalando…", "Installing…")); bc = U_ACC; }
