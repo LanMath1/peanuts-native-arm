@@ -1736,6 +1736,15 @@ static void build_finish_output(void) {
         char af[1500]; snprintf(af, sizeof af, "%s/addons.txt", final);
         FILE *f = fopen(af, "w");
         for (int i = 0; f && i < upd_n; i++) { char t[17], ow[14]; if (file_tid(upd_sel[i], t) && tid_kind(t, ow) == 'D') fprintf(f, "%s\n", t); }
+        // and those added on their own before (pn_dlc.py: dlc/<index>.nup, add-on title ID = the game + 0x1000 + index), which stay in the folder through a reinstallation
+        char dd[1500], gt[17]; snprintf(dd, sizeof dd, "%s/dlc", final);
+        DIR *dl = f && tid_of(final, gt) ? opendir(dd) : NULL; struct dirent *de;
+        while (dl && (de = readdir(dl))) {
+            char *end; unsigned long idx = strtoul(de->d_name, &end, 10);
+            if (end == de->d_name || strcmp(end, ".nup") || !idx || idx > 0xFFFF) continue;
+            fprintf(f, "%016llX\n", (strtoull(gt, NULL, 16) & ~0xFFFull) + 0x1000 + idx);
+        }
+        if (dl) closedir(dl);
         if (f) fclose(f);
     }
 
