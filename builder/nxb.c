@@ -1919,6 +1919,7 @@ static void build_env(void) {
         for (size_t i = 0; i < sizeof lib / sizeof *lib; i++) if (is_file(lib[i])) { setenv("SPIRV_VAL", lib[i], 1); break; }
     }
     setenv("PEANUTS_ROOT", g_root, 1);   // build_host.sh / link7.sh find the same root as nxb
+    setenv("PN_OOZ_ANY", "1", 1);   // peanuts_build.py pc_decode: the ooz worker for an Oodle game pc_build.tsv says nothing of (Bayonetta 3: PKZ archives)
     if (g_pysite[0]) {   // the system's python with the toolchain env's modules (see the python lookup)
         const char *pp = getenv("PYTHONPATH"); char v[3000];
         if (!pp || !strstr(pp, g_pysite)) { snprintf(v, sizeof v, "%s%s%s", g_pysite, pp && *pp ? ":" : "", pp && *pp ? pp : ""); setenv("PYTHONPATH", v, 1); }

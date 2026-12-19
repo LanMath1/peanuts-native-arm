@@ -11771,6 +11771,25 @@ index b096eb93..65bb5ca6 100644
 +- **Cause:** The preparing step (`pp_prepare`, `dm/gfx/vk_android/vka_pso.c`), which compiles the shader parts of the profile's programs and of the programs earlier runs set before the game starts, runs inside `vka_pso_prepare_launch`, and only the Android front end called it (`front_android.c`). The Linux front end went straight to the guest. The programs the game set were still added to the learned list, so the background prefetch took them as known and skipped them, and their parts were compiled on the frame path at their first draw in every run.
 +- **Fix:** `front_linux.c` calls `vka_pso_prepare_launch` before the guest, as the Android front end does, after opening the controller and before handing the window to the replay. While it runs, `menu_linux.c` draws a preparing screen on the window with Xlib (`front_x11_put_rgba`, from the event pump's thread): progress, time left, and B for Play anyway (`nxhost_prewarm_skip`). Tears of the Kingdom on the Odin 2: 5,076 learned programs prepared in 62.6 s on 4 threads at the first start, 0.2 s at the next; no frame-path pipeline in the start that followed. A thread-local added to the host moves its thread slots (`DM_SLOT_TLS_NEG`, baked into each pack): stb_image's, for the screen's cover, moved them from 0xe48 to 0xe50 and the host refused the packs, so it is built with `STBI_NO_THREAD_LOCALS`.
 +- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md#found-on-this-game) (Pocknix on an AYN Odin 2).
+diff --git a/peanuts/scripts/peanuts_build.py b/peanuts/scripts/peanuts_build.py
+index 23c57f21..13e2272f 100755
+--- a/peanuts/scripts/peanuts_build.py
++++ b/peanuts/scripts/peanuts_build.py
+@@ -341,6 +341,14 @@ def pc_decode(app, name=None):
+     given = os.environ.get('DM_OODLE_OOZ')
+     if given and not Path(given).expanduser().is_file(): die(f'DM_OODLE_OOZ names {given}, which is not a file')
+     decode = pc_build(app)[0]
++    # PEANUTS(linux) begin: the Linux builder (PN_OOZ_ANY=1) offers the ooz worker to a game pc_build.tsv says nothing of (Bayonetta 3: Oodle Kraken PKZ archives, whose decoder
++    # is otherwise the game's own in the Mac host). The split starts it only for an Oodle stream, and the pack takes its output only when every shader key is the profile's
++    if not given and decode is None and LINUX and os.environ.get('PN_OOZ_ANY'):
++        exe, why = build_unoodle()
++        if not exe: return {}
++        say(f'{label}: Oodle streams, if any, are decoded here by {exe} (the open-source ooz decoder, not the game\'s own); the pack is made only if every shader key is the profile\'s')
++        return {'DM_OODLE_OOZ': str(exe)}
++    # PEANUTS(linux) end
+     if not given and not ((LINUX or MAC) and decode in ('oodle', 'unreal')): return {}
+     ue = profile_has(app, '/ue_shaders/')
+     env = {}
 diff --git a/scripts/pack_android.py b/scripts/pack_android.py
 index d0fd3ec6..dbc2401b 100755
 --- a/scripts/pack_android.py
