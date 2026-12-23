@@ -12,7 +12,7 @@ pn_root() {
     _d=$(cd "$(dirname "$1")" && pwd)
     _i=0
     while [ "$_i" -lt 4 ] && [ "$_d" != "/" ]; do
-        if [ -f "$_d/peanuts-native/peanuts/scripts/peanuts_build.py" ]; then printf '%s\n' "$_d"; return 0; fi
+        if [ -f "$_d/peanuts-native/scripts/peanuts_build.py" ]; then printf '%s\n' "$_d"; return 0; fi
         _d=$(dirname "$_d"); _i=$((_i + 1))
     done
     printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/peanuts"

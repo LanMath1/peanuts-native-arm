@@ -9,7 +9,7 @@ import os, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(os.environ.get('PEANUTS_ROOT') or Path(__file__).resolve().parent)
-IMPORTER = ROOT / 'peanuts-native/peanuts/.build/nximport/nximport_cli'
+IMPORTER = ROOT / 'peanuts-native/.build/nximport/nximport_cli'
 
 
 def die(m): print(f'[RED] {m}', flush=True); sys.exit(1)

@@ -29,14 +29,14 @@ def find_root():
     r = os.environ.get('PEANUTS_ROOT')
     if r and (Path(r) / 'peanuts-native').is_dir(): return Path(r)
     for d in [HERE] + list(HERE.parents)[:4]:
-        if (d / 'peanuts-native/peanuts/scripts/peanuts_build.py').is_file(): return d
-        if (d / 'builder/peanuts-native/peanuts/scripts/peanuts_build.py').is_file(): return d / 'builder'
+        if (d / 'peanuts-native/scripts/peanuts_build.py').is_file(): return d
+        if (d / 'builder/peanuts-native/scripts/peanuts_build.py').is_file(): return d / 'builder'
     return Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'peanuts'
 
 
 ROOT = find_root()
 REPO = ROOT / 'peanuts-native'
-HOST_SRC = ('dm/host', 'dm/gfx', 'dm/peanuts')
+HOST_SRC = ('engine/host', 'engine/gfx', 'engine/peanuts')
 HOST_EXT = {'.c', '.h', '.S', '.inc', '.py'}
 
 
@@ -49,9 +49,9 @@ def host_stamp(tid):
         for p in (REPO / top).rglob('*'):
             if p.is_file() and p.suffix in HOST_EXT and '/tests/' not in p.as_posix() and '__pycache__' not in p.parts: files.append(p)
     if tid:
-        prof = REPO / 'dm/games' / tid
+        prof = REPO / 'games' / tid
         files += [p for p in prof.rglob('*') if p.is_file() and '__pycache__' not in p.parts] if prof.is_dir() else []
-    files += [REPO / 'dm/games/game.py', HERE / 'link7.sh', HERE / 'build_host.sh']
+    files += [REPO / 'games/game.py', HERE / 'link7.sh', HERE / 'build_host.sh']
     # in the order of their names as hashed (not of their paths): the scripts sit beside the repo in the tools (<root>/link7.sh) and elsewhere in a
     # checkout (host/link7.sh), and the same files must give the same stamp in both (the generic host the tools package carries is current there)
     named = sorted(((p.relative_to(REPO).as_posix() if REPO in p.parents else p.name), p) for p in set(files))
@@ -63,7 +63,7 @@ def host_stamp(tid):
 
 
 def load_tools():
-    sys.path[:0] = [str(REPO / 'scripts'), str(REPO / 'dm/games'), str(REPO / 'dm/gfx/tools'), str(REPO / 'peanuts/scripts')]
+    sys.path[:0] = [str(REPO / 'scripts'), str(REPO / 'games'), str(REPO / 'packer'), str(REPO / 'scripts')]
     import pack_android, game, peanuts_build   # noqa: E401
     return pack_android, game, peanuts_build
 
@@ -120,7 +120,7 @@ def check(builds, fix):
                 # (another offset) waits for the game's whole update instead: the new host would not run it
                 if want_slot and generic_slot() == want_slot: det.append('updates on its own')
         # code: the rewriter's files and this game's patches.py as the pack recorded them (build_src.sha256) against the tools' (a file with an equivalent
-        # earlier version in dm/tools/rewriter_equiv counts as the same, as pack_android.rewrite_keys does), and the build rows the rewrite read
+        # earlier version in packer/rewriter_equiv counts as the same, as pack_android.rewrite_keys does), and the build rows the rewrite read
         code_ok, first_ok = 'code' not in parts, True
         if not code_ok: parts.remove('code')   # added again below, once
         rec = {}
@@ -131,10 +131,10 @@ def check(builds, fix):
         if not rec: code_ok = False; det.append('no build_src.sha256')
         else:
             equiv = {}
-            for e in sorted((REPO / 'dm/tools/rewriter_equiv').glob('*.*')) if (REPO / 'dm/tools/rewriter_equiv').is_dir() else []:
+            for e in sorted((REPO / 'packer/rewriter_equiv').glob('*.*')) if (REPO / 'packer/rewriter_equiv').is_dir() else []:
                 equiv.setdefault(e.name.rsplit('.', 1)[0], set()).add(hashlib.sha256(e.read_bytes()).hexdigest())
             for f in pa.REWRITER:
-                cur = REPO / 'dm/tools' / f
+                cur = REPO / 'packer' / f
                 now = hashlib.sha256(cur.read_bytes()).hexdigest() if cur.is_file() else ''
                 if f not in rec: continue   # a file the record does not list (build_src.sha256 holds its own list): nothing to compare
                 was = rec[f]

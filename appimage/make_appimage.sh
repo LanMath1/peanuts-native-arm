@@ -31,9 +31,9 @@ copy_sdl "$A/usr/lib"
 
 echo "--- repo"
 rsync -a --exclude='.build' --exclude='obj*' --exclude='.git' "$ROOT/peanuts-native/" "$A/usr/share/peanuts/peanuts-native/"
-# the Python modules in C (peanuts/.build/pymod: _nxyaz0, Yaz0 many times faster than its Python loop; _nxaes, Unreal paks), built here (zig, any glibc
+# the Python modules in C (.build/pymod: _nxyaz0, Yaz0 many times faster than its Python loop; _nxaes, Unreal paks), built here (zig, any glibc
 # 2.17+, Python 3.14's ABI): a console without Python's headers (python3-devel, the Odin 3's armadaOS) builds none and decompresses in Python
-if [ -d "$ROOT/peanuts-native/peanuts/.build/pymod" ]; then mkdir -p "$A/usr/share/peanuts/peanuts-native/peanuts/.build"; cp -a "$ROOT/peanuts-native/peanuts/.build/pymod" "$A/usr/share/peanuts/peanuts-native/peanuts/.build/"; fi
+if [ -d "$ROOT/peanuts-native/.build/pymod" ]; then mkdir -p "$A/usr/share/peanuts/peanuts-native/.build"; cp -a "$ROOT/peanuts-native/.build/pymod" "$A/usr/share/peanuts/peanuts-native/.build/"; fi
 echo "--- toolchain"
 mkdir -p "$A/usr/share/peanuts/peanuts-port"
 for d in env dotnet cmake bin toolchain zlib-install lib third_party jre; do

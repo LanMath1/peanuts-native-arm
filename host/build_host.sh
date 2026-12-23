@@ -2,7 +2,7 @@
 # Builds one nxhost for a game:  build_host.sh <titleID> <output binary>
 # The generic host (the default): one binary for every game, compiled once per version of the host sources into <port>/generic/nxhost (GENERIC=1
 # link7.sh: DM_RUNTIME_PROFILE, the Android app's generic host), and copied to <output>; beside it go the game's profile, <output>.profile
-# (dm/peanuts/profile/gen_runtime_profile.py profile: the DM_GAME_* values the per-game host had compiled in), and <output>.seed (its vk_prewarm.bin, may
+# (engine/peanuts/profile/gen_runtime_profile.py profile: the DM_GAME_* values the per-game host had compiled in), and <output>.seed (its vk_prewarm.bin, may
 # be empty), which run.sh hands the host (DM_PROFILE_PATH, DM_PROFILE_SEED). A game's host update is then a copy and a profile of a second, not a
 # compile of a minute or more per game; and every game's host has the same thread slot offset.
 # NXB_PER_GAME_HOST=1: the old per-game host (the profile compiled in, <port>/gen-<titleID> and obj-<titleID>), which needs neither file.
@@ -39,7 +39,7 @@ if [ "${NXB_PER_GAME_HOST:-0}" != 1 ]; then
     GG="$G/gen"; mkdir -p "$GG" || exit 1
     printf '#include "game_profile_generic.h"\n' > "$GG/game_profile.h"
     printf '#include "vk_prewarm_seed_generic.h"\n' > "$GG/vk_prewarm_seed.h"
-    "$PY" "$R/dm/peanuts/profile/gen_runtime_profile.py" schema-stamp "$GG/schema_stamp.h" || exit 1
+    "$PY" "$R/engine/peanuts/profile/gen_runtime_profile.py" schema-stamp "$GG/schema_stamp.h" || exit 1
     rm -f "$GH.build"
     PEANUTS_ROOT="$ROOT" GEN="$GG" OUT="$GH.build" OBJ="$G/obj" GENERIC=1 sh "$H/link7.sh"
     RC=$?
@@ -49,24 +49,24 @@ if [ "${NXB_PER_GAME_HOST:-0}" != 1 ]; then
   else
     echo "host: o host genérico já está compilado para estas ferramentas"
   fi
-  # The mod libraries (dm/mods/<name>/*.c: libpn_mod_<name>.so, as android/host/CMakeLists.txt makes them): the host code a game's mod needs that the mod's own
-  # code cannot do here (CTGP Deluxe's extra cups and HUD on Mario Kart 8 Deluxe 4.0.1, dm/mods/ctgp). The host opens one only when the game's code names one of
+  # The mod libraries (engine/mods/<name>/*.c: libpn_mod_<name>.so, as app/host/CMakeLists.txt makes them): the host code a game's mod needs that the mod's own
+  # code cannot do here (CTGP Deluxe's extra cups and HUD on Mario Kart 8 Deluxe 4.0.1, engine/mods/ctgp). The host opens one only when the game's code names one of
   # its gates (hle_mod.c), from DM_MOD_LIBS, which run.sh makes from the game folder's lib/libpn_mod_*.so
   if [ ! -f "$G/mods/.done" ]; then
     mkdir -p "$G/mods" && rm -f "$G/mods"/*.so
     ZIG=$(pn_zig "$W")
-    for M in "$R"/dm/mods/*/; do
+    for M in "$R"/engine/mods/*/; do
       [ -d "$M" ] || continue; N=$(basename "$M")
       # shellcheck disable=SC2086
-      "$ZIG" cc -target aarch64-linux-gnu -O1 -shared -fPIC -fvisibility=hidden -D_GNU_SOURCE -I"$R/dm/host" -o "$G/mods/libpn_mod_$N.so" "$M"*.c -lm 2>"$G/mods/$N.log" \
+      "$ZIG" cc -target aarch64-linux-gnu -O1 -shared -fPIC -fvisibility=hidden -D_GNU_SOURCE -I"$R/engine/host" -o "$G/mods/libpn_mod_$N.so" "$M"*.c -lm 2>"$G/mods/$N.log" \
         && echo "host: mod library $N" || echo "host: [RED] mod library $N did not build ($G/mods/$N.log)"
     done
     touch "$G/mods/.done"
   fi
   [ "$GONLY" = 1 ] && exit 0
   echo "host: perfil $TID"
-  "$PY" "$R/dm/peanuts/profile/gen_runtime_profile.py" profile "$TID" "$OUT.profile.tmp" || exit 1
-  "$PY" "$R/dm/peanuts/profile/gen_runtime_profile.py" seed "$TID" "$OUT.seed.tmp" || exit 1
+  "$PY" "$R/engine/peanuts/profile/gen_runtime_profile.py" profile "$TID" "$OUT.profile.tmp" || exit 1
+  "$PY" "$R/engine/peanuts/profile/gen_runtime_profile.py" seed "$TID" "$OUT.seed.tmp" || exit 1
   cp -f "$GH" "$OUT.build" || exit 1
   mv -f "$OUT.profile.tmp" "$OUT.profile" && mv -f "$OUT.seed.tmp" "$OUT.seed" && mv -f "$OUT.build" "$OUT" || exit 1
   mkdir -p "$DIR/lib" && rm -f "$DIR/lib"/libpn_mod_*.so && for F in "$G/mods"/libpn_mod_*.so; do [ -f "$F" ] && cp -f "$F" "$DIR/lib/"; done
@@ -77,8 +77,8 @@ fi
 GEN="$W/gen-$TID"
 mkdir -p "$GEN" || exit 1
 echo "host: perfil $TID (root $ROOT)"
-"$PY" "$R/dm/games/game.py" header "$TID" "$GEN/game_profile.h" || exit 1
-"$PY" "$R/dm/games/game.py" seed "$TID" "$GEN/vk_prewarm_seed.h" || exit 1
+"$PY" "$R/games/game.py" header "$TID" "$GEN/game_profile.h" || exit 1
+"$PY" "$R/games/game.py" seed "$TID" "$GEN/vk_prewarm_seed.h" || exit 1
 echo "host: compilando (isto demora alguns minutos)"
 TMP="$OUT.build"; rm -f "$TMP"
 PEANUTS_ROOT="$ROOT" GEN="$GEN" OUT="$TMP" OBJ="$W/obj-$TID" sh "$H/link7.sh"

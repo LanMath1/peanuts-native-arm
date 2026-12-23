@@ -2,13 +2,13 @@
 # Peanuts Native ARM: the two parts of a game's mods that need work before a start (the builder's Mods & cheats runs this; the RomFS files of the mods are read
 # live by the host, DM_ROMFS_OVERLAY, and need nothing).
 #
-#   pn_mods.py shaders <game folder>   the shaders the mods' files bring that the game's library lacks: dm/peanuts/mods/mod_shaders.py once per mod and
+#   pn_mods.py shaders <game folder>   the shaders the mods' files bring that the game's library lacks: engine/peanuts/mods/mod_shaders.py once per mod and
 #                                      library version, into <mod>/pn-shaders/v-<chain>/ (dmsh_vk.lib, or "none"); the builder passes them as DM_VK_SHLIB_MODS
 #   pn_mods.py build <game folder>     the game built with the code of the mods that are on (exefs/ modules, exefs_patches/ IPS/IPS32/pchtxt sets, Skyline NROs):
 #                                      a pack of its own, <titleID>-work/android-pack-mods, beside the normal one, which stays; run.sh takes it when game.env
 #                                      has NXB_MOD_PACK=1. Its shaders are the normal pack's (a link): code mods change no shader
 #   pn_mods.py status <game folder>    what each mod has and whether the build with mods is current
-#   pn_mods.py port <game folder>      a mod that one of the game's mod ports knows (dm/games/<titleID>/mod_ports/*.tsv: CTGP Deluxe on Mario Kart 8 Deluxe) converted
+#   pn_mods.py port <game folder>      a mod that one of the game's mod ports knows (games/<titleID>/mod_ports/*.tsv: CTGP Deluxe on Mario Kart 8 Deluxe) converted
 #                                      in place as the Android app installs it (dev.peanuts.mods.ModPort / PortInstall, run with a Java 17+: port/PnPort.java)
 #   pn_mods.py precompile <dir>        the mod port's Java classes into <dir>/<hash> (make_appimage: the AppImage then needs only its Java runtime)
 #   pn_mods.py gamefile <game> <path>  one file of the game's RomFS to standard output (the port reads the game's own files with it)
@@ -82,7 +82,7 @@ class Mod:
     def port(self):
         """The game's mod port that knows this mod and has not converted it yet (its stem), else '': the builder's test (ui.c mods_load)"""
         if (self.dir / '.port' / 'port.tsv').is_file(): return ''
-        for pf in sorted((REPO / 'dm/games' / self.tid / 'mod_ports').glob('*.tsv')):
+        for pf in sorted((REPO / 'games' / self.tid / 'mod_ports').glob('*.tsv')):
             ms = [ln.split('\t', 1)[1].strip() for ln in pf.read_text(encoding='utf-8').splitlines() if ln.startswith('match\t')]
             if ms and all((self.dir / x).exists() for x in ms): return pf.stem
         return ''
@@ -136,7 +136,7 @@ def signature(mods, pack):
 
 
 def chain():
-    m = re.search(r'#define DMSH_VK_CHAIN "([0-9a-f]+)"', (REPO / 'dm/gfx/nvn/dmsh_chain_vk.h').read_text(encoding='utf-8'))
+    m = re.search(r'#define DMSH_VK_CHAIN "([0-9a-f]+)"', (REPO / 'engine/gfx/nvn/dmsh_chain_vk.h').read_text(encoding='utf-8'))
     return m[1] if m else ''
 
 
@@ -178,7 +178,7 @@ def cmd_build(game):
         if n in source: extra += ['--mod-exefs', f'{n}={source[n]}']
         for s in sets: extra += ['--mod-patches', f'{n}={s}']
     for n in nros: extra += ['--mod-nro', n]
-    rc = run([PY, REPO / 'peanuts/scripts/peanuts_build.py', nup[0], '--keys', env['NX_KEYS'], '--any-version', '--'] + extra, env)
+    rc = run([PY, REPO / 'scripts/peanuts_build.py', nup[0], '--keys', env['NX_KEYS'], '--any-version', '--'] + extra, env)
     if rc or not (tmp / 'pack.tsv').is_file():
         say(f'[RED] the build with mods failed ({rc}): the game starts with its own code'); return rc or 1
     (tmp / 'slot_tls_neg').write_text(k + '\n')
@@ -194,7 +194,7 @@ def cmd_build(game):
 
 
 def translator_env():
-    sys.path.insert(0, str(REPO / 'peanuts/scripts'))
+    sys.path.insert(0, str(REPO / 'scripts'))
     try:
         import prepare_pc_translator
         return {'XLATE': str(prepare_pc_translator.resolve())}
@@ -218,7 +218,7 @@ def cmd_shaders(game):
         say(f'== mod: {m.name}')
         d = m.dir / 'pn-shaders'
         work = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'peanuts/mod-shaders' / tid
-        rc = run([PY, REPO / 'dm/peanuts/mods/mod_shaders.py', m.romfs, lib if lib.is_file() else '-', d], dict(env, PN_MOD_SHADERS_WORK=str(work)))
+        rc = run([PY, REPO / 'engine/peanuts/mods/mod_shaders.py', m.romfs, lib if lib.is_file() else '-', d], dict(env, PN_MOD_SHADERS_WORK=str(work)))
         if rc:
             (d / f'v-{ch}').mkdir(parents=True, exist_ok=True); (d / f'v-{ch}' / 'failed').write_text(f'{rc}\n')   # not asked again at this version
             say(f'[RED] {m.name}: its shaders failed ({rc}): its own models are not drawn'); bad += 1
@@ -241,7 +241,7 @@ def romfs_roots(game, tid):
 
 
 def cmd_gamefile(game, path):
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+    sys.path.insert(0, str(REPO / 'packer'))
     import romfs
     tid = tid_of(game)
     for root in romfs_roots(game, tid):
@@ -266,7 +266,7 @@ def java_bin(compiler=False):
 
 
 def port_sources():
-    src = REPO / 'android/app/src/main/java/dev/peanuts/mods'
+    src = REPO / 'app/src/main/java/dev/peanuts/mods'
     return [src / f'{n}.java' for n in ('ModPort', 'PortInstall', 'Sarc', 'Msbt', 'Bflyt', 'Bntx', 'Bflan', 'ModStore')] + [Path(__file__).resolve().parent / 'port/PnPort.java']
 
 
@@ -315,7 +315,7 @@ def unlink_hard(d):
 
 def cmd_port(game):
     tid = tid_of(game)
-    ports = sorted((REPO / 'dm/games' / tid / 'mod_ports').glob('*.tsv'))
+    ports = sorted((REPO / 'games' / tid / 'mod_ports').glob('*.tsv'))
     if not ports: say('port: this game has no mod port'); return 0
     did = bad = 0
     for m in enabled(game, tid):

@@ -5,7 +5,7 @@ set -e
 B=$(cd "$(dirname "$0")" && pwd)
 . "$B/../host/paths.sh"
 ROOT=$(pn_root "$B/build.sh")
-STB="$ROOT/peanuts-native/dm/peanuts/third_party/stb"
+STB="$ROOT/peanuts-native/third_party/stb"
 [ -f "$STB/stb_image.h" ] || { echo "nxb: no stb_image.h in $STB"; exit 1; }
 ZIG=$(pn_zig "$ROOT/peanuts-port" || true)
 cd "$B"

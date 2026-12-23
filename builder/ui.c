@@ -312,7 +312,7 @@ static SDL_Texture *img_get(const char *path, int *w, int *h) {
 static char cover_dir[1100];
 static char cover_tried[256][17]; static int ncover_tried;
 static const char *nximport_bin(void) {
-    static char p[1300]; snprintf(p, sizeof p, "%s/peanuts/.build/nximport/nximport_cli", g_repo);
+    static char p[1300]; snprintf(p, sizeof p, "%s/.build/nximport/nximport_cli", g_repo);
     return is_exec(p) ? p : NULL;
 }
 // the base game's dump for a title id (its first 13 digits: the application), "" when none is in the folders
@@ -3920,11 +3920,11 @@ void ui_cheat_pick_done(const char *path) {
 }
 // mods
 typedef struct { char name[200], romfs[400], port[64], sd[400]; int on, code, shd; } mod_t;   // sd: its SD card files (DM_SDCARD_OVERLAY): sdcard/ (the Android app's layout), else the mod's folder when it is an SD card's root (atmosphere/ beside Cobalt's engage/, a log folder...)   // port: the game's mod port that knows this mod, not run yet (pn_mods.py port)   // shd: 0 none (no romfs), 1 to do, 2 its library, 3 no new shader, 4 failed
-// The shader library version of the tools (dm/gfx/nvn/dmsh_chain_vk.h DMSH_VK_CHAIN): a mod's own shaders are made for one (pn_mods.py shaders)
+// The shader library version of the tools (engine/gfx/nvn/dmsh_chain_vk.h DMSH_VK_CHAIN): a mod's own shaders are made for one (pn_mods.py shaders)
 static const char *mod_chain(void) {
     static char c[40]; static int done;
     if (!done) {
-        done = 1; char p[1300]; snprintf(p, sizeof p, "%s/dm/gfx/nvn/dmsh_chain_vk.h", g_repo);
+        done = 1; char p[1300]; snprintf(p, sizeof p, "%s/engine/gfx/nvn/dmsh_chain_vk.h", g_repo);
         FILE *f = fopen(p, "r"); char ln[300];
         while (f && fgets(ln, sizeof ln, f)) { char *q = strstr(ln, "#define DMSH_VK_CHAIN \""); if (q) { q += 23; int k = 0; while (isxdigit((unsigned char)q[k]) && k < 39) { c[k] = q[k]; k++; } c[k] = 0; break; } }
         if (f) fclose(f);
@@ -3962,8 +3962,8 @@ static void mods_load(const game_t *g) {
             snprintf(q, sizeof q, "%s/pn-shaders/v-%s/none", p, ch); if (m->shd == 1 && is_file(q)) m->shd = 3;
             snprintf(q, sizeof q, "%s/pn-shaders/v-%s/failed", p, ch); if (m->shd == 1 && is_file(q)) m->shd = 4;
         }
-        {   // a mod one of the game's mod ports knows (dm/games/<titleID>/mod_ports/*.tsv: every "match" path is in the mod), not converted yet (.port/port.tsv)
-            char pd[1300], q[1900]; snprintf(pd, sizeof pd, "%s/dm/games/%s/mod_ports", g_repo, tid); snprintf(q, sizeof q, "%s/.port/port.tsv", p);
+        {   // a mod one of the game's mod ports knows (games/<titleID>/mod_ports/*.tsv: every "match" path is in the mod), not converted yet (.port/port.tsv)
+            char pd[1300], q[1900]; snprintf(pd, sizeof pd, "%s/games/%s/mod_ports", g_repo, tid); snprintf(q, sizeof q, "%s/.port/port.tsv", p);
             DIR *pdir = is_file(q) ? NULL : opendir(pd); struct dirent *pe;
             while (pdir && (pe = readdir(pdir)) && !m->port[0]) {
                 size_t nl = strlen(pe->d_name); if (nl < 5 || strcmp(pe->d_name + nl - 4, ".tsv")) continue;

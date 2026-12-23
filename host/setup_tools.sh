@@ -49,7 +49,7 @@ done
 # what an older setup built with the CPU-model target is built again
 if [ -f "$W/zlib-install/lib/libz.a" ] && ! grep -q 'target-v2' "$W/setup.txt" 2>/dev/null; then
     rm -rf "$W/zlib-build" "$W/zlib-install"
-    R0="$ROOT/peanuts-native/peanuts/.build/nximport"
+    R0="$ROOT/peanuts-native/.build/nximport"
     [ -d "$R0" ] && rm -rf "$R0" && echo "importer build removed (rebuilt by the next build)"
 fi
 for t in ar ranlib; do

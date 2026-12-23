@@ -235,7 +235,7 @@ static int which(const char *name, char *out, size_t n) {
     return 0;
 }
 static int root_ok(const char *r) {
-    char p[1300]; snprintf(p, sizeof p, "%s/peanuts-native/peanuts/scripts/peanuts_build.py", r);
+    char p[1300]; snprintf(p, sizeof p, "%s/peanuts-native/scripts/peanuts_build.py", r);
     return is_file(p);
 }
 // a prod.keys the user keeps somewhere usual (they pick another one in Settings / Build)
@@ -311,7 +311,7 @@ static void paths_init(void) {
         if (!is_exec(g_dotnet)) snprintf(g_dotnet, sizeof g_dotnet, "%s/.dotnet/dotnet", g_home);
         if (!is_exec(g_dotnet)) which("dotnet", g_dotnet, sizeof g_dotnet);
     }
-    snprintf(g_builder, sizeof g_builder, "%s/peanuts/scripts/peanuts_build.py", g_repo);
+    snprintf(g_builder, sizeof g_builder, "%s/scripts/peanuts_build.py", g_repo);
     snprintf(g_host, sizeof g_host, "%s/nxhost", g_port);
     // host build script: beside nxb.ini (AppImage root), else host/ of this checkout
     snprintf(g_hostbuild, sizeof g_hostbuild, "%s/build_host.sh", g_app);
@@ -362,7 +362,9 @@ static const char *pjoin(const char *root, const char *suffix) {
 }
 
 // The build tools (repo + toolchain) installed under PEANUTS_ROOT, or missing (the app installs them).
-static int tools_ok(void) { return is_file(g_python) && is_dir(g_repo); }
+// the tools are there, in this version's layout: up to 0.2.7 the repo had its scripts in peanuts/scripts and its sources in dm/, which nothing here finds any more
+// (an app updated before its tools): they count as missing, so the app installs its own
+static int tools_ok(void) { return is_file(g_python) && is_file(g_builder); }
 // The compiler wrappers in <port>/bin must find zig next to themselves and pass the generic ARMv8 target (setup_tools.sh writes
 // them so). Packages up to 0.1.3 carried wrappers with the absolute path of the machine they were made on: on any other console
 // every build stopped at "the importer build failed". They are rewritten here, and the importer they built is built again.
@@ -394,7 +396,7 @@ static void tools_heal(void) {
         if (rename(tmp, f) == 0) fixed++;
     }
     if (fixed) {
-        char imp[1400]; snprintf(imp, sizeof imp, "%s/peanuts/.build/nximport", g_repo);
+        char imp[1400]; snprintf(imp, sizeof imp, "%s/.build/nximport", g_repo);
         if (is_dir(imp)) rm_rf(imp);
         fprintf(stderr, "nxb: tools: %d compiler wrapper(s) rewritten (relative to %s); the importer is built again\n", fixed, g_port);
     }
@@ -630,7 +632,7 @@ typedef struct {
     char save[780];
     char tid[40];
     int playable;
-    int bringup;        // the profile in dm/games/<tid> still says "In bring-up" (the port does not support it fully)
+    int bringup;        // the profile in games/<tid> still says "In bring-up" (the port does not support it fully)
 } game_t;
 static game_t games[MAXG]; static int ngames;
 
@@ -666,7 +668,7 @@ static void mkdir_p(const char *path) {
 // The port's own profile says whether it supports the game yet ("In bring-up" on the first lines of game.tsv).
 static int profile_bringup(const char *tid) {
     if (!tid || !tid[0]) return 0;
-    char p[1400]; snprintf(p, sizeof p, "%s/dm/games/%s/game.tsv", g_repo, tid);
+    char p[1400]; snprintf(p, sizeof p, "%s/games/%s/game.tsv", g_repo, tid);
     FILE *f = fopen(p, "r");
     if (!f) return 0;
     char line[700]; int n = 0, hit = 0;
@@ -818,7 +820,7 @@ static int tid_probe(const char *path, char out[17]) {
     static struct { char path[1000]; time_t mt; char tid[17]; } memo[64]; static int nmemo;
     struct stat st; if (stat(path, &st)) return 0;
     for (int i = 0; i < nmemo; i++) if (!strcmp(memo[i].path, path) && memo[i].mt == st.st_mtime) { snprintf(out, 17, "%s", memo[i].tid); return out[0] != 0; }
-    char xb[1300], tid[17] = ""; snprintf(xb, sizeof xb, "%s/peanuts/.build/nximport/nximport_cli", g_repo);
+    char xb[1300], tid[17] = ""; snprintf(xb, sizeof xb, "%s/.build/nximport/nximport_cli", g_repo);
     if (is_exec(xb) && keys_path[0] && is_file(keys_path)) {
         int pfd[2];
         if (!pipe(pfd)) {
@@ -884,7 +886,7 @@ typedef struct {
     int done;           // already built (a game folder with this title id exists)
     int need_host;      // built, but its folder has no nxhost yet (the game's own host binary), or one that cannot run its pack: built on its own
     int host_old;       // the host runs, but newer host sources are there (ST_HOST): built again only when the player asks (the game's page)
-    // the versions (the [vNNN] in the file names) and what the game's profile (dm/games/<titleID>/game.tsv, its "build vNNN" rows) can build
+    // the versions (the [vNNN] in the file names) and what the game's profile (games/<titleID>/game.tsv, its "build vNNN" rows) can build
     int base_ver;       // the base dump's version (0 for a plain base)
     int upd_ver;        // the newest update among the add-ons, -1 without one
     int ndlc;           // DLC files
@@ -943,7 +945,7 @@ static int ver_of(const char *name) {
 // the profile's build rows (peanuts_build.py check_profile: "build<TAB>vNNN<TAB><display>...")
 static void det_profile(det_t *d) {
     d->prof = 0; d->nbuild = 0;
-    char p[1400]; snprintf(p, sizeof p, "%s/dm/games/%s/game.tsv", g_repo, d->tid);
+    char p[1400]; snprintf(p, sizeof p, "%s/games/%s/game.tsv", g_repo, d->tid);
     FILE *f = fopen(p, "r");
     if (!f) return;
     d->prof = 1;
@@ -1600,7 +1602,7 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# same version) crashed the movies\n"
             "unset LD_LIBRARY_PATH\n"
             "[ -d \"$D/lib\" ] && export LD_LIBRARY_PATH=\"$D/lib\"\n"
-            "# the host's mod libraries (build_host.sh: dm/mods/<name>), opened only when the game's code names one of their gates\n"
+            "# the host's mod libraries (build_host.sh: engine/mods/<name>), opened only when the game's code names one of their gates\n"
             "M=\"\"; for F in \"$D\"/lib/libpn_mod_*.so; do [ -f \"$F\" ] && M=\"${M:+$M:}$F\"; done; [ -n \"$M\" ] && export DM_MOD_LIBS=\"$M\"\n"
             "for F in \"$D\"/fonts/*.ttf; do [ -f \"$F\" ] && [ \"${F##*/}\" != nintendo_ext.ttf ] && export DM_SHARED_FONT=\"$F\" && break; done\n"
             "# the button icons (A, B, X, Y, +, -, ...) that games draw their prompts with\n"
@@ -1792,7 +1794,7 @@ static void build_finish_output(void) {
         char base_tid[17] = "", cache[1300], cdst[1600], xb[1300];
         if (tid_of(base_file, base_tid)) {
             snprintf(cache, sizeof cache, "%s/.cache/peanuts/covers/%.13s000.png", g_home, base_tid);
-            snprintf(xb, sizeof xb, "%s/peanuts/.build/nximport/nximport_cli", g_repo);
+            snprintf(xb, sizeof xb, "%s/.build/nximport/nximport_cli", g_repo);
             if (!is_file(cache) && is_exec(xb) && is_file(build_keys)) {
                 char cd[1300]; snprintf(cd, sizeof cd, "%s/.cache/peanuts/covers", g_home); mkdir_p(cd);
                 pid_t c = fork();
@@ -2988,11 +2990,12 @@ static int inst_extract(void) {
     if (p == 0) {
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
-        // the repo of the tools before goes first (its built importer and modules, peanuts/.build, kept): extracted over it, the files a newer version no
-        // longer has stayed (an Odin 3 from 0.1.x kept hle_mk8_*.c, which then failed to compile and made the generic host look out of date)
+        // the repo of the tools before goes first (its built importer and modules, .build, kept): extracted over it, the files a newer version no
+        // longer has stayed (an Odin 3 from 0.1.x kept hle_mk8_*.c, which then failed to compile and made the generic host look out of date).
+        // Tools up to 0.2.7 kept it in peanuts/.build: that one goes with them (its CMake cache names sources at the old places), and is built again
         execlp("sh", "sh", "-c",
-               "if [ -d \"$2/peanuts-native\" ]; then rm -rf \"$2/.build-keep\"; mv \"$2/peanuts-native/peanuts/.build\" \"$2/.build-keep\" 2>/dev/null; "
-               "rm -rf \"$2/peanuts-native\"; mkdir -p \"$2/peanuts-native/peanuts\"; mv \"$2/.build-keep\" \"$2/peanuts-native/peanuts/.build\" 2>/dev/null; fi; "
+               "if [ -d \"$2/peanuts-native\" ]; then rm -rf \"$2/.build-keep\"; mv \"$2/peanuts-native/.build\" \"$2/.build-keep\" 2>/dev/null; "
+               "rm -rf \"$2/peanuts-native\"; mkdir -p \"$2/peanuts-native\"; mv \"$2/.build-keep\" \"$2/peanuts-native/.build\" 2>/dev/null; fi; "
                "tar --zstd -xf \"$1\" -C \"$2\" || zstd -dc \"$1\" | tar -xf - -C \"$2\"",
                "sh", inst.pkg, g_app, (char *)NULL);
         _exit(127);
