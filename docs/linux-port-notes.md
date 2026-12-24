@@ -3,6 +3,17 @@
 Problems found while bringing the builder and the host to ARM Linux handhelds (AYN Odin 2 / Pocknix, AYN Odin 3 / ArmadaOS),
 what caused them and how they were fixed. Newest first.
 
+## A game's folder taken to another console closed at its first frame (0.2.8)
+
+- **Symptom:** `CRASH sig=11 addr=0 pc=0` right after the first present, with `[RED] vk: no libvulkan.so` before it (games installed on Pocknix, run on ArmadaOS).
+- **Cause:** the host opened `libvulkan.so`, which ArmadaOS does not have (only `libvulkan.so.1`). A game installed there gets a copy in its `lib/`; one brought from elsewhere has none.
+- **Fix:** on Linux the host opens `libvulkan.so.1` first (`vka_dev.c`, `vka_readiness.c`).
+
+## PlayStation buttons were empty boxes in the builder (0.2.8)
+
+- **Cause:** the app's font (Lexend) has no ✕ ○ □ △.
+- **Fix:** `ui.c` `ps_shape` draws them. `NXB_PAD=ps` shows them with no controller there.
+
 ## 60 fps did not really reach the FPSLocker games (0.1.6)
 
 - **Symptom:** Kirby and the Forgotten Land at 60 crashed on a job worker after some minutes; at 30, its own rate, it did not.

@@ -35,10 +35,20 @@ index c15c4ad4..06a2ff76 100644
      void *perf_hint;                                // vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor
      // The draw path's device facts: push descriptors (and how many a set may hold), vertex input dynamic state, robustness2's null descriptors, 8-bit indices,
 diff --git a/engine/gfx/vk_android/vka_dev.c b/engine/gfx/vk_android/vka_dev.c
-index a1198fc1..e804d5bf 100644
+index a1198fc1..55ba04ec 100644
 --- a/engine/gfx/vk_android/vka_dev.c
 +++ b/engine/gfx/vk_android/vka_dev.c
-@@ -178,6 +178,9 @@ static int init_once(void) {
+@@ -167,6 +167,9 @@ static void desc_lock_install(const char *driver_name) {
+ 
+ static int init_once(void) {
+     void *lib = vka_driver_open();   // DM_VK_DRIVER: a custom driver through libadrenotools (vka_driver.c); NULL = the system's
++#ifndef __ANDROID__   // PEANUTS-LINUX: the name every distribution has (libvulkan.so alone comes with the development package: a game's folder taken to ArmadaOS had no Vulkan)
++    if (!lib) lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++#endif
+     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+     if (!lib || !(vk.vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr"))) { VRED("no libvulkan.so: %s", dlerror()); return 0; }
+ #define G(f) vk.f = (PFN_##f)vk.vkGetInstanceProcAddr(NULL, #f);
+@@ -178,6 +181,9 @@ static int init_once(void) {
      VkExtensionProperties *ie = calloc(ne ? ne : 1, sizeof *ie); vk.vkEnumerateInstanceExtensionProperties(NULL, &ne, ie);
      const char *iext[4]; uint32_t niext = 0;
      if (has_ext(ie, ne, VK_KHR_SURFACE_EXTENSION_NAME) && has_ext(ie, ne, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME)) { iext[niext++] = VK_KHR_SURFACE_EXTENSION_NAME; iext[niext++] = VK_KHR_ANDROID_SURFACE_EXTENSION_NAME; V.has_android_surface = 1; }
@@ -193,6 +203,20 @@ index 9fe0e7c8..94515439 100644
      pthread_mutex_unlock(&g_pmu);
      return tk;
  }
+diff --git a/engine/gfx/vk_android/vka_readiness.c b/engine/gfx/vk_android/vka_readiness.c
+index d15c24dd..2ef9d67e 100644
+--- a/engine/gfx/vk_android/vka_readiness.c
++++ b/engine/gfx/vk_android/vka_readiness.c
+@@ -112,6 +112,9 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
+     if (!buf || n < 64) return -1;
+     outbuf o = {buf, n, 0}; buf[0] = 0;
+     void *lib = vka_driver_open();   // the custom driver when DM_VK_DRIVER names one (opened once per process: the replay gets the same library)
++#ifndef __ANDROID__   // PEANUTS-LINUX: the name every distribution has (libvulkan.so alone comes with the development package: a game's folder taken to ArmadaOS had no Vulkan)
++    if (!lib) lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++#endif
+     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+     PFN_vkGetInstanceProcAddr gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
+     if (!gipa) { put(&o, "error=no Vulkan library (libvulkan.so)\n"); return 1; }
 diff --git a/engine/gfx/vk_android/vka_tf.h b/engine/gfx/vk_android/vka_tf.h
 index 471a14b2..5ce7c9ab 100644
 --- a/engine/gfx/vk_android/vka_tf.h

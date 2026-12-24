@@ -111,6 +111,8 @@ static void vgrad(int x, int y, int w, int h, SDL_Color a, SDL_Color b) {   // a
 enum { PADK_XBOX, PADK_NINTENDO, PADK_PS, PADK_GENERIC };
 static int pad_kind(void) {
     static SDL_GameController *seen; static int kind = PADK_GENERIC;
+    static const char *test; static int rd; if (!rd) { rd = 1; test = getenv("NXB_PAD"); }   // for tests: ps, nintendo or xbox with no pad there
+    if (test && *test) return *test == 'p' ? PADK_PS : *test == 'n' ? PADK_NINTENDO : PADK_XBOX;
     if (!pad) return PADK_GENERIC;
     if (pad == seen) return kind;
     seen = pad;
@@ -137,10 +139,6 @@ static const char *btn_label(const char *b) {
         if (!strcmp(b, "Start")) return "Menu";
         if (!strcmp(b, "Select")) return "View";
     } else if (k == PADK_PS) {
-        if (!strcmp(b, "A")) return "✕";
-        if (!strcmp(b, "B")) return "○";
-        if (!strcmp(b, "X")) return "□";
-        if (!strcmp(b, "Y")) return "△";
         if (!strcmp(b, "LB")) return "L1";
         if (!strcmp(b, "RB")) return "R1";
         if (!strcmp(b, "LT")) return "L2";
@@ -150,6 +148,18 @@ static const char *btn_label(const char *b) {
         if (!strcmp(b, "Select")) return "Share";
     }
     return b;
+}
+// PlayStation's four shapes, drawn: the app's font (Lexend) does not have them. b: A the cross, B the circle, X the square, Y the triangle
+static void ps_shape(int cx, int cy, const char *b, SDL_Color c, SDL_Color bg) {
+    int s = 8, t = 3;
+    if (*b == 'A') for (int y = -s; y <= s; y++) { fill(cx + y - 2, cy + y, 4, 1, c); fill(cx - y - 2, cy + y, 4, 1, c); }
+    else if (*b == 'B') { circle(cx, cy, s + 1, c); circle(cx, cy, s + 1 - t, bg); }
+    else if (*b == 'X') { fill(cx - s, cy - s, 2 * s, 2 * s, c); fill(cx - s + t, cy - s + t, 2 * (s - t), 2 * (s - t), bg); }
+    else {
+        int h = 2 * s - 1, top = cy - s - 1;
+        for (int i = 0; i <= h; i++) { int w = i * 10 / 17; fill(cx - w - t / 2, top + i, t, 1, c); fill(cx + w - t / 2, top + i, t, 1, c); }
+        int w = h * 10 / 17; fill(cx - w - t / 2, top + h - t + 1, 2 * w + t, t, c);
+    }
 }
 // a controller button as printed on the pad in hand
 static int glyph(int x, int cy, const char *b) {
@@ -164,8 +174,9 @@ static int glyph(int x, int cy, const char *b) {
            : !strcmp(b, "X") ? (SDL_Color){220, 130, 200, 255} : (SDL_Color){90, 200, 170, 255};
     } else if (face && k == PADK_NINTENDO) c = (SDL_Color){62, 68, 82, 255};
     const char *t = btn_label(b);
-    int len = (int)strlen(t), w = len > 1 && strcmp(t, "−") && strcmp(t, "✕") && strcmp(t, "○") && strcmp(t, "□") && strcmp(t, "△") ? text_w(F_TINY, t) + 26 : 34;
+    int len = (int)strlen(t), w = len > 1 && strcmp(t, "−") ? text_w(F_TINY, t) + 26 : 34;
     rrect(x, cy - 17, w, 34, 17, c);
+    if (face && k == PADK_PS) { ps_shape(x + w / 2, cy, b, tc, c); return w; }
     text_center(x + w / 2, cy - 11, F_TINY, t, tc);
     return w;
 }
@@ -1475,8 +1486,6 @@ static const opt_t OPTS[] = {
      "Uma imagem menor, no centro, com bordas pretas.", "A smaller picture, centred, with black borders.", 0},
     {"DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", AUTO3, "Sem ela o jogo fica mais rápido.", "Without it the game runs faster.", 0},
     // Performance
-    {"@@preset", "Perfil de uso", "Profile", "Equilíbrio|Balanced=0;Desempenho|Performance=1;Bateria|Battery=2",
-     "Muda várias opções de uma vez. Se você mexer nelas depois, ele vira Personalizado.", "Changes several options at once. Change one of them later and it becomes Custom.", 0},
     {"DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", "Automático|Auto=;Do jogo|Game's own=0;30 fps|30 fps=30;60 fps|60 fps=60",
      "Automático usa o que é melhor para este jogo.", "Auto uses what is best for this game.", 0},
     {"hud", "FPS na tela", "FPS counter", "Desligado|Off=0;Mínimo|Minimal=1;Compacto|Compact=2;Detalhado|Detailed=3", "Mostra os quadros por segundo num canto da tela.", "Shows the frames per second in a corner of the screen.", 1},
@@ -1576,7 +1585,7 @@ static const char *gc_name(int c) {
     return ui_lang ? en[c] : pt[c];
 }
 static int gc_of(const opt_t *o) {
-    static const char *const perf[] = {"@@preset", "DM_FPS_TARGET", "hud", "DM_VK_PSO_ASYNC", "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", NULL};
+    static const char *const perf[] = {"DM_FPS_TARGET", "hud", "DM_VK_PSO_ASYNC", "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", NULL};
     static const char *const disp[] = {"DM_OPMODE", "@up", "DM_VK_FSR_SHARP", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_VK_PICTURE_SIZE", "DM_VK_PICTURE_ASPECT", "DM_VK_VEGETATION", NULL};
     static const char *const ctl[] = {"DM_PAD_MAP", "@@icons", "DM_BUTTON_ICONS_COLOR", "DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_MOTION", "DM_MOTION_INVERT", NULL};
     static const char *const adv[] = {"VKDRIVER", "DISABLE_GAMESCOPE_WSI", "DM_VK_IMG_LIMIT_MB", "DM_MEM_FILEBACK", "DM_VK_IMG_PSI", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_MESH_PREPASS_SKIP", "DM_NVN_GPU_TS", NULL};
@@ -1699,11 +1708,8 @@ static void gs_load(const game_t *g) {
 }
 static const char *gs_env(const char *k) { return kv_get(g_env, n_env, k); }
 static int def_of(const opt_t *o) { for (int k = 0; k < NDEF; k++) if (!strcmp(o->key, DEF_KEY[k])) return k; return -1; }   // its place in Settings › Games, -1: it has none there
-static int preset_now(void);
-static void preset_apply(int p);
 static const char *def_for(const char *pack, int k);
 static const char *opt_value(const opt_t *o) {
-    if (!strcmp(o->key, "@@preset")) { static const char *const v[4] = {"0", "1", "2", "3"}; return v[preset_now() & 3]; }   // 3: custom, none of its choices
     if (o->ini) { const char *v = kv_get(g_ini, n_ini, o->key); int k = def_of(o); return v ? v : k >= 0 ? DEF_FACT[k] : NULL; }
     if (!strcmp(o->key, "@@icons")) {   // an empty DM_BUTTON_ICONS is a choice too: Nintendo's, whatever the app's is
         const char *bi = kv_get(g_env, n_env, "DM_BUTTON_ICONS"), *xl = kv_get(g_env, n_env, "DM_XBOX_LABELS");
@@ -1720,7 +1726,6 @@ static const char *opt_value(const opt_t *o) {
     return kv_get(g_env, n_env, o->key);
 }
 static void opt_set(const opt_t *o, const char *v) {
-    if (!strcmp(o->key, "@@preset")) { preset_apply(v && *v ? atoi(v) : 0); return; }
     if (o->ini) { n_ini = kv_set(g_ini, n_ini, 40, o->key, v); kv_save(gp_ini, g_ini, n_ini, 0, NULL); return; }
     const char *val = v && v[0] ? v : NULL;
     if (o->prof && !val) { int k = def_of(o); if (k >= 0 && o->prof[0] && !strcmp(def_for(gs_pack, k), o->prof)) val = o->prof; }   // the games' default says the same: the game goes on following it
@@ -1816,7 +1821,7 @@ static void job_card(void) {
 // ------------------------------------------------------------------ game page
 static game_t *gpage(void) { return cur_game >= 0 && cur_game < ngames ? &games[cur_game] : NULL; }
 static int gs_pane, gs_ch;   // the game settings: the focus on the list (0) or on the open option's choices (1), and the choice under it
-static int opt_custom(const opt_t *o, int ci) { return ci < 0 && (!strcmp(o->key, "@@preset") || !strcmp(o->key, "DM_PAD_MAP")); }
+static int opt_custom(const opt_t *o, int ci) { return ci < 0 && !strcmp(o->key, "DM_PAD_MAP"); }
 static int dest_for;   // 1 copy, 2 move
 static void do_rebuild(void) {
     game_t *g = gpage(); if (!g) return;
@@ -1843,30 +1848,6 @@ static void do_rebuild(void) {
     if (queue_add(found)) { if (busy) say(L("Entrou na fila de instalação", "Joined the install queue")); inst_open_queue(); }
 }
 // ---------- game settings
-// The profiles of use: a set of options at once
-static const char *const PRE_KEYS[] = {"DM_FPS_TARGET", "DM_VK_PSO_ASYNC", "DM_VK_INSTANCE", "DM_VK_TEX_SOFT", "DM_VK_VEGETATION"};
-#define NPREK ((int)(sizeof PRE_KEYS / sizeof *PRE_KEYS))
-static const char *const PRE_VAL[3][NPREK] = {
-    {"*", NULL, NULL, NULL, NULL},      // Balanced: what the game's profile chose ("*": the frame rate cap as the player left it, unless Battery's 30)
-    {"*", "2", "1", "1", "0"},          // Performance: pipelines in the background, instanced draws, lighter textures and vegetation
-    {"30", NULL, NULL, "1", "0"},       // Battery: 30 fps, lighter textures and vegetation
-};
-static int preset_now(void) {   // 0..2, or 3 custom
-    for (int p = 0; p < 3; p++) {
-        int same = 1;
-        for (int k = 0; k < NPREK && same; k++) { const char *v = kv_get(g_env, n_env, PRE_KEYS[k]); const char *w = PRE_VAL[p][k]; if (v && !*v) v = NULL; same = (w && !strcmp(w, "*")) ? !(v && !strcmp(v, "30")) : (!v && !w) || (v && w && !strcmp(v, w)); }
-        if (same) return p;
-    }
-    return 3;
-}
-static void preset_apply(int p) {
-    for (int k = 0; k < NPREK; k++) {
-        const char *w = PRE_VAL[p][k];
-        if (w && !strcmp(w, "*")) { const char *v = kv_get(g_env, n_env, PRE_KEYS[k]); if (v && !strcmp(v, "30")) n_env = kv_set(g_env, n_env, 60, PRE_KEYS[k], NULL); continue; }
-        n_env = kv_set(g_env, n_env, 60, PRE_KEYS[k], w);
-    }
-    kv_save(gp_env, g_env, n_env, 1, ENV_HEAD);
-}
 // The page: on the left the subjects (an icon each, LT / RT), the open one's name, large, and its options; on the right the option under the focus, what it does
 // and its choices. A goes to the choices and picks one, B comes back; ‹ › changes the value from the list. Every height comes from the text size chosen
 static void opt_label(const opt_t *o, char *lb, size_t n) {
@@ -1876,7 +1857,7 @@ static void opt_label(const opt_t *o, char *lb, size_t n) {
     else if (ci < 0) snprintf(lb, n, "%s", opt_value(o) ? opt_value(o) : ""); else opt_choice(o, ci, lb, n, v, sizeof v);
 }
 static void opt_pick(const opt_t *o, int i) { char lb[200], v[600]; if (o->prof && i == opt_index(o)) return; if (opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0) opt_set(o, v[0] ? v : (o->ini ? "0" : NULL)); }
-static const char *opt_def(const opt_t *o) { if (o->prof) return ""; int k = def_of(o); return k >= 0 ? def_for(gs_pack, k) : !strcmp(o->key, "@@preset") ? "0" : ""; }   // what this game has when the player chooses nothing in it
+static const char *opt_def(const opt_t *o) { if (o->prof) return ""; int k = def_of(o); return k >= 0 ? def_for(gs_pack, k) : ""; }   // what this game has when the player chooses nothing in it
 static int opt_def_index(const opt_t *o) { char lb[200], v[600]; const char *d = opt_def(o); for (int i = 0; opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0; i++) if (!strcmp(v, d)) return i; return 0; }
 static int opt_is_def(const opt_t *o) { return opt_index(o) == opt_def_index(o); }
 static int opt_of_app(const opt_t *o) { return !o->prof && (def_of(o) >= 0 || (gc_of(o) == GC_CONTROLS && strcmp(o->key, "DM_BUTTON_ICONS_COLOR"))); }   // the app has a value of its own for it: another here is this game's alone
@@ -1982,9 +1963,7 @@ static void scr_gameset(void) {
     } else if (gs_n) {
         const opt_t *o = gs_rows[gs_sel];
         py += kit_head(x, py, w, ui_lang ? o->en : o->pt, ui_lang ? o->help_en : o->help_pt, 5);
-        static const char *pd_pt[3] = {"O que o perfil do jogo escolheu", "Menos travadas, texturas mais leves", "30 fps, menos calor e mais bateria"};
-        static const char *pd_en[3] = {"What the game's profile chose", "Fewer hitches, lighter textures", "30 fps, less heat, more battery"};
-        int pre = !strcmp(o->key, "@@preset"), ci = opt_index(o), n = 0; char lb[200], v[600];
+        int ci = opt_index(o), n = 0; char lb[200], v[600];
         while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
         if (!gs_pane) gs_ch = ci < 0 ? 0 : ci;
         int di = opt_def_index(o), app = opt_of_app(o), by = foot - 26 - kit_bh();   // at the foot: X, back to the default
@@ -1994,11 +1973,11 @@ static void scr_gameset(void) {
             hit_pad(x, by, w, kit_bh(), HP_X); kit_button(x, by, w, KB_PLAIN, 0, "X", b);
         } else if (o->prof) textt(x, by + (kit_bh() - lh(F_SMALL)) / 2, F_SMALL, L("Igual ao perfil do jogo.", "Same as the game's profile."), U_FAINT, w);
         else if (app) textt(x, by + (kit_bh() - lh(F_SMALL)) / 2, F_SMALL, def_of(o) >= 0 ? L("Igual ao padrão dos jogos.", "Same as the games' default.") : L("Segue Configurações › Controles.", "Follows Settings › Controls."), U_FAINT, w);
-        int ch = kit_ch(pre), cg = 8, cv = (by - 18 - py + cg) / (ch + cg); if (cv < 1) cv = 1;
+        int ch = kit_ch(0), cg = 8, cv = (by - 18 - py + cg) / (ch + cg); if (cv < 1) cv = 1;
         int ct = kit_first(gs_ch, n, cv);
         for (int i = ct; i < n && i < ct + cv; i++) {
             int cy = py + (i - ct) * (ch + cg); opt_choice(o, i, lb, sizeof lb, v, sizeof v);
-            kit_choice(x, cy, w, ch, i == ci, gs_pane && i == gs_ch, lb, pre && i < 3 ? (ui_lang ? pd_en[i] : pd_pt[i]) : NULL);
+            kit_choice(x, cy, w, ch, i == ci, gs_pane && i == gs_ch, lb, NULL);
             if ((app || o->prof) && i == di) kit_tag(x, cy, w, ch, lb, o->prof ? L("do perfil", "profile's") : L("padrão", "default"), i == ci);
             hit_fn(x, cy, w, ch, tap_gsch, i, 0);
         }
@@ -2687,7 +2666,7 @@ static const char *set_help(int i) {
         case S_SCALE: return L("De 80% a 150%. As linhas crescem junto com as letras.", "From 80% to 150%. The rows grow with the letters.");
         case S_VIEW: return L("Como a biblioteca mostra os jogos (Y na biblioteca também muda).", "How the library shows the games (Y in the library changes it too).");
         case S_ORDER: return L("A ordem dos jogos na biblioteca.", "The order of the games in the library.");
-        case S_WIZ: return L("Refaz a configuração inicial: pastas, chaves, controle.", "Runs the first-time setup again: folders, keys, controller.");
+        case S_WIZ: return L("Refaz a configuração inicial: pastas, chaves, controle e configuração dos jogos.", "Runs the first-time setup again: folders, keys, controller and game settings.");
         case S_QUIT: return L("Fecha o Peanuts.", "Closes Peanuts.");
         case S_STEAMALL: return L("Põe todos os jogos na Steam como atalho. Os que já estão lá ficam como estão.", "Adds every game to Steam as a shortcut. The ones already there stay as they are.");
         case S_DETAIL: return L("Quanto cada tela mostra: a biblioteca, a página do jogo e a instalação.", "How much each page shows: the library, a game's page and the installation.");
@@ -2997,7 +2976,7 @@ static void settings_handle(void) {
         case S_UPDATE: if (a) upd_action(); break;
         case S_TOOLS: if (a) { cache_clear(); run_installer_ui(); if (tools_ok()) tools_heal(); cache_clear(); } break;
         case S_LOG: if (a) go(SCR_LOG); break;
-        case S_WIZ: if (a) { wiz_step = 0; wiz_sel = 0; go(SCR_WIZARD); } break;
+        case S_WIZ: if (a) { wiz_step = 0; wiz_sel = ui_lang; ndu = 0; go(SCR_WIZARD); } break;
         case S_QUIT: if (a) ask_quit(); break;
     }
 }
@@ -3106,17 +3085,22 @@ static void log_handle(void) {
 #define WX 300
 #define WW (DW - 600)
 // ------------------------------------------------------------------ first-run wizard
-// 0 language, 1 games folder, 2 updates / DLC folder, 3 keys, 4 where games go, 5 summary
+// 0 language, 1 games folder, 2 updates / DLC folder, 3 keys, 4 where games go, 5 the controller, 6 how the games start (Settings › Games' main options), 7 summary.
+// Run again (Settings), each step opens on what is set now, so A alone changes nothing
+#define WIZ_N 8
+static const int WIZ_DEF[] = {D_RES, D_UP, D_QUAL, D_FPS, D_HUD, D_LANG};
+#define NWIZ_DEF ((int)(sizeof WIZ_DEF / sizeof *WIZ_DEF))
+static int wiz_top;
 static void wiz_card(const char *title, const char *sub) {
     fill(0, 0, DW, DH, U_BG);
     vgrad(0, 0, DW, DH, U_HEAD, U_BG);
     text(70, 46, F_BIG, "Peanuts Native", U_TEXT, 0);
     text(70, 96, F_SMALL, L("Configuração inicial", "First-time setup"), U_DIM, 0);
-    {   // the step bar: "Step 3 of 7" over seven segments
-        char sp[80]; snprintf(sp, sizeof sp, L("Passo %d de 7", "Step %d of 7"), wiz_step + 1);
-        int bw = 560, bx = DW - 70 - bw, sw = (bw - 6 * 8) / 7;
+    {   // the step bar: "Step 3 of 8" over its segments
+        char sp[80]; snprintf(sp, sizeof sp, L("Passo %d de %d", "Step %d of %d"), wiz_step + 1, WIZ_N);
+        int bw = 560, bx = DW - 70 - bw, sw = (bw - (WIZ_N - 1) * 8) / WIZ_N;
         text_right(DW - 70, 40, F_SMALL, sp, U_DIM);
-        for (int i = 0; i < 7; i++) rrect(bx + i * (sw + 8), 86, sw, 8, 4, i < wiz_step ? U_OK : i == wiz_step ? U_ACC : U_CARD2);
+        for (int i = 0; i < WIZ_N; i++) rrect(bx + i * (sw + 8), 86, sw, 8, 4, i < wiz_step ? U_OK : i == wiz_step ? U_ACC : U_CARD2);
     }
     rrect(WX - 60, 180, WW + 120, DH - 330, 30, U_CARD);
     text(WX, 220, F_TITLE, title, U_TEXT, WW);
@@ -3129,6 +3113,68 @@ static void wiz_option(int i, const char *label, const char *detail, int good) {
     rrect(x, y, w, h, 18, on ? U_SEL : U_CARD2);
     textt(x + 34, ty, F_ROW, label, U_TEXT, w - 140);
     if (two) textt(x + 34, ty + lh(F_ROW), F_SMALL, detail, on ? U_TEXT : good ? U_OK : U_DIM, w - 140);
+}
+static void wiz_tag(int i, const char *t) {   // a word at an option's right end: the one in use
+    int h = wiz_oh(), y = 380 + i * (h + 14), tw = text_w(F_TINY, t) + 28, th = lh(F_TINY) + 10, x = WX + WW - 34 - tw, on = i == wiz_sel;
+    rrect(x, y + (h - th) / 2, tw, th, th / 2, on ? U_TEXT : U_ACC); rrect(x + 2, y + (h - th) / 2 + 2, tw - 4, th - 4, th / 2 - 2, on ? U_SELFILL : U_CARD2);
+    text(x + 14, y + (h - lh(F_TINY)) / 2, F_TINY, t, on ? U_TEXT : U_ACC, 0);
+}
+static void wiz_dest(void) {   // where games go: the places found, and the one in use when it is another
+    du_build();
+    for (int i = 0; i < ndu; i++) if (!strcmp(du_path[i], builds_dir)) return;
+    if (!wizard_done) return;
+    int n = ndu < 6 ? ndu : 5;
+    memmove(du_path + 1, du_path, (size_t)n * sizeof du_path[0]); memmove(du_label + 1, du_label, (size_t)n * sizeof du_label[0]); ndu = n + 1;
+    snprintf(du_path[0], sizeof du_path[0], "%s", builds_dir); snprintf(du_label[0], sizeof du_label[0], "%s", L("A pasta de agora", "The folder in use"));
+    du_path[ndu - 1][0] = 0; snprintf(du_label[ndu - 1], sizeof du_label[0], "%s", L("Outra pasta…", "Another folder…"));
+}
+static int wiz_dn(void) { return ndu < 4 ? ndu : 4; }
+static int wiz_di(int i) { return ndu > 4 && i == 3 ? ndu - 1 : i; }   // four at most: the last is always "Another folder…"
+static int wiz_padn(void) { return pm_kind(ctl_padmap) < PRE_N ? 3 : 4; }   // Xbox, Nintendo, map in sequence; first of all the player's own map, when there is one
+static void wiz_at(void) {   // the focus on what is set now
+    wiz_sel = 0; wiz_top = 0;
+    if (wiz_step == 0) wiz_sel = ui_lang;
+    else if (wiz_step == 2) wiz_sel = addons_dir[0] != 0;
+    else if (wiz_step == 4) { if (!ndu) wiz_dest(); for (int i = 0; i < wiz_dn(); i++) if (!strcmp(du_path[wiz_di(i)], builds_dir)) wiz_sel = i; }
+    else if (wiz_step == 5) { int k = pm_kind(ctl_padmap); wiz_sel = k == PRE_NIN ? 1 : 0; }
+}
+static void wiz_go(int d) { wiz_step += d; ndu = 0; wiz_at(); cache_clear(); }
+// step 6, the games' settings: a row each, the one under the focus open with its choices (‹ ›, or a tap) and what it does
+static int wiz_dk(void) { return S_DEF + WIZ_DEF[wiz_sel < NWIZ_DEF ? wiz_sel : 0]; }
+static void wiz_chip(int k) { set_pick(wiz_dk(), k); }
+static void wiz_row_tap(int i) { wiz_sel = i; }
+static void wiz_turn(int d) { int n = set_n(wiz_dk()), c = set_cur(wiz_dk()); if (n > 0) set_pick(wiz_dk(), ((c < 0 ? 0 : c + d) + n) % n); }
+static int wiz_rh(void) { return lh(F_ROW) + 14; }   // the six fit at the usual text size; larger, the list scrolls
+static const char *wiz_help(int i) { return WIZ_DEF[i] == D_FPS ? L("Automático usa o que é melhor para cada jogo.", "Auto uses what is best for each game.") : set_help(S_DEF + WIZ_DEF[i]); }
+static int wiz_open_h(int i, int w) { return lh(F_SMALL) + 18 + 10 + wrap_count(F_SMALL, wiz_help(i), w - 56, 2) * lh(F_SMALL) + 12; }   // what the open row adds
+static void wiz_games(void) {
+    int x = WX, w = WW, y = 300 + lh(F_SMALL) + 16, end = DH - 164, rh = wiz_rh(), g = 8;
+    if (wiz_sel < wiz_top) wiz_top = wiz_sel;
+    while (wiz_top < wiz_sel && (wiz_sel - wiz_top + 1) * (rh + g) - g + wiz_open_h(wiz_sel, w) > end - y) wiz_top++;
+    int y0 = y, i;
+    for (i = wiz_top; i < NWIZ_DEF; i++) {
+        int k = S_DEF + WIZ_DEF[i], on = i == wiz_sel, h = rh + (on ? wiz_open_h(i, w) : 0); if (y + h > end) break;
+        const char *lab, *val; char v[700]; SDL_Color vc; set_row(k, &lab, &val, v, sizeof v, &vc);
+        hit_fn(x, y, w, h, wiz_row_tap, i, 0);
+        if (on) { rrect(x, y, w, h, 16, U_ACC); rrect(x + 3, y + 3, w - 6, h - 6, 13, U_CARD2); } else rrect(x, y, w, h, 16, U_CARD2);
+        textt(x + 28, y + (rh - lh(F_ROW)) / 2, F_ROW, lab, U_TEXT, w / 2);
+        if (!on) { char o[300]; ell_end(F_SMALL, val, w / 2 - 60, o, sizeof o); text_right(x + w - 28, y + (rh - lh(F_SMALL)) / 2, F_SMALL, o, strcmp(def_val[WIZ_DEF[i]], DEF_FACT[WIZ_DEF[i]]) ? U_ACC : U_DIM); }
+        else {
+            int n = set_n(k), c = set_cur(k), cy = y + rh - 2, ch = lh(F_SMALL) + 18, cx = x + 20, cw = w - 40; char t[300], o[300]; const char *sub = NULL;
+            if (n <= 4) for (int j = 0; j < n; j++) {
+                int one = (cw - (n - 1) * 10) / n, jx = cx + j * (one + 10); set_choice(k, j, t, sizeof t, &sub);
+                rrect(jx, cy, one, ch, 12, j == c ? U_SELFILL : mixc(U_CARD2, U_TEXT, 8)); ell_end(F_SMALL, t, one - 16, o, sizeof o);
+                text_center(jx + one / 2, cy + (ch - lh(F_SMALL)) / 2, F_SMALL, o, U_TEXT); hit_fn(jx, cy, one, ch, wiz_chip, j, 0);
+            } else {   // a long list (the languages): one at a time
+                set_choice(k, c < 0 ? 0 : c, t, sizeof t, &sub); char u[420]; snprintf(u, sizeof u, sub && *sub ? "‹  %s · %s  ›" : "‹  %s  ›", t, sub);
+                rrect(cx, cy, cw, ch, 12, U_SELFILL); ell_end(F_SMALL, u, cw - 40, o, sizeof o); text_center(cx + cw / 2, cy + (ch - lh(F_SMALL)) / 2, F_SMALL, o, U_TEXT);
+                hit_pad(cx, cy, cw / 2, ch, HP_LEFT); hit_pad(cx + cw / 2, cy, cw - cw / 2, ch, HP_RIGHT);
+            }
+            wrap_text(x + 28, cy + ch + 10, F_SMALL, wiz_help(i), U_DIM, w - 56, 2, lh(F_SMALL));
+        }
+        y += h + g;
+    }
+    kit_scroll(x + w + 22, y0, end - y0, wiz_top, i - wiz_top, NWIZ_DEF);
 }
 static void scr_wizard(void) {
     char d[1400];
@@ -3150,79 +3196,102 @@ static void scr_wizard(void) {
         case 2: { wiz_card(L("Updates e DLCs", "Updates and DLC"), L("Os updates e DLCs podem estar na mesma pasta ou em outra.", "Updates and DLC can be in the same folder or another one."));
             char up[1200]; snprintf(up, sizeof up, "%s/UPDATES", games_dir);
             wiz_option(0, L("Na mesma pasta dos jogos", "In the games folder"), games_dir, 0);
-            wiz_option(1, L("Escolher outra pasta…", "Pick another folder…"), addons_dir[0] ? addons_dir : (is_dir(up) ? up : ""), addons_dir[0] != 0); break; }
+            if (addons_dir[0]) { wiz_option(1, L("Usar esta pasta", "Use this folder"), addons_dir, 0); wiz_option(2, L("Escolher outra pasta…", "Pick another folder…"), "", 0); }
+            else wiz_option(1, L("Escolher outra pasta…", "Pick another folder…"), is_dir(up) ? up : "", 0);
+            break; }
         case 3: wiz_card(L("Chaves (prod.keys)", "Keys (prod.keys)"), L("As suas chaves, tiradas do seu console. Ficam só neste aparelho e servem só para instalar.",
                                                                        "Your keys, dumped from your console. They stay on this device and are used only to install."));
             wiz_option(0, is_file(keys_path) ? L("Usar estas chaves", "Use these keys") : L("Nenhum prod.keys encontrado", "No prod.keys found"), keys_path, is_file(keys_path));
             wiz_option(1, L("Escolher o arquivo…", "Pick the file…"), "", 0); break;
         case 4: wiz_card(L("Onde instalar os jogos", "Where to install games"), L("Cada jogo vira uma pasta que roda sozinha (uns 6 GB por jogo).", "Each game becomes a folder that runs on its own (about 6 GB a game)."));
-            if (!ndu) du_build();
-            for (int i = 0; i < ndu && i < 4; i++) wiz_option(i, du_label[i], du_path[i], 0); break;
+            if (!ndu) wiz_dest();
+            for (int i = 0; i < wiz_dn(); i++) wiz_option(i, du_label[wiz_di(i)], du_path[wiz_di(i)], 0);
+            break;
         case 5: {   // the controller: the default is Nintendo; picking Xbox makes Xbox the default (Settings › Controls › Button mapping has the full editor)
             wiz_card(L("Controle", "Controller"), "");
-            char fd[400], dl[200];
+            char fd[400];
             const char *nm = pad ? sdl.GameControllerName(pad) : NULL;
             if (pad) snprintf(fd, sizeof fd, "%s", nm ? nm : "?"); else snprintf(fd, sizeof fd, "%s", L("Nenhum controle encontrado: conecte um, ou continue e configure depois.", "No controller found: connect one, or go on and set it later."));
             text(WX, 300, F_SMALL, fd, pad ? U_ACC : U_WARN, WW);
-            int k = pm_kind(ctl_padmap);
-            snprintf(dl, sizeof dl, "%s: %s", L("Padrão", "Default"), pm_kind_label(k));
-            wiz_option(0, dl, k < PRE_N ? pm_preset_desc(k) : L("Mapeado botão a botão", "Mapped button by button"), 1);
-            wiz_option(1, "Xbox", pm_preset_desc(PRE_XBOX), 0);
-            wiz_option(2, "Nintendo", pm_preset_desc(PRE_NIN), 0);
-            wiz_option(3, L("Mapear em sequência agora", "Map in sequence now"), L("Um botão por vez", "One button at a time"), 0);
+            int k = pm_kind(ctl_padmap), own = wiz_padn() == 4, n = 0;
+            if (own) wiz_option(n++, L("Mapeado botão a botão", "Mapped button by button"), L("Os botões que você escolheu", "The buttons you chose"), 0);
+            wiz_option(n++, "Xbox", pm_preset_desc(PRE_XBOX), 0);
+            wiz_option(n++, "Nintendo", pm_preset_desc(PRE_NIN), 0);
+            wiz_option(n, L("Mapear em sequência agora", "Map in sequence now"), L("Um botão por vez", "One button at a time"), 0);
+            wiz_tag(own || k != PRE_NIN ? 0 : 1, L("em uso", "in use"));
             if (pm_pop) pm_pop_draw();
             break;
         }
-        case 6: {
+        case 6: wiz_card(L("Configuração dos jogos", "Game settings"), L("Vale para os jogos que você instalar. Dá para mudar depois, em todos ou em um só.", "For the games you install. You can change it later, for all of them or for one."));
+            wiz_games(); break;
+        case 7: {
             wiz_card(L("Tudo pronto?", "All set?"), L("O que o Peanuts encontrou:", "What Peanuts found:"));
             struct statvfs fs; long long fr = 0; mkdir_p(builds_dir); if (!statvfs(builds_dir, &fs)) fr = (long long)fs.f_bavail * fs.f_frsize;
             char sz[40]; size_text(fr, sz, sizeof sz);
-            const char *rows[4] = {L("Ferramentas de build", "Build tools"), "prod.keys", L("Jogos encontrados", "Games found"), L("Espaço livre no destino", "Free space at the destination")};
-            char vals[4][120]; int ok[4];
+            const char *rows[5] = {L("Ferramentas de build", "Build tools"), "prod.keys", L("Jogos encontrados", "Games found"), L("Espaço livre no destino", "Free space at the destination"), L("Configuração dos jogos", "Game settings")};
+            char vals[5][240]; int ok[5];
             snprintf(vals[0], 120, "%s", tools_ok() ? "OK" : L("faltam (instala em Configurações)", "missing (install in Settings)")); ok[0] = tools_ok();
             snprintf(vals[1], 120, "%s", is_file(keys_path) ? "OK" : L("não encontrado", "not found")); ok[1] = is_file(keys_path);
             snprintf(vals[2], 120, "%d", ndet); ok[2] = ndet > 0;
             snprintf(vals[3], 120, "%s", sz); ok[3] = fr > (8ll << 30);
-            for (int i = 0; i < 4; i++) {
+            {   // the picture's and the cap's, or Automatic when they are as Peanuts comes
+                static const int q[4] = {D_RES, D_UP, D_QUAL, D_FPS}; int own = 0; size_t o = 0; vals[4][0] = 0; ok[4] = 1;
+                for (int i = 0; i < 4; i++) { char lb[100]; def_label(q[i], def_val[q[i]], lb, sizeof lb); own |= strcmp(def_val[q[i]], DEF_FACT[q[i]]) != 0; if (o < sizeof vals[4]) o += (size_t)snprintf(vals[4] + o, sizeof vals[4] - o, "%s%s", i ? " · " : "", lb); }
+                if (!own) snprintf(vals[4], sizeof vals[4], "%s", L("Automática", "Automatic"));
+            }
+            for (int i = 0; i < 5; i++) {
                 int y = 380 + i * 76;
                 circle(WX + 30, y + 24, 12, ok[i] ? U_OK : U_WARN);
                 text(WX + 64, y + 6, F_ROW, rows[i], U_TEXT, 700);
                 text_right((WX + WW), y + 10, F_SMALL, vals[i], ok[i] ? U_OK : U_WARN);
             }
-            int y = 380 + 4 * 76 + 20, bw = (WW - 24) / 2; char vj[120]; snprintf(vj, sizeof vj, "%s (%d)", L("Ver jogos para instalar", "See games to install"), ndet);
+            int y = 380 + 5 * 76 + 14, bw = (WW - 24) / 2; char vj[120]; snprintf(vj, sizeof vj, "%s (%d)", L("Ver jogos para instalar", "See games to install"), ndet);
             hit_sel(WX, y, bw, kit_bh(), &wiz_sel, 0, HP_A, 0); hit_sel(WX + bw + 24, y, bw, kit_bh(), &wiz_sel, 1, HP_A, 0);
             kit_button(WX, y, bw, KB_GO, wiz_sel == 0, NULL, ngames ? L("Ir para o início", "Go Home") : L("Começar", "Start")); kit_button(WX + bw + 24, y, bw, KB_PLAIN, wiz_sel == 1, NULL, vj);
             break;
         }
     }
-    const char *h[] = {"A", L("Continuar", "Continue"), "B", L("Voltar", "Back"), ""}; hints(h);
+    if (wiz_step == 0) { const char *h[] = {"A", L("Continuar", "Continue"), ""}; hints(h); }
+    else if (wiz_step == 6) { const char *h[] = {"A", L("Continuar", "Continue"), "‹ ›", L("Mudar", "Change"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Continuar", "Continue"), "B", L("Voltar", "Back"), ""}; hints(h); }
 }
 static void wizard_handle(void) {
+    static int picked; if (picked) { picked = 0; wiz_at(); }   // back from the folder picker: on what was picked
     if (wiz_step == 5 && pm_pop) {   // the controller step's small window (the sequence) has the pad
         pm_pop_handle();
-        if (!pm_pop && pm_step >= PM_N) { wiz_step++; wiz_sel = 0; cache_clear(); }   // mapped: on to the end
+        if (!pm_pop && pm_step >= PM_N) wiz_go(1);   // mapped: on to the next
         return;
     }
-    int n = wiz_step == 0 || wiz_step == 1 || wiz_step == 2 || wiz_step == 3 ? 2 : wiz_step == 4 ? (ndu ? (ndu < 4 ? ndu : 4) : 1) : wiz_step == 5 ? 4 : 2;
-    if ((edge_up() || (wiz_step == 6 && edge_left())) && wiz_sel > 0) wiz_sel--;
-    if ((edge_down() || (wiz_step == 6 && edge_right())) && wiz_sel < n - 1) wiz_sel++;
-    if (press_b()) { if (wiz_step > 0) { wiz_step--; wiz_sel = 0; cache_clear(); } return; }
+    int n = wiz_step == 2 ? 2 + (addons_dir[0] != 0) : wiz_step == 4 ? wiz_dn() : wiz_step == 5 ? wiz_padn() : wiz_step == 6 ? NWIZ_DEF : 2;
+    if ((edge_up() || (wiz_step == 7 && edge_left())) && wiz_sel > 0) wiz_sel--;
+    if ((edge_down() || (wiz_step == 7 && edge_right())) && wiz_sel < n - 1) wiz_sel++;
+    if (wiz_step == 6) { if (edge_left()) wiz_turn(-1); if (edge_right()) wiz_turn(1); }
+    if (press_b()) { if (wiz_step > 0) wiz_go(-1); return; }
     if (!press_a()) return;
     cache_clear();
     switch (wiz_step) {
         case 0: ui_lang = wiz_sel; save_config(); break;
-        case 1: if (wiz_sel == 1) { pick_start(PICK_GAMES); return; } break;
-        case 2: if (wiz_sel == 0) { cfg_lost[2].want[0] = 0; addons_dir[0] = 0; save_config(); detect_games(); } else { pick_start(PICK_ADDONS); return; } break;
-        case 3: if (wiz_sel == 1 || !is_file(keys_path)) { pick_start(PICK_SKEYS); return; } break;
-        case 4: if (!du_path[wiz_sel][0]) { pick_start(PICK_BUILDS); ndu = 0; wiz_step++; wiz_sel = 0; return; }
-                { char old[1024]; snprintf(old, sizeof old, "%s", builds_dir); cfg_lost[1].want[0] = 0; snprintf(builds_dir, sizeof builds_dir, "%s", du_path[wiz_sel]); mkdir_p(builds_dir); migrate_saves(old, builds_dir); save_config(); scan_library(); detect_games(); ndu = 0; } break;
-        case 5:
-            if (wiz_sel == 3) { pm_parse(ctl_padmap, pm_cur); pm_open(PMP_SEQ); return; }   // no controller: pm_open says so and stays
-            if (wiz_sel == 1 || wiz_sel == 2) { memcpy(pm_cur, PM_PRESET[wiz_sel == 1 ? PRE_XBOX : PRE_NIN], sizeof pm_cur); pm_store(pm_cur); }   // the new default
-            break;   // 0: the default as it is (Nintendo on a first run)
-        case 6: wizard_done = 1; save_config(); go(wiz_sel == 0 && ngames ? SCR_LIB : SCR_INSTALL); return;
+        case 1: if (wiz_sel == 1) { picked = 1; pick_start(PICK_GAMES); return; } break;
+        case 2:
+            if (wiz_sel == n - 1) { picked = 1; pick_start(PICK_ADDONS); return; }
+            if (wiz_sel == 0 && addons_dir[0]) { cfg_lost[2].want[0] = 0; addons_dir[0] = 0; save_config(); detect_games(); }
+            break;
+        case 3: if (wiz_sel == 1 || !is_file(keys_path)) { picked = 1; pick_start(PICK_SKEYS); return; } break;
+        case 4: {
+            const char *to = du_path[wiz_di(wiz_sel)];
+            if (!to[0]) { pick_start(PICK_BUILDS); wiz_go(1); return; }
+            if (strcmp(to, builds_dir)) { char old[1024]; snprintf(old, sizeof old, "%s", builds_dir); cfg_lost[1].want[0] = 0; snprintf(builds_dir, sizeof builds_dir, "%s", to); mkdir_p(builds_dir); migrate_saves(old, builds_dir); save_config(); scan_library(); detect_games(); }
+            break; }
+        case 5: {
+            int own = wiz_padn() == 4;
+            if (wiz_sel == n - 1) { pm_parse(ctl_padmap, pm_cur); pm_open(PMP_SEQ); return; }   // no controller: pm_open says so and stays
+            int k = wiz_sel - own;   // -1: the player's own map, as it is
+            if (k >= 0 && (own || k != (pm_kind(ctl_padmap) == PRE_NIN))) { memcpy(pm_cur, PM_PRESET[k ? PRE_NIN : PRE_XBOX], sizeof pm_cur); pm_store(pm_cur); }   // the new default
+            break; }
+        case 6: break;   // each change is kept as it is made
+        case 7: wizard_done = 1; save_config(); go(wiz_sel == 0 && ngames ? SCR_LIB : SCR_INSTALL); return;
     }
-    wiz_step++; wiz_sel = 0;
+    wiz_go(1);
 }
 
 // ------------------------------------------------------------------ the frame and the input

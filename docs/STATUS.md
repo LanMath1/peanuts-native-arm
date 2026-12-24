@@ -1,22 +1,21 @@
 # Estado do desenvolvimento
 
+Versão 0.2.8, sobre o igawa6/peanuts-native `29e2dba5` (branch `dev`, depois da 0.2.2.1).
+
 ## Validado
 
-- AppImage **leve**: na primeira execução baixa `peanuts-tools.tar.zst` (~441 MB) do release público e
-  instala 1,9 GB em `~/.local/share/peanuts/`, com tela de progresso; depois abre o builder.
-- Download com fallback (`curl` → `wget` → `python3`) e falha **visível**: mostra o motivo, grava
-  `install.log` e deixa tentar de novo (A) ou continuar sem ferramentas (B).
-- Rodapé mostra a versão e o **nome do AppImage em execução**; **Settings → Ferramentas de build** mostra
-  `OK`/`ausentes` e permite instalar/reinstalar.
-- AppImage **completo**: traz o pacote de ferramentas dentro; instala offline na primeira execução.
-- Compilação real usando só as ferramentas instaladas pelo AppImage:
-  Link's Awakening base+update → `.nup` 6,26 GB + pack 514 MB em ~6 min (`ok=1`).
-- Host do jogo compilado ao final (`LINK OK`, 0 símbolos indefinidos, 19,5 MB).
-- Play executa o jogo com o `nxhost` da pasta, volta ao builder ao sair e pausa builds em andamento.
-- Fila com progresso real (import em MiB, `stage:` do packer, `progress` dos shaders, `host n/m`).
+- 20 jogos instalados abrem no AYN Odin 2 (Pocknix), entre eles Tears of the Kingdom, Breath of the Wild, Link's Awakening,
+  Mario Kart 8 Deluxe, Bayonetta 3 e Luigi's Mansion 3.
+- AppImage completo: traz as ferramentas de build dentro e instala sem internet na primeira execução. O AppImage leve não é mais publicado.
+- Troca de versão pelo próprio app: baixa o AppImage novo, instala as ferramentas novas e atualiza o host dos jogos.
+- DLC e versões novas de um jogo entram na pasta que já existe, com save, ajustes, mods e atalho da Steam.
+- Atalhos de cada jogo na Steam.
+- Reiniciar pelo menu do jogo passa pelo `run.sh`.
 
 ## Pendências conhecidas
 
-- Perfis "in bring-up" (Link's Awakening, TotK) não rodam.
-- Atalhos automáticos de cada jogo na Steam (`shortcuts.vdf`) ainda não.
-- AppImage depende do runtime oficial (squashfs gzip/xz; zstd não é lido pelo runtime antigo).
+- Toque na tela dentro dos jogos.
+- Mais de ~35 mods ligados juntos em um jogo (limite do host).
+- Fontes e dados do firmware do Switch (opcional).
+- Kirby and the Forgotten Land pode fechar logo depois de "Continue" (aberto também no projeto original).
+- O AppImage depende do runtime oficial (squashfs gzip/xz; o runtime antigo não lê zstd).

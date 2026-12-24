@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.2.99"
+#define NXB_VERSION "0.2.8"
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -2979,7 +2979,7 @@ static int keys_script(pads_t *p) {   // 1 when it asks to quit
     return 0;
 }
 static void shot_setup(const char *name) {
-    // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, install_busy, game, gameset, settings, wizard0..5, confirm
+    // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, install_busy, game, gameset, settings, wizard0..7, confirm
     if (getenv("NXB_LANG")) ui_lang = !strcmp(getenv("NXB_LANG"), "en");
     if (getenv("NXB_SCALE")) { ui_scale = atoi(getenv("NXB_SCALE")); fonts_open(); cache_clear(); }
     if (getenv("NXB_THEME")) { ui_theme = atoi(getenv("NXB_THEME")); theme_apply(); }
@@ -3026,7 +3026,7 @@ static void shot_setup(const char *name) {
     if (!strcmp(name, "prep")) { shot_prep(0); return; }
     if (!strcmp(name, "prep_x")) { shot_prep(1); return; }
     if (!strcmp(name, "prep_fail")) { shot_prep(2); return; }
-    if (!strncmp(name, "wizard", 6)) { scr = SCR_WIZARD; wiz_step = atoi(name + 6); return; }
+    if (!strncmp(name, "wizard", 6)) { scr = SCR_WIZARD; wiz_step = atoi(name + 6); wiz_at(); return; }
     if (!strcmp(name, "notes")) {   // what's new, with a made-up release
         scr = SCR_LIB; snprintf(upd.tag, sizeof upd.tag, "v0.2.1"); upd.app_size = 490996096; upd.st = UP_AVAIL;
         notes_body("{\"tag_name\":\"v0.2.1\",\"body\":\"## Novidades\\r\\n- **Menu do jogo** novo, com \\u00edcones de Xbox e PlayStation\\r\\n- Contador de FPS com 3 modos\\r\\n- Idioma geral dos jogos, com alternativa\\r\\n\\r\\n## Mais r\\u00e1pido\\r\\n- Instala\\u00e7\\u00e3o sem deixar a Steam lenta\\r\\n- Shaders e host compilados bem mais r\\u00e1pido ([detalhes](https://example.com))\\r\\n- Toque na tela no builder e nos menus\"}");
@@ -3099,7 +3099,7 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/" TOOLS_TAG "/peanuts-tools.tar.zst"   // the tools of this version: older ones do not fit it
 #endif
-#define TOOLS_TAG "v0.2.99"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.2.8"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
 // (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. At the start, and once the release check says so,
 // the player is asked to install them (once a run); the games are checked again afterwards (status_start)
