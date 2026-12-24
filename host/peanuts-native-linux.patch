@@ -49,7 +49,7 @@ index a1198fc1..e804d5bf 100644
      const char *layer = "VK_LAYER_KHRONOS_validation"; uint32_t nlayer = 0;
      const char *ve = getenv("DM_VK_VALIDATE");
 diff --git a/engine/gfx/vk_android/vka_present.c b/engine/gfx/vk_android/vka_present.c
-index 9fe0e7c8..371a4773 100644
+index 9fe0e7c8..94515439 100644
 --- a/engine/gfx/vk_android/vka_present.c
 +++ b/engine/gfx/vk_android/vka_present.c
 @@ -23,6 +23,7 @@
@@ -170,7 +170,7 @@ index 9fe0e7c8..371a4773 100644
 +            if (!atomic_load(&g_repeat) || !g_last_ok) { pthread_cond_wait(&g_pcv, &g_pmu); continue; }
 +            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 50000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
 +            if (pthread_cond_timedwait(&g_pcv, &g_pmu, &ts) != ETIMEDOUT || g_pq_read != g_pq_fill || g_win_ack != g_win_gen || !atomic_load(&g_repeat)) continue;
-+            pq_item again = g_last; again.ticket = 0; again.src = NULL; again.hold = 0.05;
++            pq_item again = g_last; again.ticket = 0; again.src = NULL; again.hold = 0.05; again.pin = NULL;   // its pin was let go of after it was shown
 +            pthread_mutex_unlock(&g_pmu);
 +            if (g_surf) present_one(&again);
 +            pthread_mutex_lock(&g_pmu);
@@ -287,7 +287,7 @@ index 98298dbf..d7e06430 100644
  static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
  static void steps_tick(const lock_t *L, int r, int target, const char *src) {
 diff --git a/engine/host/hle_fs.c b/engine/host/hle_fs.c
-index a7dc092d..f2985abd 100644
+index a7dc092d..f76c6888 100644
 --- a/engine/host/hle_fs.c
 +++ b/engine/host/hle_fs.c
 @@ -397,7 +397,15 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
@@ -326,7 +326,7 @@ index a7dc092d..f2985abd 100644
  // nn::fs::GetCacheStorageMax(int *index_max, int64_t *size_max): the highest cache storage index and the most data and journal one may take, which the SDK reads from the
  // application's control data (NACP CacheStorageIndexMax +0x3188, CacheStorageDataAndJournalSizeMax +0x3180). The host reads them from the control data the .nup carries (the
  // package's meta record 2, nup_image.h nup_meta_record); without it (a folder dump, an NSP read in place) 0 and 0, a game that declared no cache storage. Without the take-over
-@@ -1705,15 +1726,393 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
+@@ -1705,14 +1726,393 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
  static int labels_on(void) {
      static int on = -1;
      if (on < 0) {
@@ -495,6 +495,7 @@ index a7dc092d..f2985abd 100644
 +    if (fmt != 0x1d01 || w != sw || h != sh || !layers || w % 4 || h % 4) { LOG("button icons: a font's sheets are not BC4 (format %#x, %ux%u): left as they are", fmt, w, h); return 0; }
 +    uint8_t *data = (uint8_t *)bd + 0x10; size_t lsz = isz / layers;
 +    if ((size_t)(data - f) + (size_t)isz > n) return 0;
++    if (((size_t)w / 4 * 8 + 63) / 64 * 64 * ((h / 4 + 8 * bhg - 1) / (8 * bhg) * (8 * bhg)) > lsz) return 0;   // a layer smaller than its own sheet: not a font to draw into
 +    // the icon of each code: [code] -> position (0 bottom, 1 right, 2 left, 3 top), by position or by label
 +    const char *pl = getenv("DM_PAD_LABELLED"); int lab = pl ? atoi(pl) : 0;
 +    int pos[4] = {1, 0, 3, 2};                 // by position: A right, B bottom, X top, Y left
@@ -556,6 +557,7 @@ index a7dc092d..f2985abd 100644
 +    if (!bi || !bd || bd + 0x10 != 0x1000) return NULL;
 +    uint32_t w = ff_u32(B + bi + 0x24, 1), h = ff_u32(B + bi + 0x28, 1), L = ff_u32(B + bi + 0x30, 1), bhg = 1u << (ff_u32(B + bi + 0x34, 1) & 7), isz = ff_u32(B + bi + 0x50, 1);
 +    if (ff_u32(B + bi + 0x1c, 1) != 0x1d01 || !L || 0x1000 + isz != rlt || w % 4 || h % 4) return NULL;
++    if (((size_t)w / 4 * 8 + 63) / 64 * 64 * ((h / 4 + 8 * bhg - 1) / (8 * bhg) * (8 * bhg)) > isz / L) return NULL;
 +    size_t pitch = ((size_t)w * 4 + 63) / 64 * 64, rows = (h + 8 * bhg - 1) / (8 * bhg) * (8 * bhg), lnew = pitch * rows, nisz = lnew * L;
 +    size_t delta = nisz - isz, nbsz = bsz + delta, nn = n + delta;
 +    uint8_t *o = calloc(1, nn); if (!o) return NULL;
@@ -718,11 +720,9 @@ index a7dc092d..f2985abd 100644
  static int labels_open(const char *path, int mode) {
 +    { int ff = labels_open_ffnt(path, mode); if (ff >= 0) return ff; }
      if (g_labels_busy || !labels_on() || (mode & (MODE_WRITE | MODE_APPEND))) return -1;
-+    { int ff = labels_open_ffnt(path, mode); if (ff >= 0) return ff; }
      size_t pl = strlen(path); if (pl < 9 || strcmp(path + pl - 9, ".bfarc.zs") || !strstr(path, "/Font/")) return -1;   // content:/Font/Font.Nin_Ounce_NVN2.bfarc.zs
      g_labels_busy = 1; int fd = -1; uint8_t *z = NULL, *a = NULL, *o = NULL; uint64_t h = 0; int64_t zn = 0;
-     if (h_fs_OpenFile(&h, path, MODE_READ) != RES_OK) goto out;
-@@ -1743,6 +2142,7 @@ out:
+@@ -1743,6 +2143,7 @@ out:
  }
  #else
  static int labels_open(const char *path, int mode) { (void)path; (void)mode; return -1; }
@@ -936,10 +936,10 @@ index 00000000..86dba58c
 +}
 diff --git a/engine/host/plat/android_api_linux.c b/engine/host/plat/android_api_linux.c
 new file mode 100644
-index 00000000..4dfc331c
+index 00000000..bfd5c527
 --- /dev/null
 +++ b/engine/host/plat/android_api_linux.c
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,266 @@
 +#include <stdint.h>
 +// Linux implementations of the two Android APIs the host's portable files still call directly:
 +//  - AAudio (dm/host/hle_audio.c): ALSA through libasound loaded with dlopen (no ALSA headers on the device),
@@ -1098,7 +1098,9 @@ index 00000000..4dfc331c
 +        } else { LOG("[RED] audio: snd_pcm_open default: %s", al.strerror ? al.strerror(r) : "?"); (*s)->pcm = NULL; }
 +    }
 +    if ((*s)->pcm) LOG("audio: ALSA out %d Hz %d ch %s, burst %d, %d ms buffer", (int)b->rate, (int)b->ch, (*s)->bps == 2 ? "s16" : "float32", (*s)->burst, ALSA_LATENCY_US / 1000);
-+    else LOG("[RED] audio: no ALSA device; the stream stays silent");
++    else {   // no device yet (the sound server still starting, a dock being plugged in): the host (hle_audio.c) plays into its silent sink and tries again
++        LOG("[RED] audio: no ALSA device yet"); free(*s); *s = NULL; return AAUDIO_ERROR_UNAVAILABLE;
++    }
 +    return AAUDIO_OK;
 +}
 +aaudio_result_t AAudioStream_close(AAudioStream *s) {
@@ -1266,10 +1268,10 @@ index 00000000..079316de
 +const AVCodec *ff_decoder(const ff_api *f, const char *const *names, const char **which);
 diff --git a/engine/host/plat/front_linux.c b/engine/host/plat/front_linux.c
 new file mode 100644
-index 00000000..862393cf
+index 00000000..672d7424
 --- /dev/null
 +++ b/engine/host/plat/front_linux.c
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,80 @@
 +// Host front end, Linux: an X11 window (front_x11.c) that the Vulkan replay presents to; the guest runs on
 +// the calling thread while a pump thread reads the window's events and updates the in-game menu's HUD.
 +#include "../dm.h"
@@ -1345,7 +1347,11 @@ index 00000000..862393cf
 +    return -2;
 +}
 +
-+void front_save_failed(int err) { LOG("front: save failed (errno %d), the commit is refused and the previous save stays", err); }
++void front_save_failed(int err) {
++    LOG("front: save failed (errno %d), the commit is refused and the previous save stays", err);
++    if (err == ENOSPC || err == EDQUOT) menu_notice("O jogo não conseguiu salvar: falta espaço livre no disco.", "The game could not save: the disk is full.");
++    else menu_notice("O jogo não conseguiu salvar. O save anterior foi mantido.", "The game could not save. The previous save was kept.");
++}
 diff --git a/engine/host/plat/front_x11.c b/engine/host/plat/front_x11.c
 new file mode 100644
 index 00000000..fb72cd08
@@ -1639,10 +1645,10 @@ index 00000000..e1ea7d83
 +void front_x11_set_fullscreen(int on);                 // EWMH fullscreen (live; the present recreates the swapchain)
 diff --git a/engine/host/plat/input_linux.c b/engine/host/plat/input_linux.c
 new file mode 100644
-index 00000000..1ef2cebf
+index 00000000..c5ed3b9f
 --- /dev/null
 +++ b/engine/host/plat/input_linux.c
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,590 @@
 +// Linux input: whatever controllers the system shows, read from evdev, as the Android launcher does (input_android.c). Nothing is
 +// specific to a device: the host takes what Pocknix, Armada or another system and the player's choices present, and acts on it.
 +//   Buttons and sticks. In Steam's Game Mode, Steam reads every controller it supports (through InputPlumber on the handhelds, in
@@ -1704,6 +1710,7 @@ index 00000000..1ef2cebf
 +    uint32_t src;           // the physical buttons down (SRC_*)
 +    uint64_t btn; int32_t lx, ly, rx, ry; int zl, zr;   // btn: the Switch buttons (through the map); the sticks as read (the dead zone is applied when published)
 +    struct { int min, max; } abs[64];
++    int dropped;            // the kernel's queue overflowed (SYN_DROPPED): what comes until the next SYN_REPORT is skipped, then the state is read whole
 +    struct { uint64_t b; int32_t lx, ly, rx, ry; int valid; } last;
 +} pad_t;
 +typedef struct {
@@ -1878,7 +1885,28 @@ index 00000000..1ef2cebf
 +        default: return -1;
 +    }
 +}
++#define TEST(bits, n) ((bits)[(n) / 8] & (1 << ((n) % 8)))
++static const int PAD_ABS[] = {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y};
++// The pad's whole state as the kernel has it now: after events were lost, a button released meanwhile would stay down
++static void pad_resync(pad_t *d) {
++    unsigned char have[96] = {0}, down[96] = {0};
++    static const int keys[] = {BTN_SOUTH, BTN_EAST, 0x133, 0x134, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START, BTN_THUMBL, BTN_THUMBR, BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT};
++    if (ioctl(d->fd, EVIOCGBIT(EV_KEY, sizeof have), have) >= 0 && ioctl(d->fd, EVIOCGKEY(sizeof down), down) >= 0)
++        for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) {
++            if (!TEST(have, keys[i])) continue;
++            int s = src_of(d, keys[i]), on = TEST(down, keys[i]) != 0;
++            if (!on && ((s == SRC_L2 && d->zl) || (s == SRC_R2 && d->zr))) continue;   // held by its axis, read below
++            set_src(d, s, on);
++        }
++    for (unsigned i = 0; i < sizeof PAD_ABS / sizeof *PAD_ABS; i++) {
++        struct input_absinfo ai; if (ioctl(d->fd, EVIOCGABS(PAD_ABS[i]), &ai) < 0 || ai.maximum <= ai.minimum) continue;
++        struct input_event e; memset(&e, 0, sizeof e); e.type = EV_ABS; e.code = (uint16_t)PAD_ABS[i]; e.value = ai.value; abs_event(d, &e);
++    }
++    publish(d);
++}
 +static void pad_event(pad_t *d, const struct input_event *ev) {
++    if (ev->type == EV_SYN && ev->code == SYN_DROPPED) { d->dropped = 1; return; }
++    if (d->dropped) { if (ev->type == EV_SYN && ev->code == SYN_REPORT) { d->dropped = 0; pad_resync(d); if (g_log) LOG("input: %s: events lost: its state read again", d->path); } return; }
 +    if (ev->type == EV_KEY) { int s = src_of(d, ev->code); if (s >= 0) set_src(d, s, ev->value != 0); }
 +    else if (ev->type == EV_ABS) abs_event(d, ev);
 +    else if (ev->type == EV_SYN) publish(d);
@@ -1941,7 +1969,6 @@ index 00000000..1ef2cebf
 +}
 +
 +// ---------------------------------------------------------------- finding devices
-+#define TEST(bits, n) ((bits)[(n) / 8] & (1 << ((n) % 8)))
 +enum { DEV_NONE, DEV_PAD, DEV_MOTION };
 +typedef struct { int fd, type, kind, ff, vendor, product; char name[128], uniq[64], parent[256]; } probe_t;
 +// The device's identity: its name, uniq (a controller's address) and the HID device above it (the same for a controller's pad and motion devices)
@@ -1992,11 +2019,10 @@ index 00000000..1ef2cebf
 +    snprintf(d->uniq, sizeof d->uniq, "%s", r->uniq); snprintf(d->parent, sizeof d->parent, "%s", r->parent);
 +    // xpad's face button codes: Microsoft's pads and every pad that speaks as one (Steam Input's, InputPlumber's Xbox targets, Valve's own)
 +    d->xbox_order = r->vendor == 0x045e || r->vendor == 0x28de || strstr(r->name, "X-Box") || strstr(r->name, "Xbox") || strstr(r->name, "XBOX");
-+    static const int codes[] = {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y};
-+    for (unsigned i = 0; i < sizeof codes / sizeof *codes; i++) {
++    for (unsigned i = 0; i < sizeof PAD_ABS / sizeof *PAD_ABS; i++) {
 +        struct input_absinfo ai;
-+        if (ioctl(d->fd, EVIOCGABS(codes[i]), &ai) == 0) { d->abs[codes[i]].min = ai.minimum; d->abs[codes[i]].max = ai.maximum; }
-+        else { d->abs[codes[i]].min = -32767; d->abs[codes[i]].max = 32767; }
++        if (ioctl(d->fd, EVIOCGABS(PAD_ABS[i]), &ai) == 0) { d->abs[PAD_ABS[i]].min = ai.minimum; d->abs[PAD_ABS[i]].max = ai.maximum; }
++        else { d->abs[PAD_ABS[i]].min = -32767; d->abs[PAD_ABS[i]].max = 32767; }
 +    }
 +    players_publish();
 +    if (d->ff) dm_haptics_route(p, 1);
@@ -2022,6 +2048,7 @@ index 00000000..1ef2cebf
 +    LOG("input: %s \"%s\" (player %d) gone: %s", d->path, d->name, d->player + 1, why);
 +    int p = d->player;
 +    close(d->fd); d->fd = -1; d->player = -1;
++    if (g_p1_dev == (const void *)d) { g_p1_dev = NULL; atomic_store(&g_p1_src, 0); }   // the next controller in this slot tells the menu its own name; none of its buttons stays down
 +    player_clear(p);
 +    players_publish();
 +}
@@ -2044,10 +2071,12 @@ index 00000000..1ef2cebf
 +    // second under the lock the reader holds while it reads: probing every node again stalled the controllers for 250 ms each second (a D-pad press "stuck", a late
 +    // stick). A node found to be no controller is remembered by its device number and change time and probed again only when it changes; a raw controller set
 +    // aside for Steam's pads is probed again only once Steam's pads are gone
-+    static struct { dev_t rdev; struct timespec ct; int state; } seen[64];   // state 1: no controller; 2: a raw controller Steam's pads stand for
-+    probe_t found[64]; char paths[64][32]; int nf = 0, steam = 0;
-+    for (int i = 0; i < 64; i++) {
-+        char path[32]; snprintf(path, sizeof path, "/dev/input/event%d", i);
++    // The kernel names them event0..event31, then event256 and up (evdev's dynamic minors): a dock with a keyboard, a mouse and their extra nodes gets there
++    enum { NODES = 128, LOW = 64 };
++    static struct { dev_t rdev; struct timespec ct; int state; } seen[NODES];   // state 1: no controller; 2: a raw controller Steam's pads stand for
++    static probe_t found[NODES]; static char paths[NODES][32]; int nf = 0, steam = 0;
++    for (int i = 0; i < NODES; i++) {
++        char path[32]; snprintf(path, sizeof path, "/dev/input/event%d", i < LOW ? i : 256 + i - LOW);
 +        struct stat st; if (stat(path, &st)) { seen[i].state = 0; continue; }
 +        if (known(path)) { for (int k = 0; k < MAXPADS; k++) if (g_pads[k].fd >= 0 && g_pads[k].kind == K_STEAM && !strcmp(g_pads[k].path, path)) steam = 1; continue; }
 +        int same = seen[i].state && seen[i].rdev == st.st_rdev && seen[i].ct.tv_sec == st.st_ctim.tv_sec && seen[i].ct.tv_nsec == st.st_ctim.tv_nsec;
@@ -2433,10 +2462,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/engine/host/plat/menu_linux.c b/engine/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..564bb6c6
+index 00000000..e1e4e5c7
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.c
-@@ -0,0 +1,1947 @@
+@@ -0,0 +1,1988 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2509,12 +2538,12 @@ index 00000000..564bb6c6
 +        snprintf(buf, n, "%s/.config/nxhost-settings.ini", h && *h ? h : ".");
 +    }
 +}
-+static void save_settings(void) {
-+    char p[512]; settings_path(p, sizeof p);
-+    FILE *f = fopen(p, "w");
++static void save_settings(void) {   // through a file beside it: a full disk or a power cut keeps the settings as they were
++    char p[512], tmp[530]; settings_path(p, sizeof p); snprintf(tmp, sizeof tmp, "%s.tmp", p);
++    FILE *f = fopen(tmp, "w");
 +    if (!f) return;
 +    fprintf(f, "window=%s\nvolume=%d\nmute=%d\nhud=%d\nfullscreen=%d\nmenu_size=%d\nhud_pos=%d\n", g_set.window, g_set.volume, g_set.mute, g_set.hud, g_set.fullscreen, g_set.menu_scale, g_set.hud_pos);
-+    fclose(f);
++    int bad = ferror(f); if (fclose(f) || bad || rename(tmp, p)) unlink(tmp);
 +}
 +static void load_settings(void) {
 +    char p[512]; settings_path(p, sizeof p);
@@ -2538,7 +2567,7 @@ index 00000000..564bb6c6
 +
 +// ---------------------------------------------------------------- game.env (the game's options, shared with the builder)
 +#define NKV 64
-+typedef struct { char k[64], v[1024]; } kv_t;   // v: the mods' folders in one line are the longest (the builder's kv_t too)
++typedef struct { char k[64], v[4096]; } kv_t;   // v: the mods' folders in one line are the longest (the builder's kv_t too, and hle_fs.c's overlay)
 +static kv_t g_env[NKV]; static int g_nenv;     // the file as it is now
 +static kv_t g_env0[NKV]; static int g_nenv0;   // as this run started (what the host read): a different value needs a restart
 +static char g_env_path[1024];
@@ -2558,7 +2587,7 @@ index 00000000..564bb6c6
 +    g_nenv = 0;
 +    FILE *f = fopen(g_env_path, "r");
 +    if (f) {
-+        char line[1200];
++        static char line[4400];
 +        while (g_nenv < NKV && fgets(line, sizeof line, f)) {
 +            line[strcspn(line, "\r\n")] = 0;
 +            if (!line[0] || line[0] == '#') continue;
@@ -2576,7 +2605,7 @@ index 00000000..564bb6c6
 +    FILE *f = fopen(tmp, "w"); if (!f) { LOG("[RED] menu: cannot write %s", g_env_path); return; }
 +    fprintf(f, "# Peanuts Native: this game's options (the builder's game page and the in-game menu write them; run.sh exports them)\n");
 +    for (int i = 0; i < g_nenv; i++) env_line(f, g_env[i].k, g_env[i].v);
-+    fclose(f); rename(tmp, g_env_path);
++    int bad = ferror(f); if (fclose(f) || bad || rename(tmp, g_env_path)) { unlink(tmp); LOG("[RED] menu: cannot write %s", g_env_path); }   // a full disk: the options as they were
 +}
 +static void env_put(const char *k, const char *v) {   // v NULL or "" removes
 +    for (int i = 0; i < g_nenv; i++) if (!strcmp(g_env[i].k, k)) {
@@ -2717,7 +2746,7 @@ index 00000000..564bb6c6
 +static struct { char name[64], members[600]; } g_grp[8]; static int g_ngrp;
 +// ---- the Quick tab, first: four buttons (back to the game, a screenshot, restart, quit), the frame rate card, the volume, the FPS counter and the cheats
 +// (live). Made again each time the menu opens (quick_build): the cheats are the host's loaded file (hle_cheats.c), toggled at once
-+#define NQR 96
++#define NQR 512   // a cheat file with hundreds of entries is listed whole
 +static mopt g_quick_rows[NQR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL}};
 +static char g_shot_msg[200];   // where the last screenshot went
 +static char g_cheat_head[2][96];   // "Cheats · 2 of 14 on"
@@ -3047,6 +3076,10 @@ index 00000000..564bb6c6
 +    return x - x0;
 +}
 +static void text_right(int xr, int baseline, int size, const char *s, col_t c) { text(xr - text_w(size, s), baseline, size, s, c, 0); }
++static void scale_fit(int h) {   // the window's height, then the menu's size (More › Menu size)
++    g_ks = (int)((long long)h * 1000 / 720 * (g_set.menu_scale ? g_set.menu_scale : 100) / 100);
++    if (g_ks < 500) g_ks = 500;
++}
 +static void canvas_fit(void) {
 +    int w = front_x11_width(), h = front_x11_height();
 +    if (w <= 0 || h <= 0) { g_cw = g_ch = 0; return; }
@@ -3054,8 +3087,7 @@ index 00000000..564bb6c6
 +        free(g_cv); g_cw = w; g_ch = h;
 +        g_cv = malloc((size_t)w * h * 4);
 +    }
-+    g_ks = (int)((long long)h * 1000 / 720 * (g_set.menu_scale ? g_set.menu_scale : 100) / 100);   // the window's height, then the menu's size (More › Menu size)
-+    if (g_ks < 500) g_ks = 500;
++    scale_fit(h);
 +    if (g_cv) memset(g_cv, 0, (size_t)w * h * 4);
 +}
 +
@@ -3068,6 +3100,8 @@ index 00000000..564bb6c6
 +static int g_suppress;
 +static float g_fps[6] = {0, 0, 0, 0, 0, -1};
 +static int g_hud_shown;
++// a line over the game for a few seconds (menu_notice: a save that failed), in the menu's overlay while the menu is closed
++static pthread_mutex_t g_nt_mu = PTHREAD_MUTEX_INITIALIZER; static char g_nt[240]; static _Atomic uint64_t g_nt_until; static int g_nt_up;
 +
 +static void draw_menu(void);
 +// Touch (the touchscreen, or a mouse; front_x11.c's pointer events, in the window's pixels, which are the canvas's): what a tap at each place does, as the
@@ -3085,7 +3119,7 @@ index 00000000..564bb6c6
 +
 +static void first_row(void) { g_row = 0; g_top = 0; while (g_row < tab_len(g_tab) && !focusable(&TABS[g_tab][g_row])) g_row++; }
 +static void menu_open(void) {
-+    g_open = 1; g_suppress = 0; g_dlg = DLG_NONE;
++    g_open = 1; g_suppress = 0; g_dlg = DLG_NONE; g_nt_up = 0;
 +    quick_build(); g_shot_msg[0] = 0;
 +    g_tab = T_QUICK; g_tile = 0;   // the panel opens on Quick, as Android's
 +    first_row();
@@ -3113,6 +3147,15 @@ index 00000000..564bb6c6
 +// execs the same command with every inherited descriptor closed (the X and Vulkan handles must not survive).
 +// The environment goes with it, game.env's changes included (set below as they are made)
 +static void restart_now(void) {
++    // run.sh (launcher 19) starts the game again itself when this file is there after the host has left: from the start, with the environment the game was first
++    // started with, so every option is read anew; the play time and the save copy count both runs, and Steam and the builder keep waiting for the same run.sh.
++    // A host started by hand, or by an older run.sh, starts itself again below
++    const char *rf = getenv("DM_RESTART_FILE");
++    if (rf && *rf) {
++        int f = open(rf, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++        if (f >= 0) { close(f); LOG("menu: restarting the game (run.sh)"); kill(getpid(), SIGTERM); return; }
++        LOG("[RED] menu: cannot write %s (%s): the game starts itself again", rf, strerror(errno));
++    }
 +    char exe[4096], cmd[8192];
 +    ssize_t en = readlink("/proc/self/exe", exe, sizeof exe - 1);
 +    int fd = open("/proc/self/cmdline", O_RDONLY);
@@ -3123,6 +3166,11 @@ index 00000000..564bb6c6
 +    char *argv[64]; int ac = 0;
 +    for (char *p = cmd; p < cmd + m && ac < 63; ) { argv[ac++] = p; p += strlen(p) + 1; }
 +    argv[ac] = NULL;
++    // game.env's changes of this run: a live option (DM_VK_*) was handed to the renderer, not to the environment; and what the profile made of the options at the start
++    for (int i = 0; i < g_nenv0; i++) if (!kv_get(g_env, g_nenv, g_env0[i].k)) env_apply_next(g_env0[i].k, NULL);
++    for (int i = 0; i < g_nenv; i++) { const char *o = kv_get(g_env0, g_nenv0, g_env[i].k); if (!o || strcmp(o, g_env[i].v)) setenv(g_env[i].k, g_env[i].v, 1); }
++    if (!kv_get(g_env, g_nenv, "DM_OPTION_PATCHES")) unsetenv("DM_OPTION_PATCHES");
++    if (!kv_get(g_env, g_nenv, "DM_ASPECT_PLAN")) unsetenv("DM_ASPECT_PLAN");
 +    // The frame rate as the player chose it (game.env), not what this run's start made of it: plat_linux.c fps_env removes DM_FPS_TARGET for a 60 fps FPSLocker
 +    // start and sets the rows' switches, so a restart came back Game owned (Kirby at 30 after a restart from 60). Its switches go, and game.env's values back
 +    { static const char *const k[] = {"DM_FPS_TARGET", "DM_FPSLOCKER", "DM_FPSLOCKER_OWNED", "DM_FPSLOCKER_INTERVAL", "DM_FPSLOCKER_PLAN", "DM_FPS_LIMIT",
@@ -3760,7 +3808,18 @@ index 00000000..564bb6c6
 +        text(bx + (bw - tw) / 2, byy + bh / 2 + S(7), S(19), lab[i], sel ? C_ON_ACC : (i == 0 && g_dlg == DLG_QUIT ? C_BAD : C_TEXT), 0);
 +    }
 +}
++static void draw_notice(void) {   // menu_notice's line: a pill at the top
++    char s[240]; pthread_mutex_lock(&g_nt_mu); snprintf(s, sizeof s, "%s", g_nt); pthread_mutex_unlock(&g_nt_mu);
++    canvas_fit(); if (!g_cv) return;
++    int fs = S(17), w = text_w(fs, s) + S(62); if (w > g_cw - S(40)) w = g_cw - S(40);
++    int h = S(44), x = (g_cw - w) / 2, y = S(18);
++    rrect(x, y, w, h, h / 2, (col_t){63, 48, 20, 245});
++    circle(x + S(24), y + h / 2, S(11), C_WARN); text(x + S(24) - text_w(S(15), "!") / 2, y + h / 2 + S(6), S(15), "!", (col_t){42, 29, 12, 255}, 0);
++    text(x + S(44), y + h / 2 + S(6), fs, s, C_TEXT, w - S(60));
++    push_menu();
++}
 +static void draw_dialog_scene(void) {   // the question over the game alone (the menu is closed)
++    g_nt_up = 0;
 +    canvas_fit();
 +    if (!g_cv) return;
 +    draw_dialog();
@@ -3782,6 +3841,7 @@ index 00000000..564bb6c6
 +static col_t hud_col(float fps, float pace) { return fps >= pace * 0.95f ? C_GREEN : fps >= pace * 0.75f ? C_WARN : C_BAD; }
 +static void draw_hud(void) {
 +    int mode = g_set.hud; if (mode < 1 || mode > 3) return;
++    { int wh = front_x11_height(); if (wh > 0) scale_fit(wh); }   // its size is right from the first frame, not only once the menu was opened
 +    float mx = 0, lo = 1e9f; for (int i = 0; i < g_hn; i++) { if (g_hist[i] > mx) mx = g_hist[i]; if (g_hist[i] < lo) lo = g_hist[i]; }
 +    if (!g_hn) { mx = g_fps[0]; lo = g_fps[0]; }
 +    float pace = mx > 45 ? 60.f : 30.f;
@@ -4081,7 +4141,9 @@ index 00000000..564bb6c6
 +    int d = g_dlg;
 +    if (left && d == DLG_RESTART) { restart_now(); return; }
 +    if (left && d == DLG_QUIT) { LOG("menu: quit from the menu"); kill(getpid(), SIGTERM); return; }
++    pthread_mutex_lock(&g_mu);   // the callers let go of it first: it draws, and the pump thread's menu_tick draws on the same canvas
 +    dialog_done();
++    pthread_mutex_unlock(&g_mu);
 +}
 +int menu_pad(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
 +    (void)rx; (void)ry;
@@ -4276,7 +4338,15 @@ index 00000000..564bb6c6
 +    else if (g_open) { if (w != g_cw || h != g_ch || g_tab == T_PERF || g_tab == T_DISPLAY || g_tab == T_QUICK) { draw_menu(); push_menu(); } }   // the live numbers, a resized window
 +    else if (g_set.hud) draw_hud();
 +    else if (g_hud_shown) { nxhost_overlay_set(1, NULL, 0, 0, 0); g_hud_shown = 0; }
++    if (!g_open && !g_dlg) {   // menu_notice's line, in the menu's place
++        if (atomic_load(&g_nt_until) > now) { if (g_nt_up != 1 || w != g_cw || h != g_ch) { draw_notice(); g_nt_up = 1; } }
++        else if (g_nt_up) { g_nt_up = 0; nxhost_overlay_set(0, NULL, 0, 0, 0); }
++    }
 +    pthread_mutex_unlock(&g_mu);
++}
++void menu_notice(const char *pt, const char *en) {   // from any thread: shown at the next menu_tick, for twelve seconds
++    pthread_mutex_lock(&g_nt_mu); snprintf(g_nt, sizeof g_nt, "%s", TR(pt, en)); pthread_mutex_unlock(&g_nt_mu);
++    atomic_store(&g_nt_until, now_ms() + 12000);
 +}
 +
 +// ---------------------------------------------------------------- init
@@ -4386,10 +4456,10 @@ index 00000000..564bb6c6
 +int menu_is_open(void) { return g_open; }
 diff --git a/engine/host/plat/menu_linux.h b/engine/host/plat/menu_linux.h
 new file mode 100644
-index 00000000..e33378b5
+index 00000000..02eeb527
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +// In-game settings menu on Linux (menu_linux.c): a Vulkan overlay drawn into the presented image through the
 +// host's own overlay compositor (vka_present.c nxhost_overlay_set), opened with Start+Select.
 +#pragma once
@@ -4403,6 +4473,7 @@ index 00000000..e33378b5
 +int menu_audio_volume(void);                     // 0..100, live
 +int menu_audio_muted(void);
 +int menu_is_open(void);
++void menu_notice(const char *pt, const char *en);   // a line over the game for a few seconds, from any thread
 +// The preparing screen (shader parts compiled before the game starts, front_linux.c): drawn on the window by menu_tick (the pump thread)
 +// between these two; B (or Esc / K) asks the step to stop where it is (Play anyway: the rest is prepared at the next start)
 +void menu_prepare_begin(void);
@@ -4763,10 +4834,10 @@ index 0beeb324..69c15d39 100644
 +
 diff --git a/engine/host/plat/plat_linux.c b/engine/host/plat/plat_linux.c
 new file mode 100644
-index 00000000..ccaad5ed
+index 00000000..313d1b69
 --- /dev/null
 +++ b/engine/host/plat/plat_linux.c
-@@ -0,0 +1,1093 @@
+@@ -0,0 +1,1130 @@
 +// Platform layer, Linux side (glibc, arm64): the services plat.h names, on the Linux kernel.
 +// Derived from plat_android.c (the Bionic side). Differences from Android are marked LINUX: below.
 +#ifndef _GNU_SOURCE
@@ -5416,23 +5487,27 @@ index 00000000..ccaad5ed
 +        if (k >= 0) lsetxattr(to, names + o, v, (size_t)k, 0);
 +    }
 +}
-+int plat_clone_tree(const char *from, const char *to) {
++static int file_same(const char *x, const struct stat *sx, const char *y);
++// base (a commit's full copy): a file whose content differs from base's is written without its old time, so it has the time of this write
++static int clone_tree(const char *from, const char *base, const char *to) {
 +    struct stat st; if (lstat(from, &st)) return -1;
 +    if (S_ISLNK(st.st_mode)) { char l[4096]; ssize_t k = readlink(from, l, sizeof l - 1); if (k < 0) return -1; l[k] = 0; return symlink(l, to); }
-+    if (!S_ISDIR(st.st_mode)) { if (copy_file(from, to, &st, 1)) return -1; copy_xattrs(from, to); return 0; }   // PEANUTS: times
++    if (!S_ISDIR(st.st_mode)) { if (copy_file(from, to, &st, !base || file_same(from, &st, base))) return -1; copy_xattrs(from, to); return 0; }   // PEANUTS: times
 +    if (mkdir(to, st.st_mode & 07777)) return -1;
 +    DIR *d = opendir(from); if (!d) return -1;
 +    int r = 0;
 +    for (struct dirent *e; !r && (e = readdir(d));) {
 +        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-+        char a[4096], b[4096];
-+        if (snprintf(a, sizeof a, "%s/%s", from, e->d_name) >= (int)sizeof a || snprintf(b, sizeof b, "%s/%s", to, e->d_name) >= (int)sizeof b) { errno = ENAMETOOLONG; r = -1; break; }
-+        r = plat_clone_tree(a, b);
++        char a[4096], b[4096], c[4096];
++        if (snprintf(a, sizeof a, "%s/%s", from, e->d_name) >= (int)sizeof a || snprintf(b, sizeof b, "%s/%s", to, e->d_name) >= (int)sizeof b
++            || (base && snprintf(c, sizeof c, "%s/%s", base, e->d_name) >= (int)sizeof c)) { errno = ENAMETOOLONG; r = -1; break; }
++        r = clone_tree(a, base ? c : NULL, b);
 +    }
 +    int e = errno; closedir(d); copy_xattrs(from, to);
 +    struct timespec t[2] = {st.st_atim, st.st_mtim}; utimensat(AT_FDCWD, to, t, AT_SYMLINK_NOFOLLOW);
 +    errno = e; return r;
 +}
++int plat_clone_tree(const char *from, const char *to) { return clone_tree(from, NULL, to); }
 +// PEANUTS begin: b's folder attributes (its guest name) made a's: those a lacks removed, a's copied
 +static void swap_dir_meta(const char *a, const char *b) {
 +    char na[1024], nb[1024]; ssize_t n = llistxattr(a, na, sizeof na), m = llistxattr(b, nb, sizeof nb);
@@ -5508,9 +5583,33 @@ index 00000000..ccaad5ed
 +        *s = c;
 +    }
 +}
-+static int clone_changed(const char *from, const char *base, const char *to, const char *rel, keep_buf *k) {
++// one folder's names in the old copy, exactly as they are, for a volume that folds case (shared storage, an SD card): there lstat finds "save.dat"
++// for "SAVE.DAT", so whether the old copy has a name is asked of its folder's listing, not of lstat
++typedef struct { char **v; size_t n; } name_list;
++static int name_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
++static void names_free(name_list *s) { for (size_t i = 0; i < s->n; i++) free(s->v[i]); free(s->v); s->v = NULL; s->n = 0; }
++static int names_load(const char *dir, name_list *s) {   // a folder the old copy lacks: no names
++    s->v = NULL; s->n = 0;
++    DIR *d = opendir(dir); if (!d) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
++    size_t cap = 0; int r = 0;
++    for (struct dirent *e; (e = readdir(d));) {
++        if (s->n == cap) { size_t c = cap ? cap * 2 : 64; char **q = realloc(s->v, c * sizeof *q); if (!q) { r = -1; break; } s->v = q; cap = c; }
++        if (!(s->v[s->n] = strdup(e->d_name))) { r = -1; break; }
++        s->n++;
++    }
++    int e = errno; closedir(d);
++    if (r) { names_free(s); errno = e; return -1; }
++    qsort(s->v, s->n, sizeof *s->v, name_cmp); return 0;
++}
++static int names_has(const name_list *s, const char *n) { return s->n && bsearch(&n, s->v, s->n, sizeof *s->v, name_cmp) != NULL; }
++
++// clash (a volume that folds case, else NULL): set, with -1, when a name of .work matches an old copy's name only by case; the caller then makes a full copy
++// (plat_android.c's, 0.2.99: a full copy of every save at every commit was what a card in exFAT got here)
++static int clone_changed(const char *from, const char *base, const char *to, const char *rel, keep_buf *k, int *clash) {
 +    char df[4200]; snprintf(df, sizeof df, "%s%s%s", from, *rel ? "/" : "", rel);
-+    DIR *d = opendir(df); if (!d) return -1;
++    name_list bn = {0};
++    if (clash) { char db[4200]; snprintf(db, sizeof db, "%s%s%s", base, *rel ? "/" : "", rel); if (names_load(db, &bn)) return -1; }
++    DIR *d = opendir(df); if (!d) { names_free(&bn); return -1; }
 +    int r = 0;
 +    for (struct dirent *e; !r && (e = readdir(d));) {
 +        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -5518,10 +5617,11 @@ index 00000000..ccaad5ed
 +        if (snprintf(rr, sizeof rr, "%s%s%s", rel, *rel ? "/" : "", e->d_name) >= (int)sizeof rr) { errno = ENAMETOOLONG; r = -1; break; }
 +        snprintf(pf, sizeof pf, "%s/%s", from, rr); snprintf(pb, sizeof pb, "%s/%s", base, rr); snprintf(pt, sizeof pt, "%s/%s", to, rr);
 +        if (lstat(pf, &st)) { r = -1; break; }
++        if (clash && !names_has(&bn, e->d_name) && !lstat(pb, &sb)) { *clash = 1; errno = EEXIST; r = -1; break; }   // the old copy has it only in another case
 +        if (S_ISDIR(st.st_mode)) {
 +            if (keep_add(k, rr, 1)) { r = -1; break; }
 +            if ((lstat(pb, &sb) || !S_ISDIR(sb.st_mode) || (st.st_mode & 07777) != (sb.st_mode & 07777) || !xattrs_same(pf, pb)) && mkdirs_like(from, to, rr)) { r = -1; break; }   // a folder whose mode or guest name changed goes too: stage 2 gives the save's folder those
-+            r = clone_changed(from, base, to, rr, k);
++            r = clone_changed(from, base, to, rr, k, clash);
 +        } else {
 +            if (keep_add(k, rr, 0)) { r = -1; break; }
 +            if (file_same(pf, &st, pb)) continue;
@@ -5529,7 +5629,7 @@ index 00000000..ccaad5ed
 +            r = copy_entry(pf, &st, pt);
 +        }
 +    }
-+    int er = errno; closedir(d); errno = er; return r;
++    int er = errno; closedir(d); names_free(&bn); errno = er; return r;
 +}
 +// Whether the folder's volume folds case (shared storage, SD cards, picked folders): create .DmCase, look it up as .dmcase. Such a volume gets a full copy, since the delta
 +// compares names exactly (lstat of the old copy's path) but a case-folding volume finds "save.dat" for "SAVE.DAT", so the entry would be kept in .dm-keep and deleted by stage 1
@@ -5545,9 +5645,17 @@ index 00000000..ccaad5ed
 +    snprintf(m, sizeof m, "%s/.dm-keep", from);
 +    if (lstat(base, &sb) || !S_ISDIR(sb.st_mode) || !lstat(m, &st)) return plat_clone_tree(from, to);
 +    if (lstat(from, &st) || mkdir(to, st.st_mode & 07777)) return -1;
-+    if (fs_case_insensitive(to)) { if (rmdir(to)) return -1; return plat_clone_tree(from, to); }   // PEANUTS: a name differing only in case would match the old copy's file, be kept, and stage 1 would delete it
++    // a volume that folds case (a card in exFAT) takes the delta copy too, its names checked against the old copy's listings (plat_android.c): a full copy there wrote every
++    // file of the save at each commit (Tears of the Kingdom's 636 files). Only a name that matches an old one only by case gets the full copy
++    int fold = fs_case_insensitive(to), clash = 0;
 +    keep_buf k = {0};
-+    int r = clone_changed(from, base, to, "", &k);
++    int r = clone_changed(from, base, to, "", &k, fold ? &clash : NULL);
++    if (r && clash) {
++        free(k.p);
++        LOG("save commit: %s has a name that differs from the save's only in case: a full copy", from);
++        if (swap_rm_tree(to)) return -1;
++        return clone_tree(from, base, to);
++    }
 +    if (!r) {
 +        snprintf(m, sizeof m, "%s/.dm-keep", to);
 +        int fd = open(m, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);

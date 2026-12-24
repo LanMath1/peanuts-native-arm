@@ -308,7 +308,7 @@ static SDL_Texture *img_get(const char *path, int *w, int *h) {
 
 // ------------------------------------------------------------------ covers
 static char cover_dir[1100];
-static char cover_tried[256][17]; static int ncover_tried;
+static char cover_tried[MAXG * 4][17]; static int ncover_tried;
 static const char *nximport_bin(void) {
     static char p[1300]; snprintf(p, sizeof p, "%s/.build/nximport/nximport_cli", g_repo);
     return is_exec(p) ? p : NULL;
@@ -328,7 +328,7 @@ static const char *cover_of(const char *tid, const char *folder) {
     snprintf(p, sizeof p, "%s/%s.png", cover_dir, base);
     if (is_file(p)) return p;
     for (int i = 0; i < ncover_tried; i++) if (!strcmp(cover_tried[i], base)) return NULL;
-    if (ncover_tried < 256) snprintf(cover_tried[ncover_tried++], 17, "%s", base);
+    if (ncover_tried < MAXG * 4) snprintf(cover_tried[ncover_tried++], 17, "%s", base);
     const char *x = nximport_bin(), *dump = dump_of(base);
     if (!x || !dump[0] || !is_file(keys_path)) return NULL;
     mkdir_p(cover_dir);
@@ -410,6 +410,7 @@ static void do_quit(void) {
     sdl.Quit(); exit(0);
 }
 static void ask_quit(void) {
+    if (job_on(NULL)) { ask(L("Um jogo ou um save está sendo copiado agora. Sair mesmo assim? A cópia pode ficar pela metade.", "A game or a save is being copied now. Quit anyway? The copy may be left half done."), do_quit); return; }
     if (bld.active) ask(L("Sair do Peanuts Native? A instalação em andamento será cancelada.", "Quit Peanuts Native? The installation in progress will be cancelled."), do_quit);
     else ask(L("Sair do Peanuts Native?", "Quit Peanuts Native?"), do_quit);
 }
@@ -440,7 +441,7 @@ static void status_of(const game_t *g, char *s, size_t n, SDL_Color *c) {
 
 // ---------- play time: run.sh (launcher 7) adds a line per run to the game folder's playtime.tsv: start, seconds, exit code
 typedef struct { char dir[1100]; time_t mt; long total, last, last_len; int runs; } playt_t;
-static playt_t playts[96]; static int nplayts;
+static playt_t playts[MAXG]; static int nplayts;
 static const playt_t *play_time(const char *dir) {
     static playt_t none, fake;
     if (getenv("NXB_SHOTPLAY")) {   // --shot only: made-up play time, from the folder name's length
@@ -715,7 +716,7 @@ static void lib_backdrop(const game_t *g) {
     }
     vgrad(0, 0, DW, DH, alpha(U_BG, 150), alpha(U_BG, 250));
 }
-static void gsum_reset(void); static int steam_has(const game_t *g); static int steam_add(const game_t *g, char *err, size_t en);   // steam.c, further down
+static void gsum_reset(void); static int steam_has(const game_t *g); static int steam_add(const game_t *g, char *err, size_t en); static int steam_remove_under(const char *dir, char *err, size_t en);   // steam.c, further down
 static int steam_todo(int *have) {
     int n = 0; *have = 0;
     for (int i = 0; i < ngames; i++) {
@@ -998,8 +999,9 @@ static void un_do(int backup) {
     game_t *g = &games[un_gi]; if (!g->dir[0]) return;
     char nm[256], s2[400]; pretty_name(g->name, nm, sizeof nm);
     if (backup && !un_backup(g)) { say_err(L("A cópia do save falhou: o jogo não foi desinstalado", "The save copy failed: the game was not uninstalled")); return; }
+    int sc = 0; char se[300]; if (steam_has(g)) sc = steam_remove_under(g->dir, se, sizeof se) > 0;   // its shortcut in Steam would start nothing
     rm_rf(g->dir);
-    snprintf(s2, sizeof s2, "%s %s%s", nm, L("desinstalado", "uninstalled"), backup ? L(" · save guardado em Saves", " · save kept in Saves") : "");
+    snprintf(s2, sizeof s2, "%s %s%s%s", nm, L("desinstalado", "uninstalled"), backup ? L(" · save guardado em Saves", " · save kept in Saves") : "", sc ? L(" · atalho da Steam removido", " · Steam shortcut removed") : "");
     say_ok(s2);
     un_gi = -1; cur_game = -1; un_bytes_ng = -1;
     scan_library(); detect_games(); st_again = 1;
@@ -1011,6 +1013,7 @@ static void un_ask(int gi) {
     if (gi < 0 || gi >= ngames) return;
     game_t *g = &games[gi];
     if (bld.active && qapp[0] && !strncmp(g->tid, qapp, 13)) { say_warn(L("Este jogo está sendo instalado agora", "This game is installing now")); return; }
+    if (job_on(g->dir)) { say_warn(L("Espere a tarefa atual terminar", "Wait for the current task to finish")); return; }
     un_gi = gi;
     char nm[256], q[300]; pretty_name(g->name, nm, sizeof nm);
     if (is_dir(g->save) && dir_bytes(g->save, 0) > 0) {
@@ -1397,12 +1400,12 @@ static void inst_handle(void) {
 }
 
 // ------------------------------------------------------------------ per-game files: settings.ini (the host) and game.env (the options)
-typedef struct { char k[64], v[1024]; } kv_t;   // v: a list of mod folders is the longest
+typedef struct { char k[64], v[4096]; } kv_t;   // v: a list of mod folders is the longest (the in-game menu's kv_t too)
 // a value with an apostrophe is written as '...'\''...' (the shell's way inside single quotes) and read back here; the in-game menu does the same
 static void kv_unquote(char *v) { for (char *r = v, *w = v; ; ) { if (!strncmp(r, "'\\''", 4)) { *w++ = '\''; r += 4; continue; } if (!(*w++ = *r++)) break; } }
 static int kv_load(const char *path, kv_t *kv, int max) {
     FILE *f = fopen(path, "r"); if (!f) return 0;
-    char line[1200]; int n = 0;
+    static char line[4400]; int n = 0;
     while (n < max && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!line[0] || line[0] == '#') continue;
@@ -1429,7 +1432,7 @@ static void kv_save(const char *path, kv_t *kv, int n, int quote, const char *he
         for (const char *c = kv[i].v; *c; c++) { if (*c == '\'') fputs("'\\''", f); else fputc(*c, f); }
         fputs("'\n", f);
     }
-    fclose(f); rename(tmp, path);
+    int bad = ferror(f); if (fclose(f) || bad || rename(tmp, path)) { unlink(tmp); fprintf(stderr, "nxb: could not write %s\n", path); }   // a full disk: the file as it was
 }
 
 // The game page's options. "" = the default (unset). The host's own (settings.ini) first, then the Android app's per-game Game settings
@@ -1704,7 +1707,10 @@ static int opt_index(const opt_t *o) {   // the current choice
 #include "defaults.c"
 
 // ------------------------------------------------------------------ jobs: copy / move a game folder, back up / restore saves
-static struct { pid_t pid; int kind; char src[1100], dst[1200], label[200]; long long total; uint32_t t0; } job;   // kind 1 copy, 2 move, 3 backup, 4 restore, 5 a mods step (src: the game, dst: its log)
+static struct { pid_t pid; int kind; char src[1100], dst[1200], label[200]; long long total; uint32_t t0; } job;   // kind 1 copy, 2 move, 3 backup, 4 restore (src: the game), 5 a mods step (src: the game, dst: its log)
+static const char *job_log(void) { static char p[1200]; snprintf(p, sizeof p, "%s/job.log", g_app); return p; }   // what the copy / the restore said (why it failed)
+// a task that moves, copies or restores this game now (NULL: any game): it is not played, installed over nor removed meanwhile
+static int job_on(const char *dir) { return job.pid > 0 && (job.kind == 1 || job.kind == 2 || job.kind == 4) && (!dir || !strcmp(job.src, dir)); }
 static void mods_refresh(const char *dir);   // the Mods screen's env lines again after a mods step (below)
 static int job_start(int kind, const char *label, const char *src, const char *dst, char *const argv[]) {
     if (job.pid > 0) { say_warn(L("Espere a tarefa atual terminar", "Wait for the current task to finish")); return 0; }
@@ -1713,7 +1719,7 @@ static int job_start(int kind, const char *label, const char *src, const char *d
     job.total = kind <= 2 ? dir_bytes(src, 0) : 0; job.t0 = sdl.GetTicks();
     pid_t p = fork();
     if (p == 0) {
-        int nul = kind == 5 ? open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644) : open("/dev/null", O_WRONLY);
+        int nul = kind == 5 ? open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644) : open(job_log(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
         if (kind == 5) { build_low_priority(); build_env(); setenv("PEANUTS_ROOT", g_app, 1); }   // as an install: low priority, the tools' environment
         execvp(argv[0], argv); _exit(127);
@@ -1730,7 +1736,15 @@ static void job_pump(void) {
     if (ok && job.kind == 2) rm_rf(job.src);   // a move between file systems: the copy is complete, the original goes
     char s[300];
     snprintf(s, sizeof s, "%s: %s", job.label, ok ? L("concluído", "done") : L("falhou", "failed"));
-    if (ok) say(s); else if (job.kind == 5) { char e[1500]; snprintf(e, sizeof e, "%s (%s)", s, job.dst); say_err(e); } else say(s);
+    if (!ok && job.kind == 3) unlink(job.dst);   // half a copy of a save is not listed as one
+    if (ok) say(s); else if (job.kind == 5) { char e[1500]; snprintf(e, sizeof e, "%s (%s)", s, job.dst); say_err(e); }
+    else {
+        char e[700], ln[300] = "", why[300] = ""; FILE *f = fopen(job_log(), "r"); if (f) { while (fgets(ln, sizeof ln, f)) if (ln[0] != '\n') { ln[strcspn(ln, "\r\n")] = 0; snprintf(why, sizeof why, "%s", ln); } fclose(f); }
+        if (job.kind == 4) snprintf(e, sizeof e, "%s", L("Essa cópia não abriu: o save de agora continua no lugar", "That copy did not open: the save of now stays in place"));
+        else if (strstr(why, "No space left")) snprintf(e, sizeof e, "%s: %s", job.label, L("faltou espaço livre no destino", "the destination is full"));
+        else snprintf(e, sizeof e, "%s%s%s%s", s, why[0] ? " (" : "", why, why[0] ? ")" : "");
+        fprintf(stderr, "nxb: %s: %s\n", job.label, why); say_err(e);
+    }
     if (job.kind == 5) mods_refresh(job.src);
     scan_library(); detect_games(); cache_clear();
 }
@@ -1939,13 +1953,13 @@ static void gameset_handle(void) {
     if (dir) { opt_cycle(o, dir); gs_keep(o); }
 }
 // ---------- saves
-static char bk_dir[1300]; static char bk_name[64][80]; static int nbk;
+static char bk_dir[1300]; static char bk_name[256][80]; static int nbk;
 static void saves_scan(const game_t *g) {
     char tid[17]; snprintf(tid, sizeof tid, "%.16s", g->tid);
     snprintf(bk_dir, sizeof bk_dir, "%s/peanuts-saves/%s", g_home, tid);
     nbk = 0; DIR *d = opendir(bk_dir); if (!d) return;
     struct dirent *e;
-    while ((e = readdir(d)) && nbk < 64) { size_t l = strlen(e->d_name); if (l > 7 && !strcmp(e->d_name + l - 7, ".tar.gz")) snprintf(bk_name[nbk++], 80, "%s", e->d_name); }
+    while ((e = readdir(d)) && nbk < 256) { size_t l = strlen(e->d_name); if (l > 7 && !strcmp(e->d_name + l - 7, ".tar.gz")) snprintf(bk_name[nbk++], 80, "%s", e->d_name); }
     closedir(d);
     for (int i = 0; i < nbk; i++) for (int j = i + 1; j < nbk; j++) if (strcmp(bk_name[i], bk_name[j]) < 0) { char t[80]; memcpy(t, bk_name[i], 80); memcpy(bk_name[i], bk_name[j], 80); memcpy(bk_name[j], t, 80); }
 }
@@ -1976,9 +1990,11 @@ static char restore_pick[80];
 static void save_restore(void) {
     game_t *g = gpage(); if (!g) return;
     char in[1500]; snprintf(in, sizeof in, "%s/%s", bk_dir, restore_pick);
-    char old[1300]; snprintf(old, sizeof old, "%s.before-restore", g->save); rm_rf(old); rename(g->save, old);   // the current save stays beside it until the restore is done
-    char *argv[] = {"tar", "-xzf", in, "-C", g->dir, NULL};
-    job_start(4, L("Restaurar save", "Restore save"), in, g->save, argv);
+    // the copy is unpacked beside the save first; only a whole one takes its place, and the save of now goes to save.before-restore then
+    char *argv[] = {"sh", "-c", "D=$1; T=\"$D/.save-restore\"; rm -rf \"$T\"; mkdir \"$T\" || exit 1\n"
+        "if tar -xzf \"$2\" -C \"$T\" && [ -d \"$T/save\" ]; then rm -rf \"$D/save.before-restore\"; { [ ! -e \"$D/save\" ] || mv \"$D/save\" \"$D/save.before-restore\"; } && mv \"$T/save\" \"$D/save\"; R=$?; else R=1; fi\n"
+        "rm -rf \"$T\"; exit $R", "restore", g->dir, in, NULL};
+    job_start(4, L("Restaurar save", "Restore save"), g->dir, g->save, argv);
 }
 // ---------- copy / move destination
 static char du_path[6][1024], du_label[6][200]; static int ndu;
@@ -1991,6 +2007,7 @@ static void du_build(void) {
         while (ndu < 5 && fgets(line, sizeof line, f)) {
             char dev[300], mnt[1000], type[80], opts[400];
             if (sscanf(line, "%299s %999s %79s %399s", dev, mnt, type, opts) != 4) continue;
+            mnt_unescape(mnt);
             if (strncmp(mnt, "/run/media/", 11) && strncmp(mnt, "/media/", 7) && strncmp(mnt, "/mnt/", 5)) continue;
             if (!strcmp(opts, "ro") || !strncmp(opts, "ro,", 3)) continue;
             snprintf(du_path[ndu], 1024, "%s/peanuts-games", mnt); snprintf(du_label[ndu++], 200, "%s", L("Cartão SD", "SD card"));
@@ -2001,16 +2018,24 @@ static void du_build(void) {
 }
 static void copy_to(const char *parent) {
     game_t *g = gpage(); if (!g || !g->dir[0]) return;
+    if (dest_for == 2 && (bld.active || qactive)) { say_warn(L("Espere a instalação atual terminar", "Wait for the current install to finish")); return; }
     const char *bn = strrchr(g->dir, '/'); bn = bn ? bn + 1 : g->dir;
     char dst[1300]; snprintf(dst, sizeof dst, "%s/%s", parent, bn);
     if (!strcmp(dst, g->dir)) { say_warn(L("O jogo já está aí", "The game is already there")); return; }
     if (is_dir(dst)) { say_err(L("Já existe um jogo com esse nome no destino", "A game with that name is already there")); return; }
     mkdir_p(parent);
     if (dest_for == 2 && !rename(g->dir, dst)) { say_ok(L("Jogo movido", "Game moved")); scan_library(); go(SCR_LIB); return; }   // the same file system: instant
-    char *argv[] = {"cp", "-a", g->dir, (char *)parent, NULL};
+    struct statvfs fs; long long need = dir_bytes(g->dir, 0);
+    if (!statvfs(parent, &fs) && (long long)fs.f_bavail * (long long)fs.f_frsize < need + (64ll << 20)) {
+        char a[40], b[40], s[300]; size_text(need, a, sizeof a); size_text((long long)fs.f_bavail * (long long)fs.f_frsize, b, sizeof b);
+        snprintf(s, sizeof s, L("Não cabe: o jogo tem %s e o destino tem %s livres", "It does not fit: the game is %s and the destination has %s free"), a, b); say_err(s); return;
+    }
+    // under a hidden name until it is whole: a copy cut short (a card pulled out, the power) never looks like a game, and a failed one is cleaned up
+    char tmp[1400]; snprintf(tmp, sizeof tmp, "%s/.copying-%s", parent, bn);
+    char *argv[] = {"sh", "-c", "rm -rf \"$2\"; cp -a \"$1\" \"$2\" && mv \"$2\" \"$3\" && exit 0; rm -rf \"$2\"; exit 1", "copy", g->dir, tmp, dst, NULL};
     char lab[300]; char pn[256]; pretty_name(g->name, pn, sizeof pn);
     snprintf(lab, sizeof lab, "%s %s", dest_for == 2 ? L("Movendo", "Moving") : L("Copiando", "Copying"), pn);
-    if (job_start(dest_for, lab, g->dir, dst, argv)) go(SCR_GAME);
+    if (job_start(dest_for, lab, g->dir, tmp, argv)) go(SCR_GAME);
 }
 void ui_copy_pick_done(const char *path) { copy_to(path); }
 // ------------------------------------------------------------------ settings
@@ -2632,10 +2657,10 @@ static void set_row(int i, const char **plab, const char **pval, char *v, size_t
             snprintf(v, vn, m ? L("%d para adicionar", "%d to add") : L("Todos já estão lá", "All there already"), m); val = v; vc = m ? U_ACC : U_OK; break; }
         case S_AUTOSAVE: lab = L("Cópia automática do save", "Automatic save copy"); val = auto_saves ? L("Sim", "On") : L("Não", "Off"); if (auto_saves) vc = U_OK; break;
         case S_SPACE: lab = L("Espaço usado", "Space used"); space_text(v, vn); val = v; break;
-        case S_GAMES: lab = L("Pasta dos jogos", "Games folder"); val = games_dir; break;
-        case S_ADDONS: lab = L("Updates e DLCs", "Updates and DLC"); val = addons_dir[0] ? addons_dir : L("A mesma dos jogos", "The games folder"); break;
+        case S_GAMES: lab = L("Pasta dos jogos", "Games folder"); val = cfg_path(0, games_dir); break;
+        case S_ADDONS: lab = L("Updates e DLCs", "Updates and DLC"); val = cfg_path(2, addons_dir)[0] ? cfg_path(2, addons_dir) : L("A mesma dos jogos", "The games folder"); break;
         case S_KEYS: lab = "prod.keys"; val = keys_path; if (!is_file(keys_path)) vc = U_BAD; break;
-        case S_DEST: lab = L("Onde instalar os jogos", "Where games are installed"); val = builds_dir; break;
+        case S_DEST: lab = L("Onde instalar os jogos", "Where games are installed"); val = cfg_path(1, builds_dir); break;
         case S_UPDATE: lab = L("Atualizações do app", "App updates"); upd_value(v, vn, &vc); val = v; break;
         case S_TOOLS: lab = L("Ferramentas de build", "Build tools"); val = tools_ok() ? "OK" : L("Faltam", "Missing"); vc = tools_ok() ? U_OK : U_BAD; break;
         case S_LOG: lab = L("Log da última instalação", "Last installation log"); val = bld.err[0] ? L("com erro", "with an error") : ""; if (bld.err[0]) vc = U_BAD; break;
@@ -3102,10 +3127,10 @@ static void wizard_handle(void) {
     switch (wiz_step) {
         case 0: ui_lang = wiz_sel; save_config(); break;
         case 1: if (wiz_sel == 1) { pick_start(PICK_GAMES); return; } break;
-        case 2: if (wiz_sel == 0) { addons_dir[0] = 0; save_config(); detect_games(); } else { pick_start(PICK_ADDONS); return; } break;
+        case 2: if (wiz_sel == 0) { cfg_lost[2].want[0] = 0; addons_dir[0] = 0; save_config(); detect_games(); } else { pick_start(PICK_ADDONS); return; } break;
         case 3: if (wiz_sel == 1 || !is_file(keys_path)) { pick_start(PICK_SKEYS); return; } break;
         case 4: if (!du_path[wiz_sel][0]) { pick_start(PICK_BUILDS); ndu = 0; wiz_step++; wiz_sel = 0; return; }
-                { char old[1024]; snprintf(old, sizeof old, "%s", builds_dir); snprintf(builds_dir, sizeof builds_dir, "%s", du_path[wiz_sel]); mkdir_p(builds_dir); migrate_saves(old, builds_dir); save_config(); scan_library(); detect_games(); ndu = 0; } break;
+                { char old[1024]; snprintf(old, sizeof old, "%s", builds_dir); cfg_lost[1].want[0] = 0; snprintf(builds_dir, sizeof builds_dir, "%s", du_path[wiz_sel]); mkdir_p(builds_dir); migrate_saves(old, builds_dir); save_config(); scan_library(); detect_games(); ndu = 0; } break;
         case 5:
             if (wiz_sel == 3) { pm_parse(ctl_padmap, pm_cur); pm_open(PMP_SEQ); return; }   // no controller: pm_open says so and stays
             if (wiz_sel == 1 || wiz_sel == 2) { memcpy(pm_cur, PM_PRESET[wiz_sel == 1 ? PRE_XBOX : PRE_NIN], sizeof pm_cur); pm_store(pm_cur); }   // the new default
@@ -3314,9 +3339,10 @@ enum { RW_ACT, RW_INFO, RW_HEAD, RW_SWITCH };
 enum { AC_NONE, AC_PLAY, AC_GO, AC_GS, AC_COPYNOW, AC_RESTORE, AC_STEAM, AC_STEAM_ART, AC_COPY, AC_MOVE, AC_REMOVE, AC_REBUILD, AC_WHERE, AC_DLC,
        AC_CH_MASTER, AC_CH_TOGGLE, AC_CH_IMPORT, AC_CH_DELFILE, AC_MOD_TOGGLE, AC_MOD_IMPORT, AC_MOD_PURGE, AC_MOD_BUILD, AC_MOD_SHADERS, AC_MOD_PORT };
 typedef struct { int type, act, arg; char lab[160], val[300]; SDL_Color vc; const char *help; } arow_t;
-static arow_t arow[80]; static int narow;
+enum { AROWS = 900 };   // a game with hundreds of cheats and mods shows them all
+static arow_t arow[AROWS]; static int narow;
 static arow_t *row_add(int type, int act, const char *lab, const char *val, SDL_Color vc, const char *help) {
-    if (narow >= 80) return &arow[79];
+    if (narow >= AROWS) return &arow[AROWS - 1];
     arow_t *r = &arow[narow++]; memset(r, 0, sizeof *r);
     r->type = type; r->act = act; snprintf(r->lab, sizeof r->lab, "%s", lab ? lab : ""); snprintf(r->val, sizeof r->val, "%s", val ? val : ""); r->vc = vc; r->help = help ? help : "";
     return r;
@@ -3345,7 +3371,8 @@ static const char *mc_build_of(const game_t *g) {
     return mc_build;
 }
 typedef struct { char name[120], key[132], section[80]; int master, label, on; } chent_t;
-static chent_t chent[160]; static int nchent; static char ch_files[16][200]; static int nch_files;
+enum { NCHENT = 600, NMODS = 256 };
+static chent_t chent[NCHENT]; static int nchent; static char ch_files[16][200]; static int nch_files;
 static void cheats_load(const game_t *g) {
     nchent = 0; nch_files = 0;
     const char *b = mc_build_of(g); if (!b[0]) return;
@@ -3364,7 +3391,7 @@ static void cheats_load(const game_t *g) {
                 const char *nm = s0 + 1;
                 if (!strncmp(nm, "--SectionStart:", 15)) { snprintf(sec, sizeof sec, "%.*s", (int)strcspn(nm + 15, "-"), nm + 15); cur = NULL; code = 1; continue; }
                 if (!strncmp(nm, "--SectionEnd:", 13)) { sec[0] = 0; cur = NULL; code = 1; continue; }
-                if (nchent >= 160) { cur = NULL; continue; }
+                if (nchent >= NCHENT) { cur = NULL; continue; }
                 cur = &chent[nchent++]; memset(cur, 0, sizeof *cur);
                 snprintf(cur->name, sizeof cur->name, "%s", nm); snprintf(cur->section, sizeof cur->section, "%s", sec); cur->master = close == '}'; code = 0;
                 continue;
@@ -3441,13 +3468,13 @@ static const char *mod_chain(void) {
     }
     return c;
 }
-static mod_t mods[48]; static int nmods;
+static mod_t mods[NMODS]; static int nmods;
 static void mods_load(const game_t *g) {
     nmods = 0;
     char md[1300]; snprintf(md, sizeof md, "%s/mods", g->dir);
     DIR *d = opendir(md); if (!d) return;
     struct dirent *e; char tid[17]; snprintf(tid, sizeof tid, "%.16s", g->tid);
-    while ((e = readdir(d)) && nmods < 48) {
+    while ((e = readdir(d)) && nmods < NMODS) {
         if (e->d_name[0] == '.' || strchr(e->d_name, ':')) continue;
         char p[1600]; snprintf(p, sizeof p, "%s/%s", md, e->d_name);
         if (!is_dir(p)) continue;
@@ -3490,7 +3517,7 @@ static void mods_load(const game_t *g) {
     }
     closedir(d);
     // the order: enabled.txt first (on), then the rest A to Z (off)
-    mod_t tmp[48]; int nt = 0;
+    static mod_t tmp[NMODS]; int nt = 0;
     snprintf(md, sizeof md, "%s/mods/enabled.txt", g->dir);
     FILE *f = fopen(md, "r");
     if (f) { char ln[300]; while (fgets(ln, sizeof ln, f)) { ln[strcspn(ln, "\r\n")] = 0; for (int i = 0; i < nmods; i++) if (!mods[i].on && !strcmp(mods[i].name, ln)) { mods[i].on = 1; tmp[nt++] = mods[i]; } } fclose(f); }
@@ -3525,25 +3552,30 @@ static void mods_job(const game_t *g, const char *cmd, const char *label) {
     char *argv[] = {g_python, sc, (char *)cmd, dir, NULL};
     job_start(5, label, dir, lg, argv);
 }
+// one more folder in a ':' list, whole or not at all: 1 when it went in. The host takes 4095 bytes with each path made whole (run.sh puts the game's folder, abs bytes, before it)
+static int mods_join(char *out, size_t cap, size_t *n, size_t *k, size_t abs, const char *path) {
+    size_t l = strlen(path) + (*n ? 1 : 0);
+    if (*n + l >= cap || *n + l + (*k + 1) * abs > 4090) return 0;
+    *n += (size_t)snprintf(out + *n, cap - *n, "%s%s", *n ? ":" : "", path); (*k)++; return 1;
+}
 static void mods_save(const game_t *g) {
-    char p[1300]; snprintf(p, sizeof p, "%s/mods/enabled.txt", g->dir);
-    FILE *f = fopen(p, "w");
-    char ov[4000] = ""; size_t n = 0;
-    for (int i = 0; i < nmods; i++) if (mods[i].on) {
-        if (f) fprintf(f, "%s\n", mods[i].name);
-        if (mods[i].romfs[0]) n += (size_t)snprintf(ov + n, n < sizeof ov ? sizeof ov - n : 0, "%s%s", n ? ":" : "", mods[i].romfs);
-    }
-    if (f) fclose(f);
+    char p[1300], pt[1320]; snprintf(p, sizeof p, "%s/mods/enabled.txt", g->dir); snprintf(pt, sizeof pt, "%s.tmp", p);
+    FILE *f = fopen(pt, "w");
+    for (int i = 0; f && i < nmods; i++) if (mods[i].on) fprintf(f, "%s\n", mods[i].name);
+    if (f) { int bad = ferror(f); if (fclose(f) || bad || rename(pt, p)) unlink(pt); }
+    int left = 0;
+    char ov[4000] = ""; size_t n = 0, abs = strlen(g->dir) + 1, k = 0;
+    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].romfs[0]) left += !mods_join(ov, sizeof ov, &n, &k, abs, mods[i].romfs);
     env_put("DM_ROMFS_OVERLAY", ov);
     // the mods' SD card files, read before the game's own card folder (DM_SDCARD, run.sh): first mod first, as the overlay (hle_fs.c MountSdCard)
-    char sd[4000] = ""; n = 0;
-    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].sd[0]) n += (size_t)snprintf(sd + n, n < sizeof sd ? sizeof sd - n : 0, "%s%s", n ? ":" : "", mods[i].sd);
+    char sd[4000] = ""; n = 0; k = 0;
+    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].sd[0]) left += !mods_join(sd, sizeof sd, &n, &k, abs, mods[i].sd);
     env_put("DM_SDCARD_OVERLAY", sd);
     // the mods' own shaders (pn_mods.py shaders), first mod first, as the overlay
-    char sl[4000] = ""; n = 0;
-    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].shd == 2)
-        n += (size_t)snprintf(sl + n, n < sizeof sl ? sizeof sl - n : 0, "%smods/%s/pn-shaders/v-%s/dmsh_vk.lib", n ? ":" : "", mods[i].name, mod_chain());
+    char sl[4000] = ""; n = 0; k = 0;
+    for (int i = 0; i < nmods; i++) if (mods[i].on && mods[i].shd == 2) { char one[700]; snprintf(one, sizeof one, "mods/%s/pn-shaders/v-%s/dmsh_vk.lib", mods[i].name, mod_chain()); left += !mods_join(sl, sizeof sl, &n, &k, 0, one); }
     env_put("DM_VK_SHLIB_MODS", sl);
+    if (left) say_warn(L("Mods demais ligados ao mesmo tempo: os últimos da lista não entram no jogo", "Too many mods on at once: the last ones of the list do not go into the game"));
     env_put("NXB_MOD_PACK", mod_pack_state(g) == 1 ? "1" : NULL);   // the build with the mods' code, when it is of the mods that are on now
 }
 // The Mods screen's lines of a game folder again (a mods step ended: its library or its build is there now)
@@ -3571,7 +3603,7 @@ static void mc_rows(const game_t *g) {
     row_add(RW_HEAD, 0, L("Mods", "Mods"), "", U_DIM, "");
     if (!nmods) row_add(RW_INFO, 0, L("Nenhum mod ainda", "No mods yet"), "", U_DIM, "");
     int place = 0;
-    for (int i = 0; i < nmods && narow < 76; i++) {
+    for (int i = 0; i < nmods && narow < AROWS - 10; i++) {
         mod_t *m = &mods[i];
         const char *st = !m->romfs[0] && !m->code ? L("sem romfs", "no romfs") : m->on ? L("Sim", "On") : L("Não", "Off");
         char lab[260]; if (m->on) snprintf(lab, sizeof lab, "%d. %s", ++place, m->name); else snprintf(lab, sizeof lab, "%s", m->name);
@@ -3606,7 +3638,7 @@ static void mc_rows(const game_t *g) {
         row_add(RW_SWITCH, AC_CH_MASTER, L("Cheats neste jogo", "Cheats in this game"), on ? L("Sim", "On") : L("Não", "Off"), on ? U_OK : U_DIM,
                 L("Desligado, o jogo abre sem nenhum cheat. Vale no próximo início.", "Off, the game starts without any cheat. From the next start."));
         int nreal = 0; char sec[80] = "";
-        for (int i = 0; i < nchent && narow < 70; i++) {
+        for (int i = 0; i < nchent && narow < AROWS - 10; i++) {
             chent_t *c = &chent[i];
             if (c->master) continue;
             if (strcmp(sec, c->section)) { snprintf(sec, sizeof sec, "%s", c->section); if (sec[0]) row_add(RW_HEAD, 0, sec, "", U_DIM, ""); }
@@ -3759,7 +3791,7 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             row_add(RW_ACT, AC_COPYNOW, L("Fazer cópia agora", "Back up now"), "", U_TEXT, L("Guarda o save como está neste momento.", "Keeps the save as it is right now."));
             row_add(RW_HEAD, 0, L("Cópias guardadas", "Saved copies"), "", U_DIM, "");
             if (!nbk) row_add(RW_INFO, 0, L("Nenhuma ainda", "None yet"), "", U_DIM, "");   // the automatic ones: Settings › Library
-            for (int i = 0; i < nbk && narow < 76; i++) {
+            for (int i = 0; i < nbk && narow < AROWS - 10; i++) {
                 char d[120]; bk_when(bk_name[i], d, sizeof d);
                 r = row_add(RW_ACT, AC_RESTORE, d, strstr(bk_name[i], "_auto.") ? L("Automática", "Automatic") : strstr(bk_name[i], "_uninstall.") ? L("Ao desinstalar", "On uninstall") : strstr(bk_name[i], "_update.") ? L("Antes da versão nova", "Before the new version") : L("Manual", "Manual"), U_DIM, L("Traz esta cópia de volta. O save de agora fica guardado ao lado.", "Brings this copy back. The save of now is kept beside it.")); r->arg = i;
             }
@@ -3799,7 +3831,7 @@ static const char *row_action(const arow_t *r) {   // what A does on a row: the 
 }
 static int row_h(const arow_t *r, int i) { return r->type == RW_HEAD ? lh(F_SMALL) + 12 : gp_sub == GP_HOME && !i ? lh(F_TITLE) + lh(F_SMALL) + 34 : kit_rh(); }
 static void rows_draw(const game_t *g, int y, int foot) {
-    int h[80]; for (int i = 0; i < narow; i++) h[i] = row_h(&arow[i], i);
+    static int h[AROWS]; for (int i = 0; i < narow; i++) h[i] = row_h(&arow[i], i);
     int top = kit_vfirst(h, narow, gp_row, foot - y), cy = y, i = top;
     for (; i < narow && cy + h[i] <= foot; cy += h[i] + KG, i++) {
         const arow_t *r = &arow[i]; int st = i == gp_row ? (gp_pane ? 2 : 1) : 0;
@@ -4182,8 +4214,29 @@ static void ui_render(void) {
     }
     sdl.RenderPresent(ren);
 }
+// a folder of nxb.ini that was not there when the app opened (cfg_stand_in: a card mounted a little later, or put back in): taken back once it is
+static void cfg_back(void) {
+    static uint32_t at; uint32_t now = sdl.GetTicks(); if (now - at < 2000) return; at = now;
+    if (bld.active || qactive || job.pid > 0 || pick_active || confirm_on || (scr != SCR_LIB && scr != SCR_INSTALL && scr != SCR_SETTINGS)) return;
+    char *cur[3] = {games_dir, builds_dir, addons_dir}; int back = 0;
+    for (int k = 0; k < 3; k++) {
+        if (!cfg_lost[k].want[0] || strcmp(cur[k], cfg_lost[k].got)) continue;
+        char par[1024]; snprintf(par, sizeof par, "%s", cfg_lost[k].want); char *sl = strrchr(par, '/'); if (sl && sl != par) *sl = 0;
+        if (!is_dir(cfg_lost[k].want) && !(k == 1 && is_dir(par))) continue;
+        snprintf(cur[k], 1024, "%s", cfg_lost[k].want); cfg_lost[k].want[0] = 0; back |= 1 << k;
+    }
+    if (!back) return;
+    if (back & 2) mkdir_p(builds_dir);
+    scan_library(); detect_games(); st_again = 1; cache_clear(); lib_sel = 0;
+    say_ok(L("A pasta do cartão apareceu: usando ela de novo", "The card's folder is there again: using it"));
+}
+static void cfg_lost_say(void) {   // at the start, for a card: what stands in for it
+    for (int k = 0; k < 2; k++) if (cfg_lost[k].want[0] && removable_path(cfg_lost[k].want)) {
+        char s[1300]; snprintf(s, sizeof s, L("Não achei %s (cartão fora?). Quando ele voltar, uso de novo", "%s was not found (card out?). It is used again once it is back"), cfg_lost[k].want); say_warn(s); return;
+    }
+}
 static void ui_handle(void) {
-    job_pump();
+    job_pump(); cfg_back();
     if (confirm_on) { confirm_handle(); return; }
     if (notes_on) { notes_handle(); return; }
     if (fail_open && scr != SCR_LOG && !pick_active) { fail_handle(); return; }
@@ -4203,4 +4256,4 @@ static void ui_handle(void) {
         case SCR_APPLY: apply_handle(); break;
     }
 }
-static void ui_start(void) { scr = wizard_done ? (ngames ? SCR_LIB : SCR_INSTALL) : SCR_WIZARD; write_lang(); }
+static void ui_start(void) { scr = wizard_done ? (ngames ? SCR_LIB : SCR_INSTALL) : SCR_WIZARD; write_lang(); cfg_lost_say(); }

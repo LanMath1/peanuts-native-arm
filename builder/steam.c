@@ -35,21 +35,27 @@ static void bint(buf_t *b, const char *k, uint32_t v) { unsigned char t = 2; bpu
 // one level of a map from pos; returns the position after its 0x08, or 0 on a malformed file. At depth 1 (the shortcuts) each entry's
 // index, start, end and Exe are reported
 typedef struct { int index; size_t start, end; char exe[1200]; } vdf_ent;
-static size_t vdf_map(const unsigned char *p, size_t n, size_t pos, int depth, vdf_ent *ents, int *ne, int max) {
+typedef struct { vdf_ent *v; int n, cap; } vdf_list;   // as many as the file has (EmuDeck and the like write hundreds); vdf_free
+static void vdf_free(vdf_list *l) { free(l->v); memset(l, 0, sizeof *l); }
+static size_t vdf_map(const unsigned char *p, size_t n, size_t pos, int depth, vdf_list *l) {
+    if (depth > 8) return 0;
     while (pos < n) {
         unsigned char t = p[pos++];
         if (t == 0x08) return pos;
         const char *key = (const char *)p + pos; size_t kl = strnlen(key, n - pos); if (pos + kl >= n) return 0; pos += kl + 1;
         if (t == 0x00) {
             size_t s = pos - kl - 2, e;
-            int me = depth == 1 && *ne < max ? (*ne)++ : -1;
-            if (me >= 0) { ents[me].index = atoi(key); ents[me].start = s; ents[me].exe[0] = 0; }
-            if (!(e = vdf_map(p, n, pos, depth + 1, ents, ne, max))) return 0;
-            if (me >= 0) ents[me].end = e;
+            int me = -1;
+            if (depth == 1) {
+                if (l->n == l->cap) { int c = l->cap ? l->cap * 2 : 64; vdf_ent *v = realloc(l->v, (size_t)c * sizeof *v); if (!v) return 0; l->v = v; l->cap = c; }
+                me = l->n++; l->v[me].index = atoi(key); l->v[me].start = s; l->v[me].end = s; l->v[me].exe[0] = 0;
+            }
+            if (!(e = vdf_map(p, n, pos, depth + 1, l))) return 0;
+            if (me >= 0) l->v[me].end = e;
             pos = e;
         } else if (t == 0x01) {
             const char *v = (const char *)p + pos; size_t vl = strnlen(v, n - pos); if (pos + vl >= n) return 0;
-            if (depth == 2 && *ne > 0 && !strcasecmp(key, "exe")) snprintf(ents[*ne - 1].exe, sizeof ents[0].exe, "%s", v);
+            if (depth == 2 && l->n > 0 && !strcasecmp(key, "exe")) snprintf(l->v[l->n - 1].exe, sizeof l->v[0].exe, "%s", v);
             pos += vl + 1;
         } else if (t == 0x02) pos += 4;
         else if (t == 0x07) pos += 8;
@@ -68,18 +74,16 @@ static void steam_exe_of(const game_t *g, char *out, size_t n) { snprintf(out, n
 // whether Steam has the game's shortcut: the list of its shortcuts' programs is read again every three seconds, or after a change here (steam_dirty)
 static int steam_dirty;
 static int steam_has(const game_t *g) {
-    static char (*exes)[1200]; static int nexe; static uint32_t at;
+    static vdf_list l; static uint32_t at;
     if (!at || steam_dirty || sdl.GetTicks() - at > 3000) {
-        at = sdl.GetTicks() | 1; steam_dirty = 0; nexe = 0;
-        if (!exes) exes = malloc(256 * sizeof *exes);
-        char cfg[1400], path[1500]; size_t n = 0; unsigned char *p = NULL; static vdf_ent ents[256]; int ne = 0;
-        if (exes && steam_user_dir(cfg, sizeof cfg)) { snprintf(path, sizeof path, "%s/shortcuts.vdf", cfg); p = read_all(path, &n); }
-        if (p && n > 11 && p[0] == 0 && !memcmp(p + 1, "shortcuts", 10) && vdf_map(p, n, 11, 1, ents, &ne, 256))
-            for (int i = 0; i < ne; i++) snprintf(exes[nexe++], sizeof *exes, "%s", ents[i].exe);
+        at = sdl.GetTicks() | 1; steam_dirty = 0; l.n = 0;
+        char cfg[1400], path[1500]; size_t n = 0; unsigned char *p = NULL;
+        if (steam_user_dir(cfg, sizeof cfg)) { snprintf(path, sizeof path, "%s/shortcuts.vdf", cfg); p = read_all(path, &n); }
+        if (!(p && n > 11 && p[0] == 0 && !memcmp(p + 1, "shortcuts", 10) && vdf_map(p, n, 11, 1, &l))) l.n = 0;
         free(p);
     }
     char exe[1300]; steam_exe_of(g, exe, sizeof exe);
-    for (int i = 0; i < nexe; i++) if (!strncmp(exes[i], exe, sizeof *exes - 1)) return 1;
+    for (int i = 0; i < l.n; i++) if (!strncmp(l.v[i].exe, exe, sizeof l.v[i].exe - 1)) return 1;
     return 0;
 }
 // art: the cover over a darkened, enlarged copy of itself, W x H, written as PNG
@@ -101,13 +105,14 @@ static int art_compose(const char *cover, int W, int H, int icon_pct, const char
     free(dst); stbi_image_free(src); return ok;
 }
 // the shortcuts.vdf of the newest Steam user, read and checked: p NULL with ok when the file does not exist yet
-static int vdf_load(char *path, size_t pn, unsigned char **p, size_t *n, vdf_ent *ents, int *ne, char *err, size_t en) {
+static int vdf_load(char *path, size_t pn, unsigned char **p, size_t *n, vdf_list *l, char *err, size_t en) {
+    memset(l, 0, sizeof *l);
     char cfg[1400];
     if (!steam_user_dir(cfg, sizeof cfg)) { snprintf(err, en, "%s", L("Steam não encontrada neste aparelho", "Steam was not found on this device")); return 0; }
     snprintf(path, pn, "%s/shortcuts.vdf", cfg);
-    *p = read_all(path, n); *ne = 0;
-    if (*p && !(*n > 11 && (*p)[0] == 0 && !memcmp(*p + 1, "shortcuts", 10) && vdf_map(*p, *n, 11, 1, ents, ne, 256))) {
-        free(*p); *p = NULL; snprintf(err, en, "%s", L("shortcuts.vdf da Steam em formato desconhecido: nada mudado", "Steam's shortcuts.vdf has an unknown format: nothing changed")); return 0;
+    *p = read_all(path, n);
+    if (*p && !(*n > 11 && (*p)[0] == 0 && !memcmp(*p + 1, "shortcuts", 10) && vdf_map(*p, *n, 11, 1, l))) {
+        free(*p); *p = NULL; vdf_free(l); snprintf(err, en, "%s", L("shortcuts.vdf da Steam em formato desconhecido: nada mudado", "Steam's shortcuts.vdf has an unknown format: nothing changed")); return 0;
     }
     return 1;
 }
@@ -122,15 +127,16 @@ static int vdf_write(const char *path, const unsigned char *d, size_t n, char *e
 }
 // a shortcut for any program: 0 failed, 1 there already, 2 added (appid_out: its id, for the art)
 static int steam_add_entry(const char *name, const char *exe_path, const char *start_dir, const char *icon, uint32_t *appid_out, char *err, size_t en) {
-    char path[1500]; unsigned char *p; size_t n; vdf_ent ents[256]; int ne;
-    if (!vdf_load(path, sizeof path, &p, &n, ents, &ne, err, en)) return 0;
+    char path[1500]; unsigned char *p; size_t n; vdf_list l;
+    if (!vdf_load(path, sizeof path, &p, &n, &l, err, en)) return 0;
     char exe[1300], start[1300], key[1600];
     snprintf(exe, sizeof exe, "\"%s\"", exe_path); snprintf(start, sizeof start, "\"%s\"", start_dir);
     snprintf(key, sizeof key, "%s%s", exe, name);
     uint32_t appid = crc32_of((const unsigned char *)key, strlen(key)) | 0x80000000u;
     if (appid_out) *appid_out = appid;
-    for (int i = 0; i < ne; i++) if (!strcmp(ents[i].exe, exe)) { free(p); return 1; }
-    int idx = 0; for (int i = 0; i < ne; i++) if (ents[i].index >= idx) idx = ents[i].index + 1;
+    for (int i = 0; i < l.n; i++) if (!strcmp(l.v[i].exe, exe)) { free(p); vdf_free(&l); return 1; }
+    int idx = 0; for (int i = 0; i < l.n; i++) if (l.v[i].index >= idx) idx = l.v[i].index + 1;
+    vdf_free(&l);
     buf_t b = {0};
     if (p && n >= 2) bput(&b, p, n - 2); else { unsigned char h0 = 0; bput(&b, &h0, 1); bput(&b, "shortcuts", 10); }
     unsigned char z = 0, e8 = 8; char is[16]; snprintf(is, sizeof is, "%d", idx);
@@ -153,9 +159,10 @@ static int steam_add_entry(const char *name, const char *exe_path, const char *s
 }
 // the shortcuts whose program is inside dir go (games deleted by hand); returns how many, -1 on an error
 static int steam_remove_under(const char *dir, char *err, size_t en) {
-    char path[1500]; unsigned char *p; size_t n; vdf_ent ents[256]; int ne;
-    if (!vdf_load(path, sizeof path, &p, &n, ents, &ne, err, en)) return -1;
+    char path[1500]; unsigned char *p; size_t n; vdf_list l;
+    if (!vdf_load(path, sizeof path, &p, &n, &l, err, en)) return -1;
     if (!p) return 0;
+    const vdf_ent *ents = l.v; int ne = l.n;
     char pre[1200]; snprintf(pre, sizeof pre, "\"%s/", dir);
     buf_t b = {0}; size_t at = 11; int gone = 0, idx = 0;
     bput(&b, p, 11);
@@ -170,7 +177,7 @@ static int steam_remove_under(const char *dir, char *err, size_t en) {
     }
     bput(&b, p + at, n - at);   // the closing 0x08 0x08
     int ok = !gone || vdf_write(path, b.p, b.n, err, en);
-    free(b.p); free(p);
+    free(b.p); free(p); vdf_free(&l);
     return ok ? gone : -1;
 }
 // a game's shortcut, with its art from the game's cover: 0 failed (err says why), 1 the shortcut was there (art refreshed), 2 added

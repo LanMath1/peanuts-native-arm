@@ -54,14 +54,15 @@ if [ "${NXB_PER_GAME_HOST:-0}" != 1 ]; then
   # its gates (hle_mod.c), from DM_MOD_LIBS, which run.sh makes from the game folder's lib/libpn_mod_*.so
   if [ ! -f "$G/mods/.done" ]; then
     mkdir -p "$G/mods" && rm -f "$G/mods"/*.so
+    MBAD=0
     ZIG=$(pn_zig "$W")
     for M in "$R"/engine/mods/*/; do
       [ -d "$M" ] || continue; N=$(basename "$M")
       # shellcheck disable=SC2086
       "$ZIG" cc -target aarch64-linux-gnu -O1 -shared -fPIC -fvisibility=hidden -D_GNU_SOURCE -I"$R/engine/host" -o "$G/mods/libpn_mod_$N.so" "$M"*.c -lm 2>"$G/mods/$N.log" \
-        && echo "host: mod library $N" || echo "host: [RED] mod library $N did not build ($G/mods/$N.log)"
+        && echo "host: mod library $N" || { echo "host: [RED] mod library $N did not build ($G/mods/$N.log)"; MBAD=1; }
     done
-    touch "$G/mods/.done"
+    [ "$MBAD" = 0 ] && touch "$G/mods/.done"   # one that failed (a full disk, a stopped build) is tried again at the next host, not left out for good
   fi
   [ "$GONLY" = 1 ] && exit 0
   echo "host: perfil $TID"

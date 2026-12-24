@@ -336,6 +336,15 @@ static void paths_init(void) {
     }
 }
 
+// /proc/mounts writes a space, a tab, a line break and a backslash of a name as \040, \011, \012 and \134 (a card called "My Card")
+static void mnt_unescape(char *s) {
+    char *w = s;
+    for (const char *r = s; *r; ) {
+        if (r[0] == '\\' && r[1] >= '0' && r[1] <= '3' && r[2] >= '0' && r[2] <= '7' && r[3] >= '0' && r[3] <= '7') { *w++ = (char)((r[1] - '0') * 64 + (r[2] - '0') * 8 + (r[3] - '0')); r += 4; }
+        else *w++ = *r++;
+    }
+    *w = 0;
+}
 // the first mounted removable medium (SD card, USB): /run/media/<user>/<label>, /media/..., /mnt/...
 static int first_removable(char *out, size_t n) {
     FILE *f = fopen("/proc/mounts", "r");
@@ -344,6 +353,7 @@ static int first_removable(char *out, size_t n) {
     while (!hit && fgets(line, sizeof line, f)) {
         char dev[300], mnt[1000], type[80], opts[400];
         if (sscanf(line, "%299s %999s %79s %399s", dev, mnt, type, opts) != 4) continue;
+        mnt_unescape(mnt);
         if (strncmp(mnt, "/run/media/", 11) && strncmp(mnt, "/media/", 7) && strncmp(mnt, "/mnt/", 5)) continue;
         snprintf(out, n, "%s", mnt);
         hit = 1;
@@ -638,7 +648,7 @@ static void keys_merge(pads_t *p) {
 //   <builds>/<Game Name>/defaults.txt                 which of its settings came from Settings › Games
 //   <builds>/<Game Name>/run.sh                       standalone launcher (a shortcut to it works on its own)
 // The older flat layout (the .nup straight in the folder) is still read, so nothing built before has to move.
-#define MAXG 96
+#define MAXG 512   // the games of a list (installed, or found among the dumps)
 typedef struct {
     char name[200];
     char dir[700];      // the folder that owns the game ("" on the old flat entries)
@@ -779,6 +789,13 @@ static void game_mods_link(const char *dir) {
         unlink(link);
     } else if (lstat(link, &ls) == 0 && S_ISDIR(ls.st_mode)) {
         DIR *d = opendir(link); struct dirent *e; int left = 0;
+        // one name in both (a game folder brought from another console): nothing moves, and the folder keeps the mods it came with. Moving only the others hid them, and
+        // enabled.txt with them: the game's page reads this folder while it is not the link
+        while (d && (e = readdir(d))) {
+            char z[1900]; snprintf(z, sizeof z, "%s/%s", tgt, e->d_name);
+            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && lstat(z, &ls) == 0) { closedir(d); return; }
+        }
+        if (d) rewinddir(d);
         while (d && (e = readdir(d))) {
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
             char a[1600], z[1900]; snprintf(a, sizeof a, "%s/%s", link, e->d_name); snprintf(z, sizeof z, "%s/%s", tgt, e->d_name);
@@ -988,7 +1005,7 @@ enum { ST_HOST = 1, ST_CODE = 2, ST_SHADERS = 4, ST_TSV = 8, ST_PAIRS = 16, ST_N
 typedef struct { char folder[220]; int bits; char why[240]; } stale_t;
 static stale_t stale[MAXG]; static int nstale;
 static int g_noauto;   // --shot: the status is read, nothing is built
-static pid_t st_pid; static int st_fd = -1; static char st_buf[16384]; static size_t st_len; static int st_again;
+static pid_t st_pid; static int st_fd = -1; static char st_buf[256 * 1024]; static size_t st_len; static int st_again;
 static const char *base_name(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
 static const stale_t *stale_of_dir(const char *dir) {
     if (!dir || !dir[0]) return NULL;
@@ -1124,6 +1141,15 @@ static void detect_games(void) {
 }
 
 // ------------------------------------------------------------------ config
+// A folder of nxb.ini that is not there now (a card that is out, or not mounted yet): the detected one stands in for it, and nxb.ini keeps the chosen one, which is
+// taken back as soon as it is there again (cfg_back). Before, the next save wrote the stand-in over it
+static struct { char want[1024], got[1024]; } cfg_lost[3];   // 0 games, 1 builds, 2 addons
+static const char *cfg_path(int k, const char *now) { return cfg_lost[k].want[0] && !strcmp(cfg_lost[k].got, now) ? cfg_lost[k].want : now; }
+static void cfg_stand_in(int k, char *cur, size_t n, const char *with) {
+    if (cur[0] && strcmp(cur, with)) { snprintf(cfg_lost[k].want, sizeof cfg_lost[k].want, "%s", cur); snprintf(cfg_lost[k].got, sizeof cfg_lost[k].got, "%s", with); fprintf(stderr, "nxb: %s is not there: %s for now\n", cur, with[0] ? with : "(none)"); }
+    snprintf(cur, n, "%s", with);
+}
+static int removable_path(const char *p) { return !strncmp(p, "/run/media/", 11) || !strncmp(p, "/media/", 7) || !strncmp(p, "/mnt/", 5); }
 static void load_config(void) {
     FILE *f = fopen(g_config, "r");
     if (!f) return;
@@ -1169,13 +1195,13 @@ static void load_config(void) {
     if (!def_ver) { snprintf(def_old_hud, sizeof def_old_hud, "%.3s", def_val[D_HUD]); snprintf(def_old_vol, sizeof def_old_vol, "%.3s", def_val[D_VOL]); }
     // an nxb.ini from another console (or user) names paths this one does not have: the detected ones replace them
     if (!is_file(keys_path)) snprintf(keys_path, sizeof keys_path, "%s", g_keys);
-    if (!is_dir(games_dir)) snprintf(games_dir, sizeof games_dir, "%s", g_src);
-    if (addons_dir[0] && !is_dir(addons_dir)) addons_dir[0] = 0;
+    if (!is_dir(games_dir)) cfg_stand_in(0, games_dir, sizeof games_dir, g_src);
+    if (addons_dir[0] && !is_dir(addons_dir)) cfg_stand_in(2, addons_dir, sizeof addons_dir, "");
     if (!is_file(host_path)) snprintf(host_path, sizeof host_path, "%s", g_host);
     if (!is_dir(builds_dir)) {
         char parent[1024]; snprintf(parent, sizeof parent, "%s", builds_dir);
         char *sl = strrchr(parent, '/'); if (sl && sl != parent) *sl = 0;
-        if (!is_dir(parent)) snprintf(builds_dir, sizeof builds_dir, "%s", g_default_builds);
+        if (!is_dir(parent)) cfg_stand_in(1, builds_dir, sizeof builds_dir, g_default_builds);
     }
     snprintf(build_keys, sizeof build_keys, "%s", keys_path);
 }
@@ -1204,17 +1230,18 @@ static void write_controls(void) {
 static int g_shot;   // --shot: nothing is written back
 static void save_config(void) {
     if (g_shot) return;
-    FILE *f = fopen(g_config, "w");
+    char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.new", g_config);   // written whole, then renamed: a full disk or a power cut keeps the settings as they were
+    FILE *f = fopen(tmp, "w");
     if (!f) return;
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%s\nhud=%s\nlang=%s\nwizard=%d\n",
-            keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_val[D_VOL], def_val[D_HUD],
+            keys_path, cfg_path(1, builds_dir), cfg_path(0, games_dir), cfg_path(2, addons_dir), host_path, WINDOWS[def_window], def_fullscreen, def_val[D_VOL], def_val[D_HUD],
             ui_lang ? "en" : "pt", wizard_done);
     fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nrview=%d\ndetail=%d\n", lib_order, ui_scale, auto_saves, ui_theme, lib_view_r, ui_detail);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\nbutton_icons=%s\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_icons, ctl_padmap);
     fprintf(f, "game_lang=%s\ngame_lang2=%s\ndefs=1\nold_hud=%s\nold_volume=%s\n", def_val[D_LANG], def_val[D_LANG2][0] ? def_val[D_LANG2] : "en-US", def_old_hud, def_old_vol);
     for (int k = 0; k < NDEF; k++) if (k != D_HUD && k != D_VOL && k != D_LANG && k != D_LANG2 && strcmp(def_val[k], DEF_FACT[k])) fprintf(f, "def.%s=%s\n", DEF_KEY[k], def_val[k]);   // those four keep the names they had
-    fclose(f);
+    int bad = ferror(f); if (fclose(f) || bad || rename(tmp, g_config)) { unlink(tmp); fprintf(stderr, "nxb: could not write %s\n", g_config); }
     write_lang();
     write_controls();
 }
@@ -1361,13 +1388,13 @@ static void pick_enter(void) {
     char full[1400]; snprintf(full, sizeof full, "%s/%s", pick_path, e->name);
     if (e->kind == 2) {
         if (pick_mode == PICK_GAMES) {
-            snprintf(games_dir, sizeof games_dir, "%s", pick_path); save_config(); detect_games();
+            cfg_lost[0].want[0] = 0; snprintf(games_dir, sizeof games_dir, "%s", pick_path); save_config(); detect_games();
             autohost_done = 0; auto_host_queue(); pick_return();
         } else if (pick_mode == PICK_ADDONS) {
-            snprintf(addons_dir, sizeof addons_dir, "%s", pick_path); save_config(); detect_games(); pick_return();
+            cfg_lost[2].want[0] = 0; snprintf(addons_dir, sizeof addons_dir, "%s", pick_path); save_config(); detect_games(); pick_return();
         } else if (pick_mode == PICK_BUILDS) {
             char old[1024]; snprintf(old, sizeof old, "%s", builds_dir);
-            snprintf(builds_dir, sizeof builds_dir, "%s", pick_path); mkdir_p(builds_dir);
+            cfg_lost[1].want[0] = 0; snprintf(builds_dir, sizeof builds_dir, "%s", pick_path); mkdir_p(builds_dir);
             migrate_saves(old, builds_dir);
             save_config(); scan_library(); detect_games(); pick_return();
         } else if (pick_mode == PICK_COPYDEST) {
@@ -1608,7 +1635,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 18"   // 18: the DLC's own shaders (dlc/pn-shaders), and the DLC on a card without links; 16: the DLC (DM_AOC_DIR from the pack's aoc rows); 17: and dlc/<index>.nup (pn_dlc.py); 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
+#define LAUNCHER_TAG "# nxb-launcher 19"   // 19: the in-game menu's Restart is a new run of this file (DM_RESTART_FILE); 18: the DLC's own shaders (dlc/pn-shaders), and the DLC on a card without links; 16: the DLC (DM_AOC_DIR from the pack's aoc rows); 17: and dlc/<index>.nup (pn_dlc.py); 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1659,8 +1686,8 @@ static void game_folder_portable(const char *dir) {
 }
 static void write_game_launcher(const char *dir, const char *nupname, const char *tid) {
     game_folder_portable(dir);
-    char path[1400]; snprintf(path, sizeof path, "%s/run.sh", dir);
-    FILE *f = fopen(path, "w");
+    char path[1400], tmp[1420]; snprintf(path, sizeof path, "%s/run.sh", dir); snprintf(tmp, sizeof tmp, "%s.new", path);
+    FILE *f = fopen(tmp, "w");   // a file of its own, then renamed: a game started from Steam may be running this one now, and a shell reads its script as it goes
     if (!f) return;
     fprintf(f,
             "#!/bin/sh\n"
@@ -1669,6 +1696,17 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# copied to another console as it is: every path below is inside it.\n"
             "D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n"
             "cd \"$D\" || exit 1\n"
+            "# the in-game menu's Restart: the host leaves that file and ends, and this file runs again from the start, with the environment it was started with\n"
+            "if [ -z \"$PN_RUN\" ]; then\n"
+            "  R=\"$D/cache/.restart\"; mkdir -p \"$D/cache\"; rm -f \"$R\"\n"
+            "  trap 'kill -TERM $C 2>/dev/null' TERM INT HUP\n"
+            "  while :; do\n"
+            "    PN_RUN=1 DM_RESTART_FILE=\"$R\" sh \"$D/run.sh\" \"$@\" &\n"
+            "    C=$!; wait $C; RC=$?; while kill -0 $C 2>/dev/null; do wait $C; RC=$?; done\n"
+            "    [ -f \"$R\" ] || exit $RC\n"
+            "    rm -f \"$R\"\n"
+            "  done\n"
+            "fi\n"
             "export DM_ROMFS=\"$D/%s\"\n"
             "export DM_SAVE=\"$D/save\"\n"
             "export DM_TEMP=\"$D/cache\"\n"
@@ -1731,8 +1769,8 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "printf '%%s\\t%%s\\t%%s\\n' \"$S\" \"$(( $(date +%%s) - S ))\" \"$RC\" >> \"$D/playtime.tsv\"\n"
             "exit $RC\n",
             nupname, tid, tid, tid, tid);
-    fclose(f);
-    chmod(path, 0755);
+    int bad = ferror(f);
+    if (fclose(f) || bad || chmod(tmp, 0755) || rename(tmp, path)) { unlink(tmp); fprintf(stderr, "nxb: could not write %s\n", path); }
 }
 // run.sh of a folder built by an older nxb (absolute paths, keys outside the folder): rewritten once
 static void launcher_write(const game_t *g, int force) {
@@ -2220,7 +2258,9 @@ static int dlc_after(void) {
     char p[1500]; struct stat st; snprintf(p, sizeof p, "%s/addons.txt", bld.final);
     return !getenv("NXB_DRY") && !stat(p, &st) && st.st_size > 0 && dlc_build_start(1) == 1;
 }
+static int job_on(const char *dir);   // ui.c
 static int build_start(void) {
+    if (job_on(NULL)) { snprintf(msg, sizeof msg, "%s", L("Espere a tarefa atual terminar", "Wait for the current task to finish")); msg_until = sdl.GetTicks() + 4000; return 0; }   // a game being moved: its first folder goes at the end
     if (!tools_ok()) { snprintf(msg, sizeof msg, "%s", L("Faltam as ferramentas de build: Configurações › Instalação", "The build tools are missing: Settings › Installation")); msg_until = sdl.GetTicks() + 7000; return 0; }
     if (g_dlc_job) {   // a new DLC only (queue_prepare)
         if (g_dlc_job == 1 && !is_file(build_keys)) { snprintf(msg, sizeof msg, "%s", L("O arquivo prod.keys não foi encontrado", "The prod.keys file was not found")); msg_until = sdl.GetTicks() + 4000; return 0; }
@@ -2237,14 +2277,14 @@ static int build_start(void) {
         int h = host_build_start();
         if (h != 1) {
             bld.active = 0;
-            snprintf(msg, sizeof msg, h == 0 ? "Host do jogo ja existe" : "Nao consegui compilar o host do jogo");
+            snprintf(msg, sizeof msg, h == 0 ? L("O host deste jogo já existe", "This game's host is already there") : L("Não consegui compilar o host do jogo", "The game's host could not be built"));
             msg_until = sdl.GetTicks() + 5000;
             return 0;
         }
         return 1;
     }
     if (!is_file(base_file)) { snprintf(msg, sizeof msg, "%s", L("O arquivo do jogo base não foi encontrado", "The base game's file was not found")); msg_until = sdl.GetTicks() + 4000; return 0; }
-    if (!is_file(build_keys)) { snprintf(msg, sizeof msg, "prod.keys nao encontrado"); msg_until = sdl.GetTicks() + 4000; return 0; }
+    if (!is_file(build_keys)) { snprintf(msg, sizeof msg, "%s", L("prod.keys não encontrado", "prod.keys was not found")); msg_until = sdl.GetTicks() + 4000; return 0; }
     mkdir_p(builds_dir);
     bld_reset();   // before bld.inc is set: the reset zeroes the whole struct
     char tid[17] = "";
@@ -2264,7 +2304,7 @@ static int build_start(void) {
     blog_open(tid, 0);
     mkdir_p(bld.inc);
     int pfd[2];
-    if (pipe(pfd)) { snprintf(msg, sizeof msg, "pipe falhou"); msg_until = sdl.GetTicks() + 4000; return 0; }
+    if (pipe(pfd)) { snprintf(msg, sizeof msg, "%s", L("Não consegui iniciar a instalação", "The installation could not be started")); msg_until = sdl.GetTicks() + 4000; return 0; }
     uint64_t start = sdl.GetTicks();
     pid_t p = fork();
     if (p == 0) {
@@ -2364,7 +2404,7 @@ static int build_start(void) {
         execv(g_python, argv);
         _exit(127);
     }
-    if (p < 0) { close(pfd[0]); close(pfd[1]); snprintf(msg, sizeof msg, "fork falhou"); msg_until = sdl.GetTicks() + 4000; return 0; }
+    if (p < 0) { close(pfd[0]); close(pfd[1]); snprintf(msg, sizeof msg, "%s", L("Não consegui iniciar a instalação", "The installation could not be started")); msg_until = sdl.GetTicks() + 4000; return 0; }
     close(pfd[1]);
     fcntl(pfd[0], F_SETFL, O_NONBLOCK);
     bld.pid = p; bld.fd = pfd[0]; bld.active = 1; bld.start = start;
@@ -2512,7 +2552,8 @@ static void queue_resume(void) {
 // Games that are already built but still have no host of their own get it on their own: the profile is what the
 // host is compiled from, so this is the per-game integration, done as soon as the list is detected.
 static void auto_host_queue(void) {
-    if (autohost_done || bld.active || qactive || !ndet) return;
+    if (autohost_done || bld.active || qactive || !ndet || job_on(NULL)) return;
+    for (int i = 0; i < ndet; i++) if (det[i].sel && !(det[i].done && det[i].need_host)) return;   // games the player is marking now: they stay as they are (tried again at the next scan)
     autohost_done = 1;
     int n = 0;
     static char tried[MAXG][14]; static int ntried;   // a host that failed is not retried on its own in the same session
@@ -2523,7 +2564,7 @@ static void auto_host_queue(void) {
         det[i].sel = todo ? 1 : 0;
         if (todo) n++;
     }
-    if (!n || !is_file(build_keys)) return;
+    if (!n) return;   // (a host needs no keys)
     fprintf(stderr, "nxb: auto: host de %d jogo(s)\n", n);
     snprintf(msg, sizeof msg, L("Atualizando o host de %d jogo(s)", "Updating the host of %d game(s)"), n);
     msg_until = sdl.GetTicks() + 6000;
@@ -2590,7 +2631,7 @@ static void build_pump(void) {
         if (bld.ok && bld.phase == 1) refresh_launcher();   // run.sh now finds $D/nxhost
         if (bld.ok && bld.phase < 2 && !bld.host_only && dlc_after()) return;   // the same pipe again
         if (bld.phase == 2 && !g_dlc_job && !bld.canceled) bld.ok = 1;   // the game itself is in: what its DLC's shaders lack is in the log
-        if (bld.ok) prog_set(100, "concluido");
+        if (bld.ok) prog_set(100, L("concluído", "done"));
         else if (!bld.canceled) {
             bld.err[0] = 0;
             char *red = strstr(bld.tail, "[RED]");
@@ -2611,7 +2652,7 @@ static void build_pump(void) {
                 }
                 snprintf(bld.err, sizeof bld.err, "%.*s%s%s", rl, red, why[0] ? ": " : "", why);
             }
-            else snprintf(bld.err, sizeof bld.err, "%s", bld.phase == 2 ? L("A DLC falhou (veja o Log)", "The DLC failed (see the Log)") : bld.phase ? "O host do jogo falhou (veja o Log)" : "O build falhou (veja o Log)");
+            else snprintf(bld.err, sizeof bld.err, "%s", bld.phase == 2 ? L("A DLC falhou (veja o Log)", "The DLC failed (see the Log)") : bld.phase ? L("O host do jogo falhou (veja o Log)", "The game's host failed (see the Log)") : L("A instalação falhou (veja o Log)", "The installation failed (see the Log)"));
             if (g_blog) fprintf(g_blog, "# falhou: %s\n", bld.err);
         }
         if (g_blog) fprintf(g_blog, "# %s\n", bld.ok ? "ok" : bld.canceled ? "cancelado" : "falhou");
@@ -2650,6 +2691,7 @@ static void build_pump(void) {
 // Steam app id) and back to ours when it closes, so the builder is still there after the player quits.
 static void save_auto(const game_t *g);   // ui.c: the save copy after a run (Settings › Library)
 static int play_game(game_t *g) {
+    if (g->dir[0] && job_on(g->dir)) { snprintf(msg, sizeof msg, "%s", L("Este jogo está sendo copiado agora: espere terminar", "This game is being copied now: wait for it to finish")); msg_until = sdl.GetTicks() + 4000; return 0; }   // a move deletes the first folder at its end, with what was played meanwhile
     if (!g->playable) { snprintf(msg, sizeof msg, "%s", L("Este jogo está incompleto: instale de novo", "This game is incomplete: install it again")); msg_until = sdl.GetTicks() + 4000; return 0; }
     ensure_game_settings(g);
     // A game folder with its own host starts through its run.sh: the same start as a Steam shortcut to it, or as
@@ -2776,6 +2818,7 @@ static void dest_scan(void) {
         while (fgets(line, sizeof line, f)) {
             char dev[300], mnt[1000], type[80], opts[400];
             if (sscanf(line, "%299s %999s %79s %399s", dev, mnt, type, opts) != 4) continue;
+            mnt_unescape(mnt);
             if (strncmp(mnt, "/run/media/", 11) && strncmp(mnt, "/media/", 7) && strncmp(mnt, "/mnt/", 5)) continue;
             if (!strcmp(mnt, "/run/media") || !strcmp(mnt, "/media") || !strcmp(mnt, "/mnt")) continue;
             if (!strcmp(opts, "ro") || !strncmp(opts, "ro,", 3)) continue;
@@ -2792,7 +2835,8 @@ static void dest_scan(void) {
 static void dest_choose(int k) {
     if (k < 0 || k >= dest_n) return;
     if (!dest_path[k][0]) { dest_n = 0; pick_start(PICK_BUILDS); return; }
-    if (!strcmp(dest_path[k], builds_dir)) return;
+    if (!strcmp(dest_path[k], builds_dir)) { if (cfg_lost[1].want[0]) { cfg_lost[1].want[0] = 0; save_config(); } return; }   // the stand-in chosen: it is the player's now
+    cfg_lost[1].want[0] = 0;
     char old[1024]; snprintf(old, sizeof old, "%s", builds_dir);
     snprintf(builds_dir, sizeof builds_dir, "%s", dest_path[k]);
     mkdir_p(builds_dir);
@@ -3038,7 +3082,7 @@ static void shot_setup(const char *name) {
 // The AppImage is read-only: the tools live under PEANUTS_ROOT. The first run finds the package (next to the
 // AppImage, on an SD card, in ~/Downloads) or downloads it, then extracts it — with a progress screen.
 #ifndef TOOLS_URL_DEFAULT
-#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/v0.2.0/peanuts-tools.tar.zst"
+#define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/" TOOLS_TAG "/peanuts-tools.tar.zst"   // the tools of this version: older ones do not fit it
 #endif
 #define TOOLS_TAG "v0.2.99"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
@@ -3712,7 +3756,8 @@ int main(int argc, char **argv) {
         static uint32_t last_touch; if (any_input()) last_touch = now;
         // installing and the pad left alone for 5 s: 4 frames a second (the progress still moves), so the software renderer's frames leave the CPU to
         // the build and to Steam; a press brings back 30 at once
-        int calm = (bld.active || qactive) && now - last_touch > 5000;
+        // left alone for 10 s with nothing installing: the same 4 a second (a still menu on a handheld's battery)
+        int calm = now - last_touch > (bld.active || qactive ? 5000 : 10000);
         if (now - last_build_render > (ui_blank ? 500 : calm ? 250 : 30)) {   // about 30 frames a second: enough for a menu, light on the software renderer (blanked: twice a second)
             last_build_render = now; ui_render();
             static int first;
