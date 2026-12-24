@@ -9,7 +9,7 @@ Versão 0.2.8, sobre o igawa6/peanuts-native `29e2dba5` (branch `dev`, depois da
 - AppImage completo: traz as ferramentas de build dentro e instala sem internet na primeira execução. O AppImage leve não é mais publicado.
 - Troca de versão pelo próprio app: baixa o AppImage novo, instala as ferramentas novas e atualiza o host dos jogos.
 - DLC e versões novas de um jogo entram na pasta que já existe, com save, ajustes, mods e atalho da Steam.
-- Atalhos de cada jogo na Steam.
+- Atalhos de cada jogo na Steam, sem reiniciar (na próxima versão): o app pede à Steam aberta pela porta que o Pocknix e o ArmadaOS já deixam aberta.
 - Reiniciar pelo menu do jogo passa pelo `run.sh`.
 
 ## Pendências conhecidas

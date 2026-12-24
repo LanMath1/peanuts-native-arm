@@ -54,6 +54,11 @@ what caused them and how they were fixed. Newest first.
 - **Cause:** the Android app passes `DM_PROFILE_PAIRS`, the aspect plan and the profile's option patches; the Linux host never set them.
 - **Fix:** `plat_linux.c` (`profile_env`) sets `DM_PROFILE_PAIRS` from `<pack>/kit/pairs.bin`, `DM_PACK_DIR`, `DM_ASPECT_PLAN` and `DM_OPTION_PATCHES` from the pack's `game.tsv`.
 
+## A Steam shortcut only showed after a restart of Steam
+
+- **Cause:** the app wrote `shortcuts.vdf`, which Steam reads when it starts.
+- **Fix:** `builder/steam_live.c` asks the running Steam through its browser's debugging port (127.0.0.1:8080, which Pocknix and ArmadaOS open at every start): `SteamClient.Apps.AddShortcut`, `SetCustomArtworkForApp`, `RemoveShortcut` in the page `SharedJSContext`. Steam gives the id and writes the file itself, about 0.1 s later. Steam closed, another user's, or without the port: the file, as before.
+
 ## Open, upstream (not in this repository's code)
 
 These crash in code shared with the Android host. Drafts for an upstream report:
