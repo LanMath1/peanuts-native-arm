@@ -2611,19 +2611,22 @@ static void set_row(int i, const char **plab, const char **pval, char *v, size_t
 }
 static void ell_end(int fi, const char *s, int maxw, char *o, size_t n) {   // s cut at its end with "…" to fit maxw
     snprintf(o, n, "%s", s); if (maxw <= 0 || text_w(fi, o) <= maxw) return;
-    size_t k = strlen(s);
-    while (k > 0) { k--; while (k > 0 && ((unsigned char)s[k] & 0xC0) == 0x80) k--; snprintf(o, n, "%.*s…", (int)k, s); if (text_w(fi, o) <= maxw) return; }
+    size_t lo = 0, hi = strlen(s);   // the longest cut that fits, by halves: measuring text is what costs here
+    while (lo + 1 < hi) { size_t k = (lo + hi) / 2, q = k; while (q > 0 && ((unsigned char)s[q] & 0xC0) == 0x80) q--; snprintf(o, n, "%.*s…", (int)q, s); if (text_w(fi, o) <= maxw) lo = k; else hi = k; }
+    while (lo > 0 && ((unsigned char)s[lo] & 0xC0) == 0x80) lo--;
+    snprintf(o, n, "%.*s…", (int)lo, s);
+}
+static void ell_mid_at(const char *s, size_t len, size_t keep, char *o, size_t n) {
+    size_t a = keep * 2 / 5, b = len - (keep - a);
+    while (a > 0 && ((unsigned char)s[a] & 0xC0) == 0x80) a--;
+    while (b < len && ((unsigned char)s[b] & 0xC0) == 0x80) b++;
+    snprintf(o, n, "%.*s…%s", (int)a, s, s + b);
 }
 static void ell_mid(int fi, const char *s, int maxw, char *o, size_t n) {   // a path cut in its middle: "/home/user/…/keys/prod.keys"
     snprintf(o, n, "%s", s); if (maxw <= 0 || text_w(fi, o) <= maxw) return;
-    size_t L0 = strlen(s);
-    for (size_t keep = L0; keep > 4; keep--) {
-        size_t a = keep * 2 / 5, bs = L0 - (keep - a);
-        while (a > 0 && ((unsigned char)s[a] & 0xC0) == 0x80) a--;
-        while (bs < L0 && ((unsigned char)s[bs] & 0xC0) == 0x80) bs++;
-        snprintf(o, n, "%.*s…%s", (int)a, s, s + bs);
-        if (text_w(fi, o) <= maxw) return;
-    }
+    size_t len = strlen(s), lo = 4, hi = len;
+    while (lo + 1 < hi) { size_t k = (lo + hi) / 2; ell_mid_at(s, len, k, o, n); if (text_w(fi, o) <= maxw) lo = k; else hi = k; }
+    ell_mid_at(s, len, lo, o, n);
 }
 static int path_wrap(int x, int top, int fi, const char *s, SDL_Color c, int maxw, int maxl) {   // a path over lines, broken after a "/" when it can
     int nl = 0; const char *p = s; char line[600];
