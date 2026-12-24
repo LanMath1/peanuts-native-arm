@@ -59,6 +59,22 @@ what caused them and how they were fixed. Newest first.
 - **Cause:** the app wrote `shortcuts.vdf`, which Steam reads when it starts.
 - **Fix:** `builder/steam_live.c` asks the running Steam through its browser's debugging port (127.0.0.1:8080, which Pocknix and ArmadaOS open at every start): `SteamClient.Apps.AddShortcut`, `SetCustomArtworkForApp`, `RemoveShortcut` in the page `SharedJSContext`. Steam gives the id and writes the file itself, about 0.1 s later. Steam closed, another user's, or without the port: the file, as before.
 
+## The app could close by itself when it lost the keyboard focus
+
+- **Symptom:** `X Error of failed request: BadWindow, X_SetInputFocus`, 2.5 s after a game ended without the focus coming back to the app.
+- **Cause:** the window's number was read before `SDL_CreateRenderer`, which makes the window again with another number. Giving the focus back asked for a window that was gone, and Xlib's default error handler ends the program.
+- **Fix:** `builder/nxb.c` reads the number after the renderer and again at each use, and a refused request only goes to the log.
+
+## Copies of a save left the console's save out
+
+- **Symptom:** a copy brought back in Mario Kart 8 Deluxe held `save/` only; `save_device/` stayed as it was.
+- **Fix:** the copies, the restore and the import take both folders (`save_dev`, `SAVE_SWAP` in `builder/ui.c`). An older copy without it leaves `save_device/` alone.
+
+## The gyro's sensitivity did nothing with a controller
+
+- **Cause:** `DM_MOTION_SENS` scales the phone's own sensors (`hle_hid.c`, source 1); a controller's motion device comes in through `dm_motion_set_hid`, already in rad/s.
+- **Fix:** `input_linux.c` scales the rotation (`input_motion_sens`), at the start and live from the in-game menu.
+
 ## Open, upstream (not in this repository's code)
 
 These crash in code shared with the Android host. Drafts for an upstream report:

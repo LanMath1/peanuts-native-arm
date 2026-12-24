@@ -178,6 +178,8 @@ static int (*pXSync)(void *, int);
 // Xlib's default one went through Steam's overlay (gameoverlayrenderer.so hooks it), which called a null pointer: a core dump at every exit
 static int x11_io_gone(void *dpy) { (void)dpy; fprintf(stderr, "nxb: the display closed: exiting\n"); _exit(0); return 0; }
 static void x11_io_gone_exit(void *dpy, void *data) { (void)dpy; (void)data; _exit(0); }
+// A request X refuses (the focus asked for a window that is not on the screen yet): Xlib's default handler ends the program, for a thing that is tried again 2.5 s later
+static int x11_refused(void *dpy, void *ev) { (void)dpy; (void)ev; fprintf(stderr, "nxb: X11 refused a request\n"); return 0; }
 static void x11_init(SDL_Window *w) {
     wminfo_t info;
     memset(&info, 0, sizeof info);
@@ -194,11 +196,15 @@ static void x11_init(SDL_Window *w) {
         if (seth) seth(x11_io_gone);
         void (*setx)(void *, void (*)(void *, void *), void *) = (void (*)(void *, void (*)(void *, void *), void *))dlsym(lib, "XSetIOErrorExitHandler");
         if (setx) setx(xdpy, x11_io_gone_exit, NULL);   // libX11 1.7 and later: called instead of exit() after the handler
+        void *(*sete)(int (*)(void *, void *)) = (void *(*)(int (*)(void *, void *)))dlsym(lib, "XSetErrorHandler");
+        if (sete) sete(x11_refused);
     }
     fprintf(stderr, "nxb: X11 window 0x%lx\n", xwin);
 }
-static void x11_refocus(void) {
+static void x11_refocus(SDL_Window *w) {
     if (!xdpy || !xwin || !pXSetInputFocus || !pXSync) return;
+    wminfo_t info; memset(&info, 0, sizeof info); info.version.major = 2;   // SDL can make the window again (a new renderer): its number now
+    if (sdl.GetWindowWMInfo(w, &info) == 1 && info.window) xwin = info.window;
     pXSetInputFocus(xdpy, 0 /* None */, 2 /* RevertToParent */, 0 /* CurrentTime */);
     pXSync(xdpy, 0);
     pXSetInputFocus(xdpy, xwin, 2, 0);
@@ -431,15 +437,15 @@ static const char *WINDOWS[] = {"960x540", "1280x720", "1600x900", "1920x1080"};
 #define NWINDOWS ((int)(sizeof WINDOWS / sizeof *WINDOWS))
 static int def_window = 3, def_fullscreen = 1;
 // Settings › Controls, for every game (~/.config/peanuts/controls.env, which run.sh reads before the game's own game.env): rumble on,
-// its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), Xbox button labels (DM_XBOX_LABELS)
-static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
+// its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), its sensitivity in percent (DM_MOTION_SENS), Xbox button labels (DM_XBOX_LABELS)
+static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_sens = 100, ctl_xbox;
 static char ctl_icons[12];     // the buttons' drawing in the games (DM_BUTTON_ICONS: "xbox", "ps"; "" = Nintendo's, with Xbox letters when ctl_xbox)
 // Settings › Games: what a game gets when it is installed (written in its game.env and settings.ini), and what "Apply to games" puts in the ones chosen.
 // From then on the game's own page and in-game menu rule. The keys are the options' (ui.c OPTS; hud, volume and menu_size are settings.ini's)
-enum { D_RES, D_UP, D_SHARP, D_QUAL, D_BORDERS, D_FPS, D_HUD, D_VOL, D_LANG, D_LANG2, D_MENU, NDEF };
-static const char *const DEF_KEY[NDEF] = {"DM_OPMODE", "@up", "DM_VK_FSR_SHARP", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_FPS_TARGET", "hud", "volume", "DM_LANG", "DM_LANG_FALLBACK", "menu_size"};
-static const char *const DEF_FACT[NDEF] = {"", "", "", "", "", "", "1", "80", "", "", "100"};   // as Peanuts comes: "" = automatic (a game's language: Peanuts' own; the other one: en-US)
-static char def_val[NDEF][40] = {"", "", "", "", "", "", "1", "80", "", "", "100"};
+enum { D_RES, D_UP, D_SHARP, D_CRT, D_QUAL, D_BORDERS, D_FPS, D_HUD, D_VOL, D_LANG, D_LANG2, D_MENU, NDEF };
+static const char *const DEF_KEY[NDEF] = {"DM_OPMODE", "@up", "DM_VK_FSR_SHARP", "DM_VK_CRT", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_FPS_TARGET", "hud", "volume", "DM_LANG", "DM_LANG_FALLBACK", "menu_size"};
+static const char *const DEF_FACT[NDEF] = {"", "", "", "", "", "", "", "1", "80", "", "", "100"};   // as Peanuts comes: "" = automatic (a game's language: Peanuts' own; the other one: en-US)
+static char def_val[NDEF][40] = {"", "", "", "", "", "", "", "1", "80", "", "", "100"};
 static char def_old_hud[8] = "1", def_old_vol[8] = "80";   // what the games installed before these defaults were kept per game got: not a choice of the player's
 static int def_ver;   // 0: the nxb.ini is of a version whose games' language was one setting for every game (defs_migrate)
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
@@ -1191,6 +1197,7 @@ static void load_config(void) {
         else if (!strcmp(line, "motion")) ctl_motion = atoi(v) != 0;
         else if (!strcmp(line, "gyro_invert_h")) ctl_inv_h = atoi(v) != 0;
         else if (!strcmp(line, "gyro_invert_v")) ctl_inv_v = atoi(v) != 0;
+        else if (!strcmp(line, "gyro_sens")) { ctl_sens = atoi(v); if (ctl_sens < 25) ctl_sens = 25; if (ctl_sens > 300) ctl_sens = 300; }
         else if (!strcmp(line, "xbox_labels")) ctl_xbox = atoi(v) != 0;
         else if (!strcmp(line, "button_icons")) snprintf(ctl_icons, sizeof ctl_icons, "%s", !strcmp(v, "xbox") || !strcmp(v, "ps") ? v : "");
         else if (!strcmp(line, "pad_map")) snprintf(ctl_padmap, sizeof ctl_padmap, "%s", v);
@@ -1233,6 +1240,7 @@ static void write_controls(void) {
     if (ctl_rumble_gain != 100) fprintf(f, "DM_RUMBLE_GAIN=%d.%02d\n", ctl_rumble_gain / 100, ctl_rumble_gain % 100);
     if (!ctl_motion) fprintf(f, "DM_MOTION=0\n");
     if (ctl_inv_h || ctl_inv_v) fprintf(f, "DM_MOTION_INVERT=%s%s\n", ctl_inv_h ? "h" : "", ctl_inv_v ? "v" : "");
+    if (ctl_sens != 100) fprintf(f, "DM_MOTION_SENS=%d.%02d\n", ctl_sens / 100, ctl_sens % 100);
     if (ctl_icons[0]) fprintf(f, "DM_BUTTON_ICONS=%s\n", ctl_icons); else if (ctl_xbox) fprintf(f, "DM_XBOX_LABELS=1\n");
     if (ctl_padmap[0]) fprintf(f, "DM_PAD_MAP='%s'\n", ctl_padmap);
     fprintf(f, "DM_LANG=%s\nDM_LANG_FALLBACK=en-US\n", ui_lang ? "en-US" : "pt-BR");   // a game with no language of its own: Peanuts'
@@ -1248,8 +1256,8 @@ static void save_config(void) {
             keys_path, cfg_path(1, builds_dir), cfg_path(0, games_dir), cfg_path(2, addons_dir), host_path, WINDOWS[def_window], def_fullscreen, def_val[D_VOL], def_val[D_HUD],
             ui_lang ? "en" : "pt", wizard_done);
     fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nrview=%d\ndetail=%d\n", lib_order, ui_scale, auto_saves, ui_theme, lib_view_r, ui_detail);
-    fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\nbutton_icons=%s\npad_map=%s\n",
-            ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_icons, ctl_padmap);
+    fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\ngyro_sens=%d\nxbox_labels=%d\nbutton_icons=%s\npad_map=%s\n",
+            ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_sens, ctl_xbox, ctl_icons, ctl_padmap);
     fprintf(f, "game_lang=%s\ngame_lang2=%s\ndefs=1\nold_hud=%s\nold_volume=%s\n", def_val[D_LANG], def_val[D_LANG2][0] ? def_val[D_LANG2] : "en-US", def_old_hud, def_old_vol);
     for (int k = 0; k < NDEF; k++) if (k != D_HUD && k != D_VOL && k != D_LANG && k != D_LANG2 && strcmp(def_val[k], DEF_FACT[k])) fprintf(f, "def.%s=%s\n", DEF_KEY[k], def_val[k]);   // those four keep the names they had
     int bad = ferror(f); if (fclose(f) || bad || rename(tmp, g_config)) { unlink(tmp); fprintf(stderr, "nxb: could not write %s\n", g_config); }
@@ -1272,20 +1280,21 @@ static void ensure_game_settings(game_t *g) {
 // ------------------------------------------------------------------ picker
 typedef struct { char name[320]; int kind; } entry_t;   // 0 dir, 1 file, 2 "use this"
 static entry_t ent[4096]; static int nent;
-enum { PICK_GAMES, PICK_ADDONS, PICK_BKEYS, PICK_SKEYS, PICK_BUILDS, PICK_HOST, PICK_COPYDEST, PICK_CHEAT, PICK_MOD, PICK_N };
+enum { PICK_GAMES, PICK_ADDONS, PICK_BKEYS, PICK_SKEYS, PICK_BUILDS, PICK_HOST, PICK_COPYDEST, PICK_CHEAT, PICK_MOD, PICK_SAVE, PICK_N };
 static const char *PICK_TITLE[] = {
     "Pasta dos jogos  ·  Games folder", "Updates e DLCs  ·  Updates and DLC", "prod.keys", "prod.keys",
     "Onde instalar os jogos  ·  Where games go", "Host (nxhost)", "Copiar / mover para  ·  Copy / move to",
-    "Arquivo de cheats (.txt)  ·  Cheat file (.txt)", "Pasta do mod  ·  Mod folder"
+    "Arquivo de cheats (.txt)  ·  Cheat file (.txt)", "Pasta do mod  ·  Mod folder", "Pasta do save  ·  Save folder"
 };
 void ui_copy_pick_done(const char *path);   // ui.c
 void ui_cheat_pick_done(const char *path);  // ui.c: a cheat file to import
 void ui_mod_pick_done(const char *path);    // ui.c: a mod folder to import
+void ui_save_pick_done(const char *path);   // extras.c: a folder with a save to import
 static int pick_mode;
 static int pick_active;
 static char pick_path[1200]; static int pick_sel, pick_top;
 
-static int pick_dir_mode(int m) { return m == PICK_GAMES || m == PICK_ADDONS || m == PICK_BUILDS || m == PICK_COPYDEST || m == PICK_MOD; }
+static int pick_dir_mode(int m) { return m == PICK_GAMES || m == PICK_ADDONS || m == PICK_BUILDS || m == PICK_COPYDEST || m == PICK_MOD || m == PICK_SAVE; }
 static int pick_file_ok(const char *name) {
     if (pick_mode == PICK_BKEYS || pick_mode == PICK_SKEYS) return keys_ext(name);
     if (pick_mode == PICK_CHEAT) { const char *e = strrchr(name, '.'); return e && !strcasecmp(e, ".txt"); }
@@ -1314,7 +1323,7 @@ static void scan_pick(void) {
                 if (strcmp(pick_path, "/")) { snprintf(ent[nent].name, sizeof ent[nent].name, ".."); ent[nent].kind = 0; nent++; }
                 continue;
             }
-            if (e->d_name[0] == '.') continue;
+            if (e->d_name[0] == '.' && pick_mode != PICK_SAVE) continue;   // the emulators keep their saves in ~/.local/share and the like
             if (strstr(e->d_name, ".work") && strcmp(e->d_name + strlen(e->d_name) - 5, ".work") == 0) continue;   // internal save dir
             char full[1400]; snprintf(full, sizeof full, "%s/%s", pick_path, e->d_name);
             if (is_dir(full)) { snprintf(ent[nent].name, sizeof ent[nent].name, "%s", e->d_name); ent[nent].kind = 0; nent++; }
@@ -1379,6 +1388,7 @@ static void pick_start(int mode) {
     else if (mode == PICK_BUILDS) start = builds_dir;
     else if (mode == PICK_SKEYS || mode == PICK_BKEYS) { start = keys_path; from_file = 1; }
     else if (mode == PICK_HOST) { start = host_path; from_file = 1; }
+    else if (mode == PICK_SAVE) start = g_home;
     else if (mode == PICK_CHEAT || mode == PICK_MOD) { static char dl[1100]; snprintf(dl, sizeof dl, "%s/Downloads", g_home); start = is_dir(dl) ? dl : g_home; }
     snprintf(pick_path, sizeof pick_path, "%s", start);
     if (from_file) {   // a file was given: open its folder
@@ -1412,6 +1422,8 @@ static void pick_enter(void) {
             char p[1200]; snprintf(p, sizeof p, "%s", pick_path); pick_return(); ui_copy_pick_done(p);
         } else if (pick_mode == PICK_MOD) {
             char p[1200]; snprintf(p, sizeof p, "%s", pick_path); pick_return(); ui_mod_pick_done(p);
+        } else if (pick_mode == PICK_SAVE) {
+            char p[1200]; snprintf(p, sizeof p, "%s", pick_path); pick_return(); ui_save_pick_done(p);
         }
         return;
     }
@@ -2725,6 +2737,7 @@ static void build_pump(void) {
 // The game runs as a child of the builder: gamescope gives the screen to the child's fullscreen window (same
 // Steam app id) and back to ours when it closes, so the builder is still there after the player quits.
 static void save_auto(const game_t *g);   // ui.c: the save copy after a run (Settings › Library)
+static void run_ended(const game_t *g, int rc);   // extras.c
 static int play_game(game_t *g) {
     if (g->dir[0] && job_on(g->dir)) { snprintf(msg, sizeof msg, "%s", L("Este jogo está sendo copiado agora: espere terminar", "This game is being copied now: wait for it to finish")); msg_until = sdl.GetTicks() + 4000; return 0; }   // a move deletes the first folder at its end, with what was played meanwhile
     if (!g->playable) { snprintf(msg, sizeof msg, "%s", L("Este jogo está incompleto: instale de novo", "This game is incomplete: install it again")); msg_until = sdl.GetTicks() + 4000; return 0; }
@@ -2793,6 +2806,7 @@ static int play_game(game_t *g) {
     }
     snprintf(msg, sizeof msg, "%s", L("Jogo encerrado", "Game closed"));
     msg_until = sdl.GetTicks() + 3000;
+    run_ended(g, rc);   // by itself: why, and what helps
     return 1;
 }
 
@@ -2938,6 +2952,7 @@ static void migrate_saves(const char *from, const char *to) {
 #include "stb_image.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
+static int shot_hold;   // ui_render leaves the frame unpresented: what a presented one holds is up to the driver (an older frame, or black)
 #include "ui.c"
 
 
@@ -2970,19 +2985,21 @@ static int write_bmp(const char *path, const uint32_t *px, int w, int h, int pit
 static int shot_special;   // --shot prep / prep_fail: the first start's screens
 static void screen_install(void); static void screen_install_failed(void); static void shot_prep(int k);
 static int shot_save(const char *path) {
+    shot_hold = 1;
     if (shot_special == 1) screen_install(); else if (shot_special == 2) screen_install_failed(); else
     ui_render();
     int w = 0, h = 0;
     sdl.GetRendererOutputSize(ren, &w, &h);
-    if (w <= 0 || h <= 0) return 0;
+    if (w <= 0 || h <= 0) { shot_hold = 0; return 0; }
     uint32_t *px = malloc((size_t)w * h * 4);
-    if (!px) return 0;
+    if (!px) { shot_hold = 0; return 0; }
     int ok = sdl.RenderReadPixels(ren, NULL, 0x16362004u, px, w * 4) == 0;
     if (ok) ok = write_bmp(path, px, w, h, w * 4);
     free(px);
+    shot_hold = 0; sdl.RenderPresent(ren);
     return ok;
 }
-// NXB_KEYS (tests): the pad's buttons pressed by itself, one after another ("down a lt start"), "wait=<ms>", "shot=<file.bmp>" for the screen as it is, and "quit"
+// NXB_KEYS (tests): the pad's buttons pressed by itself, one after another ("down a lt start"), "wait=<ms>", "shot=<file.bmp>" for the screen as it is, "pick=<folder>" in the picker, and "quit"
 static int keys_script(pads_t *p) {   // 1 when it asks to quit
     static char b[4000]; static char *sv; static uint32_t next; static int on;
     if (!on) { const char *k = getenv("NXB_KEYS"); if (!k) { on = -1; return 0; } snprintf(b, sizeof b, "%s", k); sv = b; on = 1; next = sdl.GetTicks() + 400; }
@@ -2991,6 +3008,7 @@ static int keys_script(pads_t *p) {   // 1 when it asks to quit
     next = sdl.GetTicks() + 90;   // the turns between two leave every button up
     if (!strncmp(t, "wait=", 5)) next = sdl.GetTicks() + (uint32_t)atoi(t + 5);
     else if (!strncmp(t, "shot=", 5)) { fprintf(stderr, "nxb: shot %s: %s\n", t + 5, shot_save(t + 5) ? "ok" : "failed"); }
+    else if (!strncmp(t, "pick=", 5) && pick_active) { snprintf(pick_path, sizeof pick_path, "%s", t + 5); scan_pick(); pick_sel = 0; pick_enter(); }   // the open picker, with that folder
     else if (!strcmp(t, "quit")) return 1;
     else {
         struct { const char *n; int *v; } m[] = {{"up", &p->up}, {"down", &p->down}, {"left", &p->left}, {"right", &p->right}, {"a", &p->a}, {"b", &p->b}, {"x", &p->x}, {"y", &p->y},
@@ -3591,9 +3609,9 @@ int main(int argc, char **argv) {
     if (!win) { fprintf(stderr, "CreateWindow: %s\n", sdl.GetError()); return 1; }
     if (sdl.RaiseWindow) sdl.RaiseWindow(win);
     if (sdl.SetWindowInputFocus) sdl.SetWindowInputFocus(win);
-    x11_init(win);
     ren = sdl.CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!ren) ren = sdl.CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    x11_init(win);   // after the renderer: making it makes the window again, with another number
     if (!ren) { fprintf(stderr, "CreateRenderer: %s\n", sdl.GetError()); return 1; }
     sdl.RenderSetLogicalSize(ren, 1920, 1080);
     DW = 1920; DH = 1080;
@@ -3767,7 +3785,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "nxb: no keyboard focus, resyncing\n");
                 if (sdl.RaiseWindow) sdl.RaiseWindow(win);
                 if (sdl.SetWindowInputFocus) sdl.SetWindowInputFocus(win);
-                x11_refocus();
+                x11_refocus(win);
             }
         }
         poll_pad();
