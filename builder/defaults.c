@@ -78,6 +78,7 @@ static void defs_new_game(const char *dir, const char *tid) {   // at the end of
 // once, with the nxb.ini of a version whose games' language was one setting for all: the games with none of their own keep it
 static void defs_migrate(void) {
     if (def_ver) return;
+    if (!strcmp(def_val[D_LANG], ui_lang ? "en-US" : "pt-BR")) def_val[D_LANG][0] = 0;   // Peanuts' own language: what a game with none follows anyway
     if (def_val[D_LANG][0] || def_val[D_LANG2][0]) for (int i = 0; i < ngames; i++) if (games[i].dir[0]) {
         gf_load(games[i].dir, games[i].save); int e = 0;
         for (int k = D_LANG; k <= D_LANG2; k++) if (def_val[k][0] && !kv_get(gf.env, gf.ne, DEF_KEY[k])) { gf_put(k, def_val[k]); gf_note(k, def_val[k]); e = GF_ENV | GF_REC; }
