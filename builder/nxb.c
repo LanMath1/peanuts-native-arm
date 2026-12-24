@@ -1772,6 +1772,17 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
     int bad = ferror(f);
     if (fclose(f) || bad || chmod(tmp, 0755) || rename(tmp, path)) { unlink(tmp); fprintf(stderr, "nxb: could not write %s\n", path); }
 }
+// game.env lines an older nxb copied from its own run.sh as if a person had put them there: TMPDIR='"$DM_TEMP"', a folder of that very name, so the RAM saver found no place
+static void env_heal(const char *dir) {
+    char p[1400], t[1420], ln[4400]; snprintf(p, sizeof p, "%s/game.env", dir); snprintf(t, sizeof t, "%s.tmp", p);
+    FILE *f = fopen(p, "r"); if (!f) return;
+    int bad = 0; while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "TMPDIR=", 7) && strstr(ln, "$DM_TEMP")) bad++;
+    if (!bad) { fclose(f); return; }
+    rewind(f); FILE *o = fopen(t, "w"); if (!o) { fclose(f); return; }
+    while (fgets(ln, sizeof ln, f)) if (strncmp(ln, "TMPDIR=", 7) || !strstr(ln, "$DM_TEMP")) fputs(ln, o);
+    fclose(f); int err = ferror(o); if (fclose(o) || err || rename(t, p)) { unlink(t); return; }
+    fprintf(stderr, "nxb: %s: %d stray TMPDIR line(s) taken out of game.env\n", dir, bad);
+}
 // run.sh of a folder built by an older nxb (absolute paths, keys outside the folder): rewritten once
 static void launcher_write(const game_t *g, int force) {
     if (!g->dir[0] || !g->tid[0]) return;
@@ -1807,6 +1818,7 @@ static void launcher_write(const game_t *g, int force) {
             fclose(o);
         }
     }
+    env_heal(g->dir);
     const char *bn = strrchr(g->nup, '/');
     write_game_launcher(g->dir, bn ? bn + 1 : g->nup, tid);
     fprintf(stderr, "nxb: %s: run.sh made portable\n", g->dir);
