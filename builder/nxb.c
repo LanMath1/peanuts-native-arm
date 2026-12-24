@@ -2447,6 +2447,7 @@ static void build_pump(void) {
         }
         if (g_blog) fprintf(g_blog, "# %s\n", bld.ok ? "ok" : bld.canceled ? "cancelado" : "falhou");
         blog_close();
+        if (bld.canceled && bld.inc[0]) rm_rf(bld.inc);   // a cancelled game's half-made files go (they can take many GB), whether it was skipped or the whole queue ended
         hist_record(bld.ok, bld.canceled, bld.start);   // ui.c: the Builds page's history and the time estimates
         if (bld.ok && bld.final[0] && bld.phase != 2) {   // what was just built is current now (a DLC job changes nothing of that): the lists do not wait for game_status.py, which runs only once the queue is over
             stale_t *t = (stale_t *)stale_of_dir(bld.final);
@@ -2458,7 +2459,6 @@ static void build_pump(void) {
         for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) det[i].sel = 0;   // this one is done with
         if (qactive) qdone++;
         int skipped = bld.canceled && qskip; qskip = 0;
-        if (skipped && bld.inc[0]) rm_rf(bld.inc);   // the cancelled game's half-made files
         if (qactive && (!bld.canceled || skipped)) {
             if (queue_left() > 0) {
                 build_append("\n", 1);
