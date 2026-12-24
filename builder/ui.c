@@ -727,7 +727,7 @@ static void lib_backdrop(const game_t *g) {
     }
     vgrad(0, 0, DW, DH, alpha(U_BG, 150), alpha(U_BG, 250));
 }
-static void gsum_reset(void); static int steam_has(const game_t *g); static int steam_add(const game_t *g, char *err, size_t en); static int steam_remove_under(const char *dir, char *err, size_t en);   // steam.c, further down
+static void gsum_reset(void); static int steam_has(const game_t *g); static int steam_add(const game_t *g, char *err, size_t en); static int steam_remove_under(const char *dir, char *err, size_t en); static const char *steam_when(void);   // steam.c, further down
 static int steam_todo(int *have) {
     int n = 0; *have = 0;
     for (int i = 0; i < ngames; i++) {
@@ -737,20 +737,29 @@ static int steam_todo(int *have) {
     }
     return n;
 }
-static void steam_all_yes(void) {
-    int added = 0, fail = 0; char err[300] = "";
-    for (int i = 0; i < ngames; i++) {
-        char run[1300]; snprintf(run, sizeof run, "%s/run.sh", games[i].dir);
-        if (!games[i].dir[0] || !games[i].playable || !is_file(run) || steam_has(&games[i])) continue;
-        if (steam_add(&games[i], err, sizeof err)) added++; else { fail++; fprintf(stderr, "nxb: steam: %s: %s\n", games[i].name, err); }
+// every missing game goes to Steam, one a frame: each takes about a second (its images), and the message says which one it is at
+static struct { int on, i, shown, total, added, fail; char err[300]; } sall;
+static void steam_all_yes(void) { int have; memset(&sall, 0, sizeof sall); sall.total = steam_todo(&have); sall.on = sall.total > 0; sall.shown = -1; }
+static void steam_all_pump(void) {
+    if (!sall.on) return;
+    for (; sall.i < ngames; sall.i++) {
+        const game_t *g = &games[sall.i]; char run[1300]; snprintf(run, sizeof run, "%s/run.sh", g->dir);
+        if (!g->dir[0] || !g->playable || !is_file(run) || (sall.shown != sall.i && steam_has(g))) continue;
+        if (sall.shown != sall.i) {   // said first, done in the next frame
+            char nm[256], s[400]; pretty_name(g->name, nm, sizeof nm); sall.shown = sall.i;
+            snprintf(s, sizeof s, "%s %d/%d · %s", L("Adicionando à Steam", "Adding to Steam"), sall.added + sall.fail + 1, sall.total, nm); say(s); return;
+        }
+        if (steam_add(g, sall.err, sizeof sall.err)) sall.added++; else { sall.fail++; fprintf(stderr, "nxb: steam: %s: %s\n", g->name, sall.err); }
+        sall.i++; return;
     }
-    char s[400];
-    if (fail && !added) snprintf(s, sizeof s, "%s", err);
-    else if (fail) snprintf(s, sizeof s, "%d %s, %d %s", added, L("adicionado(s)", "added"), fail, L("com erro", "failed"));
-    else snprintf(s, sizeof s, "%d %s", added, L("jogo(s) na Steam: reinicie a Steam para ver", "game(s) in Steam: restart Steam to see them"));
-    say(s);
+    char s[400]; sall.on = 0;
+    if (sall.fail && !sall.added) { say_err(sall.err); return; }
+    if (sall.fail) snprintf(s, sizeof s, "%d %s, %d %s", sall.added, L("adicionado(s)", "added"), sall.fail, L("com erro", "failed"));
+    else snprintf(s, sizeof s, "%d %s%s", sall.added, L("jogo(s) na Steam", "game(s) in Steam"), steam_when());
+    say_ok(s); gsum_reset();
 }
 static void steam_all(void) {
+    if (sall.on) return;
     int have = 0, n = steam_todo(&have);
     if (!n) { say(have ? L("Todos os jogos já estão na Steam", "Every game is in Steam already") : L("Nenhum jogo para adicionar", "No game to add")); return; }
     static char q[300];
@@ -3952,7 +3961,7 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             break; }
         case GP_STEAM: {
             int on = steam_has(g);
-            row_add(RW_SWITCH, AC_STEAM, L("Atalho na Steam", "Steam shortcut"), on ? L("Sim", "On") : L("Não", "Off"), U_DIM, L("O jogo aparece na biblioteca da Steam, com a capa. Reinicie a Steam para ver a mudança.", "The game shows in the Steam library, with its cover. Restart Steam to see the change."));
+            row_add(RW_SWITCH, AC_STEAM, L("Atalho na Steam", "Steam shortcut"), on ? L("Sim", "On") : L("Não", "Off"), U_DIM, L("O jogo aparece na biblioteca da Steam, com a capa.", "The game shows in the Steam library, with its cover."));
             if (on) row_add(RW_ACT, AC_STEAM_ART, L("Refazer as imagens", "Make the images again"), "", U_TEXT, L("Use se a capa do atalho estiver errada ou faltando na Steam.", "Use it when the shortcut's cover is wrong or missing in Steam."));
             break; }
         case GP_FILES: {
@@ -4077,9 +4086,14 @@ static void scr_game(void) {
 }
 static void steam_off(void) {
     game_t *g = gpage(); char err[300] = ""; if (!g || !g->dir[0]) return;
-    int r = steam_remove_under(g->dir, err, sizeof err); if (r < 0) say_err(err); else say_ok(L("Atalho removido: reinicie a Steam para ver", "Shortcut removed: restart Steam to see it")); gsum_reset();
+    int r = steam_remove_under(g->dir, err, sizeof err); char s[200]; snprintf(s, sizeof s, "%s%s", L("Atalho removido da Steam", "Shortcut removed from Steam"), steam_when()); if (r < 0) say_err(err); else say_ok(s); gsum_reset();
 }
-static void steam_on(const game_t *g) { char err[300] = ""; int r = steam_add(g, err, sizeof err); (r ? say_ok : say_err)(r ? (r == 2 ? L("Atalho adicionado: reinicie a Steam para ver", "Shortcut added: restart Steam to see it") : L("Imagens refeitas: reinicie a Steam para ver", "Images made again: restart Steam to see them")) : err); gsum_reset(); }
+static void steam_on(const game_t *g) {
+    char err[300] = "", s[200]; int r = steam_add(g, err, sizeof err);
+    snprintf(s, sizeof s, "%s%s", r == 2 ? L("Atalho adicionado à Steam", "Shortcut added to Steam") : L("Imagens refeitas", "Images made again"), steam_when());
+    if (r) say_ok(s); else say_err(err);
+    gsum_reset();
+}
 // the in-game menu writes the same game.env and settings.ini: read again after a run, or the next change on this page wrote the options as they were before it
 static void gp_play(game_t *g) { cache_clear(); play_game(g); gs_load(g); gsum_reset(); }
 static void gp_do(arow_t *r) {   // A on a row

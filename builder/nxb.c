@@ -3490,12 +3490,12 @@ int main(int argc, char **argv) {
         }
         return rc;
     }
-    // --steam-self: a Steam shortcut "Peanuts Native" to this builder's run.sh (Steam reads it at its next start)
+    // --steam-self: a Steam shortcut "Peanuts Native" to this builder's run.sh
     if (argc >= 2 && !strcmp(argv[1], "--steam-self")) {
-        char err[300] = "", run[1200]; uint32_t id = 0;
+        char err[300] = "", run[1200]; uint32_t id = 0; int live;
         snprintf(run, sizeof run, "%s/run.sh", g_exe_dir);
-        int r = steam_add_entry("Peanuts Native", run, g_exe_dir, NULL, &id, err, sizeof err);
-        fprintf(stderr, "nxb: steam-self: %s (appid %u)\n", r == 2 ? "added" : r == 1 ? "already there" : err, id);
+        int r = steam_add_entry("Peanuts Native", run, g_exe_dir, NULL, &id, &live, err, sizeof err); if (live >= 0) close(live);
+        fprintf(stderr, "nxb: steam-self: %s (appid %u%s)\n", r == 2 ? "added" : r == 1 ? "already there" : err, id, steam_how == 1 ? ", Steam open" : "");
         return r ? 0 : 1;
     }
     // --steam-remove-under <dir>: the Steam shortcuts whose program is inside dir go (games deleted by hand)
@@ -3752,7 +3752,7 @@ int main(int argc, char **argv) {
         if (bld.active) build_pump();
         status_pump();
         generic_warm_pump();
-        upd_pump();
+        upd_pump(); steam_all_pump();
         keys_merge(&cur);   // the keyboard works in the screens and in the picker alike
         touch_merge(&cur);  // and the touchscreen: what a tap pressed, a drag's steps
         if (keys_script(&cur)) running = 0;
