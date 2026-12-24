@@ -104,6 +104,9 @@ static void ap_scan(void) {   // the marks as they start: every game that would 
     for (int i = 0; i < ngames && napg + ns < MAXG; i++) if (games[i].dir[0]) { apg_t a; a.gi = i; ap_read(&games[i], &a); a.mark = a.n && !a.own; if (a.n) apg[napg++] = a; else same[ns++] = a; }
     memcpy(apg + napg, same, sizeof *same * (size_t)ns); napg += ns;
 }
+static int ap_n(void) { return napg; }
+static int *ap_gi(int i) { return &apg[i].gi; }
+static void ap_drop(void) { int n = 0; for (int i = 0; i < napg; i++) if (apg[i].gi >= 0) apg[n++] = apg[i]; napg = n; }   // a game that is not there any more
 static int ap_marked(int *own) { int n = 0; *own = 0; for (int i = 0; i < napg; i++) if (apg[i].mark) { n++; *own += apg[i].own; } return n; }
 static int ap_run(void) {   // the marked games get the values; returns how many
     int done = 0;

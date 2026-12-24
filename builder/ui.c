@@ -994,6 +994,24 @@ static int un_backup(const game_t *g) {   // <date>_uninstall.tar.gz, made befor
     if (!WIFEXITED(st) || WEXITSTATUS(st) || !is_file(out)) { unlink(out); return 0; }
     return 1;
 }
+// games[] is read again while a page, a question or the Apply list is open (an installation that ends, a copy, a card put back): each index follows its game by its folder.
+// Before, "Uninstall X?" answered after another game came in took the one that had moved into X's place
+static char hold_cur[1024], hold_un[1024], hold_lib[1024], (*hold_ap)[700]; static int hold_nap;
+static int game_at(const char *dir) { if (dir[0]) for (int i = 0; i < ngames; i++) if (!strcmp(games[i].dir, dir)) return i; return -1; }
+static const char *dir_at(int i) { return i >= 0 && i < ngames ? games[i].dir : ""; }
+static int ap_n(void); static int *ap_gi(int i); static void ap_drop(void);   // defaults.c
+static void sel_hold(void) {
+    snprintf(hold_cur, sizeof hold_cur, "%s", dir_at(cur_game)); snprintf(hold_un, sizeof hold_un, "%s", dir_at(un_gi)); snprintf(hold_lib, sizeof hold_lib, "%s", dir_at(lib_sel));
+    hold_nap = 0; int n = ap_n(); if (n && !hold_ap) hold_ap = malloc(MAXG * sizeof *hold_ap);
+    if (hold_ap) for (int i = 0; i < n; i++) snprintf(hold_ap[hold_nap++], sizeof hold_ap[0], "%s", dir_at(*ap_gi(i)));
+}
+static void sel_back(void) {
+    if (hold_cur[0]) cur_game = game_at(hold_cur);
+    if (hold_un[0]) un_gi = game_at(hold_un);
+    if (hold_lib[0]) { int k = game_at(hold_lib); if (k >= 0) lib_sel = k; else if (lib_sel > ngames) lib_sel = ngames; }
+    for (int i = 0; i < hold_nap; i++) *ap_gi(i) = game_at(hold_ap[i]);
+    if (hold_nap) ap_drop();
+}
 static void un_do(int backup) {
     if (un_gi < 0 || un_gi >= ngames) return;
     game_t *g = &games[un_gi]; if (!g->dir[0]) return;
@@ -1989,6 +2007,7 @@ static void save_auto(const game_t *g) { save_keep(g, "auto"); }
 static char restore_pick[80];
 static void save_restore(void) {
     game_t *g = gpage(); if (!g) return;
+    saves_scan(g);   // bk_dir is this game's again (an installation that ended meanwhile copies another game's save)
     char in[1500]; snprintf(in, sizeof in, "%s/%s", bk_dir, restore_pick);
     // the copy is unpacked beside the save first; only a whole one takes its place, and the save of now goes to save.before-restore then
     char *argv[] = {"sh", "-c", "D=$1; T=\"$D/.save-restore\"; rm -rf \"$T\"; mkdir \"$T\" || exit 1\n"
@@ -3926,11 +3945,13 @@ static void steam_off(void) {
     int r = steam_remove_under(g->dir, err, sizeof err); if (r < 0) say_err(err); else say_ok(L("Atalho removido: reinicie a Steam para ver", "Shortcut removed: restart Steam to see it")); gsum_reset();
 }
 static void steam_on(const game_t *g) { char err[300] = ""; int r = steam_add(g, err, sizeof err); (r ? say_ok : say_err)(r ? (r == 2 ? L("Atalho adicionado: reinicie a Steam para ver", "Shortcut added: restart Steam to see it") : L("Imagens refeitas: reinicie a Steam para ver", "Images made again: restart Steam to see them")) : err); gsum_reset(); }
+// the in-game menu writes the same game.env and settings.ini: read again after a run, or the next change on this page wrote the options as they were before it
+static void gp_play(game_t *g) { cache_clear(); play_game(g); gs_load(g); gsum_reset(); }
 static void gp_do(arow_t *r) {   // A on a row
     game_t *g = gpage(); if (!g) return;
     if (mc_do(r)) { gsum_reset(); cache_clear(); return; }
     switch (r->act) {
-        case AC_PLAY: cache_clear(); play_game(g); gsum_reset(); break;
+        case AC_PLAY: gp_play(g); break;
         case AC_GO: gp_go(r->arg); break;
         case AC_GS: gs_sel = 0; gs_pane = 0; gs_cat = r->arg; gs_filter(); go(SCR_GAMESET); break;
         case AC_COPYNOW: save_backup(); gsum_reset(); break;
@@ -3963,7 +3984,7 @@ static void game_handle(void) {
     if (press_lt() || press_lb()) { gp_go(gp_sub - 1); return; }
     if (press_rt() || press_rb()) { gp_go(gp_sub + 1); return; }
     if (press_b()) { go(SCR_LIB); return; }
-    if (press_y() && gp_sub != GP_HOME) { cache_clear(); play_game(g); gsum_reset(); return; }
+    if (press_y() && gp_sub != GP_HOME) { gp_play(g); return; }
     gp_rows(g); gp_fix();
     if (edge_up()) { int i = gp_row - 1; while (i >= 0 && !row_ok(&arow[i])) i--; if (i >= 0) gp_row = i; }
     if (edge_down()) { int i = gp_row + 1; while (i < narow && !row_ok(&arow[i])) i++; if (i < narow) gp_row = i; }

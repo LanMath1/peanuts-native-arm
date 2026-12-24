@@ -808,7 +808,9 @@ static void game_mods_link(const char *dir) {
     if (symlink(tgt, link)) fprintf(stderr, "nxb: mods: link %s -> %s failed: %s\n", link, tgt, strerror(errno));
 }
 static void lib_sort(void);   // ui.c: Settings > Library order
+static void sel_hold(void); static void sel_back(void);   // ui.c: what points into games[] follows its game to its new place
 static void scan_library(void) {
+    sel_hold();
     ngames = 0;
     DIR *d = opendir(builds_dir);
     if (d) {
@@ -827,6 +829,7 @@ static void scan_library(void) {
     { char pk[1200]; snprintf(pk, sizeof pk, "%s/pack", g_port); add_flat_nups(pk); }
     qsort(games, ngames, sizeof *games, cmp_game);
     lib_sort();
+    sel_back();
 }
 
 // ------------------------------------------------------------------ detection (Games Folder / Update-DLCs Folder)
@@ -1260,7 +1263,7 @@ static void ensure_game_settings(game_t *g) {
 
 // ------------------------------------------------------------------ picker
 typedef struct { char name[320]; int kind; } entry_t;   // 0 dir, 1 file, 2 "use this"
-static entry_t ent[512]; static int nent;
+static entry_t ent[4096]; static int nent;
 enum { PICK_GAMES, PICK_ADDONS, PICK_BKEYS, PICK_SKEYS, PICK_BUILDS, PICK_HOST, PICK_COPYDEST, PICK_CHEAT, PICK_MOD, PICK_N };
 static const char *PICK_TITLE[] = {
     "Pasta dos jogos  ·  Games folder", "Updates e DLCs  ·  Updates and DLC", "prod.keys", "prod.keys",
@@ -1583,7 +1586,7 @@ static void prog_tick(uint64_t now) {
     prog.eta_sec = prog.eta_sec < 0 ? eta : (int)(0.7 * (double)prog.eta_sec + 0.3 * (double)eta);
 }
 static void fmt_eta(int sec, char *out, size_t n) {
-    if (sec < 0) { snprintf(out, n, "calculando"); return; }
+    if (sec < 0) { snprintf(out, n, "%s", ui_lang ? "working it out" : "calculando"); return; }
     if (sec < 60) snprintf(out, n, "~%d s", sec);
     else if (sec < 3600) snprintf(out, n, "~%d min", (sec + 30) / 60);
     else snprintf(out, n, "~%d h %02d min", sec / 3600, (sec % 3600) / 60);
