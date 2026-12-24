@@ -799,6 +799,7 @@ static void ver_text(const det_t *d, int v, char *out, size_t n) {   // "v458752
 // the support line: its text and colour
 static void sup_text(const det_t *d, char *out, size_t n, SDL_Color *c) {
     int up = d->use_upd && d->upd_ver >= 0;
+    if (d->done && inst_update(d) != 1 && det_ready(d)) { snprintf(out, n, "%s", L("Instalado", "Installed")); *c = U_OK; return; }   // not about the dumps in the folder
     if (!d->prof) { snprintf(out, n, "%s", L("Não suportado: este jogo não tem perfil", "Not supported: this game has no profile")); *c = U_BAD; return; }
     if (det_ok(d)) {
         snprintf(out, n, "%s", up ? L("Suportado, com o update", "Supported, with the update") : d->upd_ver >= 0 ? L("Suportado, sem o update", "Supported, without the update") : L("Suportado", "Supported"));
@@ -845,11 +846,16 @@ static int inst_panel_ok(int r) {   // which panel rows exist now
     if (r == IP_STOP) return q && (bld.active || qactive);
     const det_t *d = !q && inst_filter != IF_UNINST && inst_cur >= 0 ? &det[inst_cur] : NULL;
     if (!d || (bld.active && inst_cur == inst_current())) return 0;   // the game installing now: no options
+    if (d->done && inst_update(d) != 1) return 0;   // made from what is installed: the dumps do not matter
     return r == IP_UPD ? d->upd_ver >= 0 : r == IP_FORCE ? d->prof && !det_ok(d) : 0;
 }
 // what a game's files weigh: the base, its update and DLC
 static long long det_bytes(const det_t *d) {
     long long n = 0; struct stat st;
+    if (det_work(d) == 2) {   // the DLC it lacks, alone
+        for (int j = 0; j < ngames; j++) if (!strncmp(games[j].tid, d->app, 13) && games[j].dir[0]) { for (int k = 0; k < d->nadd; k++) if (dlc_wanted(d->add[k], games[j].dir) && !stat(d->add[k], &st)) n += st.st_size; break; }
+        return n;
+    }
     if (!stat(d->path, &st)) n += st.st_size;
     for (int k = 0; k < d->nadd; k++) if (!stat(d->add[k], &st)) n += st.st_size;
     return n;
@@ -893,7 +899,7 @@ void hist_record(int ok, int canceled, uint64_t start_ms) {
     for (char *c = name; *c; c++) if (*c == '\t') *c = ' ';
     char why[300]; snprintf(why, sizeof why, "%s", ok || canceled ? "" : bld.err); for (char *c = why; *c; c++) if (*c == '\t' || *c == '\n') *c = ' ';
     long secs = (long)((sdl.GetTicks() - start_ms) / 1000);
-    fprintf(f, "%ld\t%s\t%s\t%d\t%ld\t%d\t%lld\t%s\n", (long)time(NULL), qapp, name[0] ? name : qapp, canceled ? 2 : ok ? 1 : 0, secs, bld.host_only, d ? det_bytes(d) : 0, why);
+    fprintf(f, "%ld\t%s\t%s\t%d\t%ld\t%d\t%lld\t%s\n", (long)time(NULL), qapp, name[0] ? name : qapp, canceled ? 2 : ok ? 1 : 0, secs, g_dlc_job ? 2 : bld.host_only, d ? det_bytes(d) : 0, why);
     fclose(f);
 }
 // seconds a build of this game should take here, from the builds that went well (its own first, else by size); -1 without any
@@ -922,13 +928,9 @@ static void bld_dur(int sec, char *o, size_t n) {
     else if (sec < 3600) snprintf(o, n, "%d min", (sec + 30) / 60);
     else snprintf(o, n, "%d h %02d min", sec / 3600, (sec % 3600) / 60);
 }
-static int det_host_only(const det_t *d) {   // what a queued game will build: only its host (as queue_prepare decides)
-    if (!d->done || !(d->need_host || d->host_old)) return 0;
-    for (int j = 0; j < ngames; j++) if (!strncmp(games[j].tid, d->app, 13) && (stale_bits(games[j].dir) & (ST_CODE | ST_SHADERS))) return 0;
-    return 1;
-}
-static void det_kind(const det_t *d, int host_only, char *o, size_t n) {
-    if (host_only) snprintf(o, n, "%s", L("só o host", "host only"));
+static void det_kind(const det_t *d, int work, char *o, size_t n) {   // work: nxb.c det_work
+    if (work == 2) snprintf(o, n, "%s", L("só a DLC", "the DLC only"));
+    else if (work) snprintf(o, n, "%s", L("só o host", "host only"));
     else if (d && d->use_upd && d->upd_ver >= 0) {
         const char *disp = NULL; for (int k = 0; k < d->nbuild; k++) if (d->bver[k] == d->upd_ver) disp = d->bdisp[k];
         if (disp) snprintf(o, n, "%s %s", L("com o update", "with the update"), disp); else snprintf(o, n, "%s v%d", L("com o update", "with the update"), d->upd_ver);
@@ -937,7 +939,7 @@ static void det_kind(const det_t *d, int host_only, char *o, size_t n) {
 // Updates: what kind of update an installed game has, for the note on the panel: its title, a few words, its colours; 0 none
 static int upd_note(const det_t *d, const char **title, char *desc, size_t n, SDL_Color *c, SDL_Color *bg) {
     int u = inst_update(d); if (!u) return 0;
-    char v[80], et[40]; int est = build_estimate(d, u == 3);
+    char v[80], et[40]; int est = build_estimate(d, u == 3 ? 1 : u == 4 ? 2 : 0);
     if (est > 0) fmt_eta(est, et, sizeof et); else snprintf(et, sizeof et, "%s", u == 3 ? "~2 min" : L("15 a 40 min", "15 to 40 min"));
     if (u == 1) {
         ver_text(d, d->upd_ver >= 0 ? d->upd_ver : d->base_ver, v, sizeof v);
@@ -945,9 +947,12 @@ static int upd_note(const det_t *d, const char **title, char *desc, size_t n, SD
         snprintf(desc, n, L("A pasta dos jogos tem uma versão mais nova (%s). Atualizar instala o jogo de novo com ela (%s); o save continua.",
                             "The games folder has a newer version (%s). Updating installs the game again with it (%s); the save stays."), v, et);
     } else if (u == 4) {
-        *title = L("DLC nova", "New DLC"); *c = U_ACC; *bg = U_CARD2;
-        snprintf(desc, n, "%s", L("A pasta tem DLC que este jogo ainda não tem. Atualizar importa só a DLC (de segundos a poucos minutos): o jogo instalado não muda e o save continua.",
-                                  "The folder has DLC this game does not have yet. Updating imports the DLC only (seconds to a few minutes): the installed game stays as it is, and so does the save."));
+        *title = d->dlc_new == 2 ? L("Preparar a DLC", "Prepare the DLC") : L("DLC nova", "New DLC"); *c = U_ACC; *bg = U_CARD2;
+        if (d->dlc_new == 2) snprintf(desc, n, "%s", L("A DLC deste jogo está instalada, mas falta conferir os shaders dela: sem eles, algo novo da DLC pode não aparecer. O jogo e o save não mudam.",
+                                                       "This game's DLC is installed, but its shaders were not looked at yet: without them something the DLC adds may not show. The game and the save stay as they are."));
+        else
+        snprintf(desc, n, "%s", L("A pasta tem DLC que este jogo ainda não tem, ou uma versão mais nova dela. Atualizar instala só a DLC e os shaders dela: o jogo instalado não muda e o save continua.",
+                                  "The folder has DLC this game does not have yet, or a newer version of it. Updating installs the DLC only, with its shaders: the installed game stays as it is, and so does the save."));
     } else if (u == 2) {
         *title = L("Atualização de perfil", "Profile update"); *c = U_WARN; *bg = U_WTINT;
         snprintf(desc, n, L("O perfil deste jogo mudou (código ou shaders). Recomendada: o jogo é recompilado com o perfil novo (%s); o save continua.",
@@ -1032,7 +1037,7 @@ static void q_rows(void) {
     nqrows = 0; bh_load(); int cur = inst_current(), rh = kit_rh(), hh = lh(F_SMALL) + 12;
     if (bld.active) qrows[nqrows++] = (qrow_t){0, cur, q_card_h(), ""};
     int nn = 0, tot = 0;
-    for (int i = 0; i < ndet; i++) if (det[i].sel && i != cur) { nn++; int e = build_estimate(&det[i], det_host_only(&det[i])); if (e > 0) tot += e; }
+    for (int i = 0; i < ndet; i++) if (det[i].sel && i != cur) { nn++; int e = build_estimate(&det[i], det_work(&det[i])); if (e > 0) tot += e; }
     if (nn) {
         if (bld.active) { qrow_t *q = &qrows[nqrows++]; *q = (qrow_t){3, 0, hh, ""}; char et[40]; if (tot > 0) { fmt_eta(tot, et, sizeof et); snprintf(q->lab, sizeof q->lab, "%s (%d)  ·  %s", L("A seguir", "Next"), nn, et); } else snprintf(q->lab, sizeof q->lab, "%s (%d)", L("A seguir", "Next"), nn); }
         for (int pos = 1, nq = queue_left(); pos <= nq; pos++) for (int i = 0; i < ndet; i++) if (queue_pos(i) == pos && i != cur) { qrows[nqrows++] = (qrow_t){1, i, rh, ""}; break; }
@@ -1048,7 +1053,7 @@ static void inst_draw_now(int x, int y, int w, int h, int on) {   // the game in
     kit_box(x, y, w, h, 18, on ? 4 : 0, U_ACC, U_CARD);
     int px = x + 28, pw = w - 56, cs = lh(F_ROW) + lh(F_SMALL), cy = y + 22;
     draw_cover(cd ? cd->tid : cg ? cg->tid : qapp, cd ? NULL : cg ? cg->dir : NULL, nm, px, cy, cs, cs, 255);
-    det_kind(cd, bld.host_only, a, sizeof a); int kw = text_w(F_SMALL, a);
+    det_kind(cd, g_dlc_job ? 2 : bld.host_only, a, sizeof a); int kw = text_w(F_SMALL, a);
     textt(px + pw - kw, text_mid(cy, lh(F_ROW), F_SMALL), F_SMALL, a, U_DIM, 0);
     textt(px + cs + 22, cy, F_ROW, nm, U_TEXT, pw - cs - 22 - kw - 24); cy += lh(F_ROW);
     bld_dur((int)((sdl.GetTicks() - prog.start) / 1000), a, sizeof a);
@@ -1056,9 +1061,10 @@ static void inst_draw_now(int x, int y, int w, int h, int on) {   // the game in
     else { fmt_eta(prog.eta_sec, b, sizeof b); snprintf(t, sizeof t, "%s %s  ·  %s", L("Começou há", "Started"), a, prog.eta_sec < 0 ? L("calculando o tempo", "working out the time") : ""); if (prog.eta_sec >= 0) { size_t n = strlen(t); snprintf(t + n, sizeof t - n, "%s %s", L("faltam", "left:"), b); } }
     textt(px + cs + 22, cy, F_SMALL, t, qstopped ? U_WARN : U_DIM, pw - cs - 22); cy += lh(F_SMALL) + 18;
     // the steps
-    int segs[4] = {SEG_HOST, SEG_IMPORT, SEG_PACK, SEG_SHADERS}, ns = bld.host_only ? 1 : 4, cw = (pw - (ns - 1) * 10) / ns, sh = lh(F_TINY) + 20;
+    static const int whole[4] = {SEG_HOST, SEG_IMPORT, SEG_PACK, SEG_SHADERS}, of_dlc[2] = {SEG_IMPORT, SEG_SHADERS};
+    const int *segs = g_dlc_job ? of_dlc : whole; int ns = bld.host_only ? 1 : g_dlc_job ? 2 : 4, cw = (pw - (ns - 1) * 10) / ns, sh = lh(F_TINY) + 20;
     for (int k = 0; k < ns; k++) {
-        int sg = segs[k], done = bld.host_only ? 0 : prog.seg > sg, now = bld.host_only ? 1 : prog.seg == sg, cx = px + k * (cw + 10);
+        int sg = segs[k], done = bld.host_only ? 0 : prog.seg > sg, now = bld.host_only ? 1 : g_dlc_job ? (sg == SEG_IMPORT) == (prog.seg <= SEG_IMPORT) : prog.seg == sg, cx = px + k * (cw + 10);
         rrect(cx, cy, cw, sh, 12, now ? (qstopped ? U_WARN : U_BANANA) : done ? U_CARD2 : U_BG2);
         const char *lb = seg_label(sg); int lw = text_w(F_TINY, lb) + (done ? 26 : 0), lx = cx + (cw - lw) / 2;
         if (done) { check_mark_c(lx, cy + sh / 2 - 9, 18, U_OK); lx += 26; }
@@ -1090,14 +1096,14 @@ static void inst_draw_queue(int y) {   // the queue's rows
         if (q->kind == 0) { inst_draw_now(KX, cy, KW, h[i], on == 1); continue; }
         char t[400], a[120], b[200]; int cs = h[i] - 16;
         if (q->kind == 1) {
-            const det_t *d = &det[q->i]; char pn[256]; pretty_name(d->name, pn, sizeof pn); int ho = det_host_only(d), e = build_estimate(d, ho);
+            const det_t *d = &det[q->i]; char pn[256]; pretty_name(d->name, pn, sizeof pn); int ho = det_work(d), e = build_estimate(d, ho);
             snprintf(t, sizeof t, "%d.  %s%s", ++place, pn, d->force ? L("  (forçado)", "  (forced)") : ""); det_kind(d, ho, a, sizeof a);
             if (e > 0) { char et[60]; fmt_eta(e, et, sizeof et); if (ui_detail) snprintf(b, sizeof b, "%s  ·  %s", a, et); else snprintf(b, sizeof b, "%s", et); } else snprintf(b, sizeof b, "%s", a);
             kit_row(KX, KW, cy, h[i], on, 8 + cs + 18, t, U_TEXT, b, U_DIM, KR_SMALL); draw_cover(d->tid, NULL, d->name, KX + 8, cy + 8, cs, cs, 255);
         } else {
             const bh_t *e = &bh[q->i]; char wh[60]; fmt_when(e->end, wh, sizeof wh);
             SDL_Color c = e->result == 1 ? U_DIM : e->result == 2 ? U_DIM : U_BAD;
-            if (e->result == 1) { bld_dur(e->secs, a, sizeof a); if (ui_detail) snprintf(b, sizeof b, "%s%s  ·  %s", e->host_only ? L("só o host, ", "host only, ") : "", a, wh); else snprintf(b, sizeof b, "%s", wh); }
+            if (e->result == 1) { bld_dur(e->secs, a, sizeof a); if (ui_detail) snprintf(b, sizeof b, "%s%s  ·  %s", e->host_only == 2 ? L("só a DLC, ", "DLC only, ") : e->host_only ? L("só o host, ", "host only, ") : "", a, wh); else snprintf(b, sizeof b, "%s", wh); }
             else snprintf(b, sizeof b, "%s", e->result == 2 ? L("Cancelado", "Cancelled") : L("Falhou", "Failed"));
             kit_row(KX, KW, cy, h[i], on, 76, e->name, U_TEXT, b, c, KR_SMALL);
             int ix = KX + 40, iy = cy + h[i] / 2; if (e->result == 1) check_mark_c(ix - 13, iy - 13, 26, U_OK); else { circle(ix, iy, 13, c); text_center(ix, iy - 14, F_SMALL, e->result == 2 ? "–" : "!", U_BG); }
@@ -1131,7 +1137,7 @@ static void inst_panel_queue(int x, int w, int y) {
         y += kit_head(x, y, w, e->name, e->result == 1 ? L("Instalado. Está na biblioteca.", "Installed. It is in the library.") : e->result == 2 ? L("A instalação foi cancelada por você.", "You cancelled the installation.") : what, 4);
         fmt_when(e->end, a, sizeof a); y += kit_fact(x, y, w, L("Quando", "When"), a, U_TEXT);
         bld_dur(e->secs, a, sizeof a); y += kit_fact(x, y, w, L("Levou", "It took"), a, U_TEXT);
-        y += kit_fact(x, y, w, L("O que foi feito", "What was made"), e->host_only ? L("Só o host", "The host only") : L("O jogo", "The game"), U_TEXT);
+        y += kit_fact(x, y, w, L("O que foi feito", "What was made"), e->host_only == 2 ? L("Só a DLC", "The DLC only") : e->host_only ? L("Só o host", "The host only") : L("O jogo", "The game"), U_TEXT);
         if (e->result == 0) { y += 14; y += text_wrap(x, y + font_shift[F_SMALL], F_SMALL, help, U_TEXT, w, lh(F_SMALL), 4) + 14; if (ui_detail) text_wrap(x, y + font_shift[F_TINY], F_TINY, e->err, U_FAINT, w, lh(F_TINY), 4); }
         if (e->result != 1) { hit_pad(x, foot - kit_bh(), w, kit_bh(), HP_A); kit_button(x, foot - kit_bh(), w, KB_MAIN, 0, "A", L("Tentar de novo", "Try again")); }
         return;
@@ -1141,7 +1147,7 @@ static void inst_panel_queue(int x, int w, int y) {
                          : nq ? L("O console pode ficar de lado enquanto instala. Os shaders levam a maior parte do tempo.", "The console can be put down while it installs. The shaders take most of the time.") : "";
     y += kit_head(x, y, w, tt, hp, 4);
     long long need = 0; int tot = 0, all = 1;
-    for (int i = 0; i < ndet; i++) if (det[i].sel) { need += det_host_only(&det[i]) ? 0 : det_bytes(&det[i]); if (i == inst_current()) { if (prog.eta_sec > 0) tot += prog.eta_sec; continue; } int e = build_estimate(&det[i], det_host_only(&det[i])); if (e > 0) tot += e; else all = 0; }
+    for (int i = 0; i < ndet; i++) if (det[i].sel) { need += det_work(&det[i]) ? 0 : det_bytes(&det[i]); if (i == inst_current()) { if (prog.eta_sec > 0) tot += prog.eta_sec; continue; } int e = build_estimate(&det[i], det_work(&det[i])); if (e > 0) tot += e; else all = 0; }
     struct statvfs fs; long long fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0;
     if (nq || run) {
         if (qactive) snprintf(t, sizeof t, L("%d de %d", "%d of %d"), qdone + 1, qdone + nq); else snprintf(t, sizeof t, "%d", nq);
@@ -1190,10 +1196,10 @@ static void inst_panel_game(int x, int w, int y) {   // the game under the focus
     }
     int oh = lh(F_ROW) + 22, no = inst_panel_ok(IP_UPD) + inst_panel_ok(IP_FORCE), fh = lh(F_SMALL) + 8, lim = room - no * (oh + 8) - (no ? 14 : 0);
     // the facts: its size, the room left, the time; with more detail its versions and what the profile builds
-    long long need = det_bytes(d); struct statvfs fs; long long fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0; int est = build_estimate(d, det_host_only(d));
-    if (y + fh <= lim) { size_text(need, v, sizeof v); y += kit_fact(x, y, w, L("Tamanho dos arquivos", "Size of the files"), v, U_TEXT); }
+    long long need = det_bytes(d); struct statvfs fs; long long fr = !statvfs(builds_dir, &fs) ? (long long)fs.f_bavail * fs.f_frsize : 0; int work = det_work(d), est = build_estimate(d, work); if (inst_filter == IF_UPD && d->dlc_new == 2 && work == 2) need = 0;
+    if (need && y + fh <= lim) { size_text(need, v, sizeof v); y += kit_fact(x, y, w, L("Tamanho dos arquivos", "Size of the files"), v, U_TEXT); }
     if (y + fh <= lim) { size_text(fr, v, sizeof v); y += kit_fact(x, y, w, L("Espaço livre", "Free space"), v, fr > need * 2 ? U_TEXT : U_BAD); }
-    if (y + fh <= lim) { if (est > 0) fmt_eta(est, v, sizeof v); else snprintf(v, sizeof v, "%s", L("15 a 40 min", "15 to 40 min")); y += kit_fact(x, y, w, L("Tempo", "Time"), v, U_TEXT); }
+    if (y + fh <= lim) { if (est > 0) fmt_eta(est, v, sizeof v); else snprintf(v, sizeof v, "%s", work == 2 ? L("poucos minutos", "a few minutes") : L("15 a 40 min", "15 to 40 min")); y += kit_fact(x, y, w, L("Tempo", "Time"), v, U_TEXT); }
     if (ui_detail) {
         ver_text(d, d->base_ver, v, sizeof v); if (y + fh <= lim) y += kit_fact(x, y, w, "Base", v, U_TEXT);
         if (d->upd_ver >= 0) ver_text(d, d->upd_ver, v, sizeof v); else snprintf(v, sizeof v, "—"); if (y + fh <= lim) y += kit_fact(x, y, w, "Update", v, d->upd_ver >= 0 && !det_sup(d, 1) ? U_WARN : U_TEXT);
@@ -1247,7 +1253,7 @@ static void scr_install(void) {
             }
             const det_t *d = &det[rows[k]]; int bs = 40;
             const char *bd = badge_of(d, &c);
-            if (d->done) { int u = inst_update(d); bd = u == 4 ? L("DLC nova", "New DLC") : u == 1 ? L("Versão nova", "New version") : u == 2 ? L("Perfil novo", "New profile") : d->need_host ? L("Host (obrigatório)", "Host (required)") : L("Host (opcional)", "Host (optional)"); c = u == 1 || u == 4 ? U_ACC : u == 2 ? U_WARN : d->need_host ? U_BAD : U_DIM; }
+            if (d->done) { int u = inst_update(d); bd = u == 4 ? (d->dlc_new == 2 ? L("Preparar a DLC", "Prepare the DLC") : L("DLC nova", "New DLC")) : u == 1 ? L("Versão nova", "New version") : u == 2 ? L("Perfil novo", "New profile") : d->need_host ? L("Host (obrigatório)", "Host (required)") : L("Host (opcional)", "Host (optional)"); c = u == 1 || u == 4 ? U_ACC : u == 2 ? U_WARN : d->need_host ? U_BAD : U_DIM; }
             else if (det_ok(d) && !d->bringup) { size_text(det_bytes(d), v, sizeof v); bd = v; c = U_DIM; }   // nothing to say about it: its size
             if (bld.active && !strcmp(d->app, qapp)) { bd = qstopped ? L("Pausado", "Paused") : L("Instalando…", "Installing…"); c = U_ACC; }
             pretty_name(d->name, t, sizeof t); kit_card(KX, KW, ry, rh, st);
@@ -1280,9 +1286,9 @@ static int inst_current(void) {
 // X: every supported game (but the one building) into the queue, or, when they all are, out of it
 static void queue_all_toggle(void) {
     int cur = inst_current(), all = 1, any = 0;
-    for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force) && inst_pass(&det[i], inst_filter)) { any = 1; if (!det[i].sel) all = 0; }
+    for (int i = 0; i < ndet; i++) if (i != cur && det_ready(&det[i]) && inst_pass(&det[i], inst_filter)) { any = 1; if (!det[i].sel) all = 0; }
     if (!any) { say_warn(L("Nenhum jogo suportado para pôr na fila", "No supported game to queue")); return; }
-    for (int i = 0; i < ndet; i++) if (i != cur && (det_ok(&det[i]) || det[i].force) && inst_pass(&det[i], inst_filter)) queue_mark(i, !all);
+    for (int i = 0; i < ndet; i++) if (i != cur && det_ready(&det[i]) && inst_pass(&det[i], inst_filter)) queue_mark(i, !all);
     say(all ? L("Fila esvaziada", "Queue cleared") : L("Todos os jogos suportados na fila", "Every supported game queued"));
 }
 static int inst_ask_i = -1;   // the game the compatibility question is about
@@ -1303,7 +1309,7 @@ static void inst_toggle(int i) {
     }
     if (d->sel) { queue_mark(i, 0); char pn[256], s[400]; pretty_name(d->name, pn, sizeof pn); snprintf(s, sizeof s, "%s %s", pn, L("saiu da fila", "left the queue")); say(s); return; }
     if (!d->prof) { say_err(L("Este jogo não tem perfil: não há como instalá-lo", "This game has no profile: it cannot be installed")); return; }
-    if (!det_ok(d) && !d->force) {
+    if (!det_ready(d)) {
         if (d->upd_ver >= 0 && det_sup(d, !d->use_upd)) {
             say_err(d->use_upd ? L("O update não é suportado: desligue \"Instalar com o update\" (›)", "The update is not supported: turn \"Install with the update\" off (›)")
                            : L("Só é suportado com o update: ligue \"Instalar com o update\" (›)", "Only supported with the update: turn \"Install with the update\" on (›)"));
@@ -3302,7 +3308,7 @@ enum { GP_HOME, GP_SET, GP_MODS, GP_SAVES, GP_STEAM, GP_FILES, GP_N };
 static int gp_sub, gp_row, gp_pane, gp_ch;   // the open subject, its row, the focus on the panel's choices (where to copy to) and the choice under it
 // a subject's rows: an action (A), a switch (A), a line of facts, or a heading
 enum { RW_ACT, RW_INFO, RW_HEAD, RW_SWITCH };
-enum { AC_NONE, AC_PLAY, AC_GO, AC_GS, AC_COPYNOW, AC_RESTORE, AC_STEAM, AC_STEAM_ART, AC_COPY, AC_MOVE, AC_REMOVE, AC_REBUILD, AC_WHERE,
+enum { AC_NONE, AC_PLAY, AC_GO, AC_GS, AC_COPYNOW, AC_RESTORE, AC_STEAM, AC_STEAM_ART, AC_COPY, AC_MOVE, AC_REMOVE, AC_REBUILD, AC_WHERE, AC_DLC,
        AC_CH_MASTER, AC_CH_TOGGLE, AC_CH_IMPORT, AC_CH_DELFILE, AC_MOD_TOGGLE, AC_MOD_IMPORT, AC_MOD_PURGE, AC_MOD_BUILD, AC_MOD_SHADERS, AC_MOD_PORT };
 typedef struct { int type, act, arg; char lab[160], val[300]; SDL_Color vc; const char *help; } arow_t;
 static arow_t arow[80]; static int narow;
@@ -3730,6 +3736,7 @@ static const char *update_label(const game_t *g, const char **val, SDL_Color *c,
     }
     return L("Refazer o jogo", "Make the game again");
 }
+static int dlc_count(const char *dir) { char p[1400], ln[64]; int n = 0; snprintf(p, sizeof p, "%s/addons.txt", dir); FILE *f = fopen(p, "r"); while (f && fgets(ln, sizeof ln, f)) if (strlen(ln) > 16) n++; if (f) fclose(f); return n; }
 static void gp_rows(const game_t *g) {   // the open subject's rows
     narow = 0; char v[600]; SDL_Color c; arow_t *r;
     switch (gp_sub) {
@@ -3763,6 +3770,9 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             const char *uv, *uh, *ul = update_label(g, &uv, &c, &uh); row_add(RW_ACT, AC_REBUILD, ul, uv, c, uh);
             row_add(RW_ACT, AC_COPY, L("Copiar para…", "Copy to…"), "", U_TEXT, L("Uma cópia da pasta inteira, com o save. Ela funciona sozinha, até em outro console.", "A copy of the whole folder, with the save. It works on its own, even on another console."));
             row_add(RW_ACT, AC_MOVE, L("Mover para…", "Move to…"), "", U_TEXT, L("Leva a pasta do jogo para outro lugar, como o cartão SD.", "Takes the game's folder somewhere else, such as the SD card."));
+            int nd = dlc_count(g->dir); if (nd) snprintf(v, sizeof v, nd == 1 ? L("%d instalada", "%d installed") : L("%d instaladas", "%d installed"), nd); else snprintf(v, sizeof v, "%s", L("Nenhuma", "None"));
+            row_add(RW_INFO, AC_DLC, "DLC", v, U_DIM, L("Para instalar mais, ponha os arquivos na pasta de Updates e DLCs e abra Instalar › Atualizações: só a DLC entra, o jogo não é refeito.",
+                                                        "To install more, put the files in the Updates and DLC folder and open Install › Updates: the DLC alone goes in, the game is not made again."));
             char sz[40]; size_text(game_bytes(g->dir), sz, sizeof sz); row_add(RW_INFO, AC_WHERE, L("Pasta do jogo", "The game's folder"), sz, U_DIM, L("Ela funciona sozinha: dá para copiar para outro console e abrir pelo run.sh.", "It works on its own: copy it to another console and start its run.sh."));
             row_add(RW_ACT, AC_REMOVE, L("Desinstalar o jogo", "Uninstall the game"), "", U_BAD, L("Apaga a pasta do jogo. Dá para guardar uma cópia do save antes. Seus arquivos .nsp e .xci ficam.", "Deletes the game's folder. You can keep a copy of the save first. Your .nsp and .xci files stay."));
             break; }
@@ -4091,8 +4101,19 @@ static void lib_handle(void) {
 // ---------- a build that failed, in plain words: what went wrong, what helps, Try again / See log
 static void err_plain(const char *e, const char **what, const char **help) {
     char l[400]; snprintf(l, sizeof l, "%s", e ? e : ""); for (char *c = l; *c; c++) *c = (char)tolower((unsigned char)*c);
+    if (strstr(l, "[red] dlc: ")) {   // pn_dlc.py: "<what stopped> (1 of 3) | <file>: <the importer's words>"
+        static char w[300]; const char *f = e ? strstr(e, " | ") : NULL; char nm[160] = ""; if (f) { snprintf(nm, sizeof nm, "%s", f + 3); char *x = strstr(nm, ": "); if (x) *x = 0; }
+        const char *why = f ? strstr(f, ": ") : NULL;
+        if (strstr(l, "not enough room")) { *what = L("Falta espaço no disco para a DLC.", "There is not enough room on the disk for the DLC."); *help = L("Libere espaço e tente de novo. O jogo instalado não mudou.", "Free some space and try again. The installed game did not change."); return; }
+        if (nm[0]) { snprintf(w, sizeof w, "%s %s", L("Não entrou:", "It did not go in:"), nm); *what = w; } else *what = L("A DLC não entrou.", "The DLC did not go in.");
+        if (why && (strcasestr(why, "key") || strcasestr(why, "ticket") || strcasestr(why, "decrypt"))) *help = L("O prod.keys não abre este arquivo: use um tirado do seu console, de um firmware mais novo.", "The prod.keys does not open this file: use one from your console, from a newer firmware.");
+        else if (strstr(l, "the others did")) *help = L("As outras DLCs entraram e ficam. Confira se este arquivo está inteiro; o motivo está no log.", "The other DLC went in and stays. Check that this file is whole; the log says why.");
+        else *help = L("O jogo instalado não mudou. Confira se o arquivo está inteiro e é deste jogo; o motivo está no log.", "The installed game did not change. Check that the file is whole and of this game; the log says why.");
+        return;
+    }
     if (strstr(l, "space") || strstr(l, "enospc") || strstr(l, "espa")) { *what = L("Faltou espaço no disco.", "The disk ran out of space."); *help = L("Libere espaço (ou mude o destino em Configurações) e tente de novo.", "Free some space (or change the destination in Settings) and try again."); return; }
-    if (strstr(l, "key") || strstr(l, "chave")) { *what = L("As chaves (prod.keys) não abrem este jogo.", "The keys (prod.keys) do not open this game."); *help = L("Use um prod.keys tirado do seu console, de um firmware igual ou mais novo que o do jogo.", "Use a prod.keys from your console, from a firmware as new as the game's or newer."); return; }
+    // (" key", not "key": Donkey Kong)
+    if (strstr(l, "keys") || strstr(l, " key") || strstr(l, "chave")) { *what = L("As chaves (prod.keys) não abrem este jogo.", "The keys (prod.keys) do not open this game."); *help = L("Use um prod.keys tirado do seu console, de um firmware igual ou mais novo que o do jogo.", "Use a prod.keys from your console, from a firmware as new as the game's or newer."); return; }
     if (strstr(l, "no base game") || strstr(l, "base")) { *what = L("O arquivo do jogo base não foi achado.", "The base game's file was not found."); *help = L("Confira se o .nsp / .xci ainda está na pasta dos jogos.", "Check that the .nsp / .xci is still in the games folder."); return; }
     if (strstr(l, "is none of the profile") || strstr(l, "not supported") || strstr(l, "version") || strstr(l, "build v")) { *what = L("Esta versão do jogo não é a que o perfil conhece.", "This version of the game is not the one the profile knows."); *help = L("Instale com o update que o perfil suporta (ou sem ele).", "Install with the update the profile supports (or without it)."); return; }
     if (strstr(l, "shader")) { *what = L("A tradução dos shaders falhou.", "Translating the shaders failed."); *help = L("Tente de novo; se repetir, o log ajuda a relatar o problema.", "Try again; if it happens again, the log helps report it."); return; }

@@ -26,7 +26,7 @@ SIZE = re.compile(r'\s+size ([0-9A-Fa-f]{16})\s+(\d+)')
 
 
 def say(m): print(m, flush=True)
-def die(m): say(f'[RED] {m}'); sys.exit(1)
+def die(m): say(f'[RED] DLC: {m}'); sys.exit(1)   # the builder reads it (ui.c err_plain): what stopped, then " | " and the file
 def gb(n): return f'{n / 1e9:.1f} GB' if n >= 1e8 else f'{n / 1e6:.0f} MB'
 
 
@@ -94,7 +94,7 @@ def link(name, to):
 
 def cmd_add(game, keys, files):
     app = game_id(game); exe = importer()
-    if missing := [f for f in files if not f.is_file()]: say(f'[RED] {missing[0]}: no such file')
+    if missing := [f for f in files if not f.is_file()]: say(f'{missing[0]}: no such file')
     files = [f for f in files if f.is_file()]
     found, size = probe(exe, keys, files, app) if files else ({}, {})
     if not found: die('no add-on of this game in the files given')
@@ -134,7 +134,7 @@ def cmd_add(game, keys, files):
         try: shaders(game, app)
         except (Exception, SystemExit) as e: say(f'the DLC\'s shaders were not made: {e}')   # the DLC is in all the same
     say(f'done: {done} add-on(s) in {dlc}')
-    if bad: die((f'{len(bad)} of {len(todo)} DLC files did not go in, the others did. ' if len(todo) > len(bad) else '') + bad[0])
+    if bad: die(('some files did not go in, the others did' if len(todo) > len(bad) else 'the files did not go in') + f' ({len(bad)} of {len(todo)}) | {bad[0]}')
 
 
 def addons(game, app):
@@ -219,6 +219,8 @@ def shaders(game, app):
     shutil.rmtree(work, ignore_errors=True)
     ok = not rc and ((d / 'dmsh_vk.lib').is_file() or (d / 'none').is_file())
     if not ok: (d / 'failed').write_text(f'{rc}\n'); say(f'the DLC\'s shaders could not be made (exit code {rc}): the DLC is in, but some of what it adds may not be drawn')
+    for f in d.iterdir():
+        if f.name not in ('dmsh_vk.lib', 'none', 'failed'): f.unlink()   # the build's own records: this library is made whole each time
     (d / 'for.tsv').write_text(want)
     for o in out.glob('v-*'):
         if o.name != d.name: shutil.rmtree(o, ignore_errors=True)   # an older tools version's

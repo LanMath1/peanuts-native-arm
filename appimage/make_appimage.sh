@@ -49,6 +49,20 @@ echo "$(wc -l < "$STAGE/tables.tsv") tabelas"
 # the Python modules in C (.build/pymod: _nxyaz0, Yaz0 many times faster than its Python loop; _nxaes, Unreal paks), built here (zig, any glibc
 # 2.17+, Python 3.14's ABI): a console without Python's headers (python3-devel, the Odin 3's armadaOS) builds none and decompresses in Python
 if [ -d "$ROOT/peanuts-native/.build/pymod" ]; then mkdir -p "$A/usr/share/peanuts/peanuts-native/.build"; cp -a "$ROOT/peanuts-native/.build/pymod" "$A/usr/share/peanuts/peanuts-native/.build/"; fi
+# the importer (.build/nximport/nximport_cli), built here when it is missing or older than its sources: it reads the covers and what a DLC file holds, and imports a DLC,
+# before any game is installed on that console. Without it the first game's installation built it, and until then a DLC could not go in. Only the program: a console that
+# builds it again starts from its own configuration
+python3 - "$ROOT/peanuts-native/scripts" <<'PY' || { echo "o importador nao compilou"; exit 1; }
+import os, sys, types
+R = sys.argv[1]; port = os.path.join(R, '../../peanuts-port')
+os.environ['PATH'] = os.pathsep.join([os.path.join(port, d) for d in ('bin', 'cmake/bin')] + [os.environ['PATH']])
+z = os.path.join(port, 'zlib-install')
+if os.path.isdir(z): os.environ.update(CMAKE_PREFIX_PATH=z, ZLIB_ROOT=z)
+if os.path.exists(os.path.join(port, 'bin/ninja')): os.environ.setdefault('CMAKE_GENERATOR', 'Ninja')
+sys.path.insert(0, R); import peanuts_build as b
+b.find_importer(types.SimpleNamespace(importer=None))
+PY
+mkdir -p "$A/usr/share/peanuts/peanuts-native/.build/nximport" && cp -p "$ROOT/peanuts-native/.build/nximport/nximport_cli" "$A/usr/share/peanuts/peanuts-native/.build/nximport/" || exit 1
 echo "--- toolchain"
 mkdir -p "$A/usr/share/peanuts/peanuts-port"
 for d in env dotnet cmake bin toolchain zlib-install lib third_party jre; do
