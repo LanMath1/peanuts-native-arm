@@ -417,13 +417,19 @@ static char font_file[512];
 
 static const char *WINDOWS[] = {"960x540", "1280x720", "1600x900", "1920x1080"};
 #define NWINDOWS ((int)(sizeof WINDOWS / sizeof *WINDOWS))
-static int def_window = 3, def_fullscreen = 1, def_volume = 80, def_hud = 1;
+static int def_window = 3, def_fullscreen = 1;
 // Settings › Controls, for every game (~/.config/peanuts/controls.env, which run.sh reads before the game's own game.env): rumble on,
 // its strength in percent, motion on, the gyro inverted horizontally / vertically (DM_MOTION_INVERT), Xbox button labels (DM_XBOX_LABELS)
 static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl_inv_v, ctl_xbox;
-// Settings › App: the language every game starts in ("" = the interface's: pt-BR or en-US) and the one a game gets when it lacks that one (controls.env
-// DM_LANG and DM_LANG_FALLBACK; the host picks among the game's own languages, hle_oe.c dm_lang; a game's page or in-game menu can choose its own)
-static char game_lang[12], game_lang2[12] = "en-US";
+static char ctl_icons[12];     // the buttons' drawing in the games (DM_BUTTON_ICONS: "xbox", "ps"; "" = Nintendo's, with Xbox letters when ctl_xbox)
+// Settings › Games: what a game gets when it is installed (written in its game.env and settings.ini), and what "Apply to games" puts in the ones chosen.
+// From then on the game's own page and in-game menu rule. The keys are the options' (ui.c OPTS; hud, volume and menu_size are settings.ini's)
+enum { D_RES, D_UP, D_SHARP, D_QUAL, D_BORDERS, D_FPS, D_HUD, D_VOL, D_LANG, D_LANG2, D_MENU, NDEF };
+static const char *const DEF_KEY[NDEF] = {"DM_OPMODE", "@up", "DM_VK_FSR_SHARP", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_FPS_TARGET", "hud", "volume", "DM_LANG", "DM_LANG_FALLBACK", "menu_size"};
+static const char *const DEF_FACT[NDEF] = {"", "", "", "", "", "", "1", "80", "", "", "100"};   // as Peanuts comes: "" = automatic (a game's language: Peanuts' own; the other one: en-US)
+static char def_val[NDEF][40] = {"", "", "", "", "", "", "1", "80", "", "", "100"};
+static char def_old_hud[8] = "1", def_old_vol[8] = "80";   // what the games installed before these defaults were kept per game got: not a choice of the player's
+static int def_ver;   // 0: the nxb.ini is of a version whose games' language was one setting for every game (defs_migrate)
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
 static int lib_view_r;   // the library's view: 0 carousel, 1 grid, 2 list
 static int ui_detail;    // Settings › App › Detail on screen: 0 less (the essentials), 1 more (mods, saves, versions...)
@@ -628,6 +634,7 @@ static void keys_merge(pads_t *p) {
 //   <builds>/<Game Name>/<Game Name>.nup              the game data
 //   <builds>/<Game Name>/<titleID>-work/android-pack  the patched code the host loads
 //   <builds>/<Game Name>/save/                        the save and settings.ini
+//   <builds>/<Game Name>/defaults.txt                 which of its settings came from Settings › Games
 //   <builds>/<Game Name>/run.sh                       standalone launcher (a shortcut to it works on its own)
 // The older flat layout (the .nup straight in the folder) is still read, so nothing built before has to move.
 #define MAXG 96
@@ -1082,11 +1089,15 @@ static void load_config(void) {
         else if (!strcmp(line, "host")) snprintf(host_path, sizeof host_path, "%s", v);
         else if (!strcmp(line, "window")) { for (int i = 0; i < NWINDOWS; i++) if (!strcmp(v, WINDOWS[i])) def_window = i; }
         else if (!strcmp(line, "fullscreen")) def_fullscreen = atoi(v) != 0;
-        else if (!strcmp(line, "volume")) { def_volume = atoi(v); if (def_volume < 0) def_volume = 0; if (def_volume > 100) def_volume = 100; }
-        else if (!strcmp(line, "hud")) def_hud = atoi(v) != 0;
+        else if (!strcmp(line, "volume")) { int n = atoi(v); snprintf(def_val[D_VOL], sizeof def_val[0], "%d", n < 0 ? 0 : n > 100 ? 100 : n / 10 * 10); }
+        else if (!strcmp(line, "hud")) { int n = atoi(v); snprintf(def_val[D_HUD], sizeof def_val[0], "%d", n < 0 || n > 3 ? 1 : n); }
+        else if (!strncmp(line, "def.", 4)) { for (int k = 0; k < NDEF; k++) if (!strcmp(line + 4, DEF_KEY[k])) snprintf(def_val[k], sizeof def_val[0], "%s", v); }
+        else if (!strcmp(line, "defs")) def_ver = atoi(v);
+        else if (!strcmp(line, "old_hud")) snprintf(def_old_hud, sizeof def_old_hud, "%.3s", v);
+        else if (!strcmp(line, "old_volume")) snprintf(def_old_vol, sizeof def_old_vol, "%.3s", v);
         else if (!strcmp(line, "lang")) ui_lang = !strcmp(v, "en");
-        else if (!strcmp(line, "game_lang")) snprintf(game_lang, sizeof game_lang, "%s", v);
-        else if (!strcmp(line, "game_lang2")) snprintf(game_lang2, sizeof game_lang2, "%s", v);
+        else if (!strcmp(line, "game_lang")) snprintf(def_val[D_LANG], sizeof def_val[0], "%s", v);
+        else if (!strcmp(line, "game_lang2")) snprintf(def_val[D_LANG2], sizeof def_val[0], "%s", strcmp(v, "en-US") ? v : "");
         else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
         else if (!strcmp(line, "theme")) ui_theme = atoi(v);
         else if (!strcmp(line, "rview")) { lib_view_r = atoi(v); if (lib_view_r < 0 || lib_view_r > 2) lib_view_r = 0; }
@@ -1100,9 +1111,11 @@ static void load_config(void) {
         else if (!strcmp(line, "gyro_invert_h")) ctl_inv_h = atoi(v) != 0;
         else if (!strcmp(line, "gyro_invert_v")) ctl_inv_v = atoi(v) != 0;
         else if (!strcmp(line, "xbox_labels")) ctl_xbox = atoi(v) != 0;
+        else if (!strcmp(line, "button_icons")) snprintf(ctl_icons, sizeof ctl_icons, "%s", !strcmp(v, "xbox") || !strcmp(v, "ps") ? v : "");
         else if (!strcmp(line, "pad_map")) snprintf(ctl_padmap, sizeof ctl_padmap, "%s", v);
     }
     fclose(f);
+    if (!def_ver) { snprintf(def_old_hud, sizeof def_old_hud, "%.3s", def_val[D_HUD]); snprintf(def_old_vol, sizeof def_old_vol, "%.3s", def_val[D_VOL]); }
     // an nxb.ini from another console (or user) names paths this one does not have: the detected ones replace them
     if (!is_file(keys_path)) snprintf(keys_path, sizeof keys_path, "%s", g_keys);
     if (!is_dir(games_dir)) snprintf(games_dir, sizeof games_dir, "%s", g_src);
@@ -1127,15 +1140,14 @@ static void write_controls(void) {
     char d[1100], p[1200], t[1300]; snprintf(d, sizeof d, "%s/.config/peanuts", g_home); mkdir_p(d);
     snprintf(p, sizeof p, "%s/controls.env", d); snprintf(t, sizeof t, "%s.tmp", p);
     FILE *f = fopen(t, "w"); if (!f) return;
-    fprintf(f, "# Peanuts Native: Settings > Controls and the games' language, for every game (the builder writes it; each game's run.sh reads it before game.env)\n");
+    fprintf(f, "# Peanuts Native: Settings > Controls and Peanuts' language, for every game (the builder writes it; each game's run.sh reads it before game.env)\n");
     if (!ctl_rumble) fprintf(f, "DM_RUMBLE=0\n");
     if (ctl_rumble_gain != 100) fprintf(f, "DM_RUMBLE_GAIN=%d.%02d\n", ctl_rumble_gain / 100, ctl_rumble_gain % 100);
     if (!ctl_motion) fprintf(f, "DM_MOTION=0\n");
     if (ctl_inv_h || ctl_inv_v) fprintf(f, "DM_MOTION_INVERT=%s%s\n", ctl_inv_h ? "h" : "", ctl_inv_v ? "v" : "");
-    if (ctl_xbox) fprintf(f, "DM_XBOX_LABELS=1\n");
+    if (ctl_icons[0]) fprintf(f, "DM_BUTTON_ICONS=%s\n", ctl_icons); else if (ctl_xbox) fprintf(f, "DM_XBOX_LABELS=1\n");
     if (ctl_padmap[0]) fprintf(f, "DM_PAD_MAP='%s'\n", ctl_padmap);
-    fprintf(f, "DM_LANG=%s\n", game_lang[0] ? game_lang : ui_lang ? "en-US" : "pt-BR");   // Settings › App, the games' language
-    if (game_lang2[0]) fprintf(f, "DM_LANG_FALLBACK=%s\n", game_lang2);
+    fprintf(f, "DM_LANG=%s\nDM_LANG_FALLBACK=en-US\n", ui_lang ? "en-US" : "pt-BR");   // a game with no language of its own: Peanuts'
     fclose(f); rename(t, p);
 }
 static int g_shot;   // --shot: nothing is written back
@@ -1143,26 +1155,29 @@ static void save_config(void) {
     if (g_shot) return;
     FILE *f = fopen(g_config, "w");
     if (!f) return;
-    fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nwizard=%d\n",
-            keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
+    fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%s\nhud=%s\nlang=%s\nwizard=%d\n",
+            keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_val[D_VOL], def_val[D_HUD],
             ui_lang ? "en" : "pt", wizard_done);
     fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nrview=%d\ndetail=%d\n", lib_order, ui_scale, auto_saves, ui_theme, lib_view_r, ui_detail);
-    fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
-            ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
-    fprintf(f, "game_lang=%s\ngame_lang2=%s\n", game_lang, game_lang2);
+    fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\nbutton_icons=%s\npad_map=%s\n",
+            ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_icons, ctl_padmap);
+    fprintf(f, "game_lang=%s\ngame_lang2=%s\ndefs=1\nold_hud=%s\nold_volume=%s\n", def_val[D_LANG], def_val[D_LANG2][0] ? def_val[D_LANG2] : "en-US", def_old_hud, def_old_vol);
+    for (int k = 0; k < NDEF; k++) if (k != D_HUD && k != D_VOL && k != D_LANG && k != D_LANG2 && strcmp(def_val[k], DEF_FACT[k])) fprintf(f, "def.%s=%s\n", DEF_KEY[k], def_val[k]);   // those four keep the names they had
     fclose(f);
     write_lang();
     write_controls();
 }
-// The default settings for a game that has none yet (the in-game menu then owns them)
+// The settings.ini of a game that has none yet, with Settings › Games' defaults (the game's page and its in-game menu then own it)
+static void defs_note_ini(const char *dir);   // ui.c: which of them came from the defaults
 static void ensure_game_settings(game_t *g) {
     mkdir_p(g->save);
     char ini[1300]; snprintf(ini, sizeof ini, "%s/settings.ini", g->save);
     if (is_file(ini)) return;
     FILE *f = fopen(ini, "w");
     if (!f) return;
-    fprintf(f, "window=%s\nvolume=%d\nmute=0\nhud=%d\nfullscreen=%d\n", WINDOWS[def_window], def_volume, def_hud, def_fullscreen);
+    fprintf(f, "window=%s\nvolume=%s\nmute=0\nhud=%s\nfullscreen=%d\nmenu_size=%s\n", WINDOWS[def_window], def_val[D_VOL], def_val[D_HUD], def_fullscreen, def_val[D_MENU]);
     fclose(f);
+    if (g->dir[0]) defs_note_ini(g->dir);
 }
 
 // ------------------------------------------------------------------ picker
@@ -1719,6 +1734,7 @@ static int font_pick(void) {
 
 // The build happens in <builds>/.incoming/<titleID>; on success the .nup, the icon and the pack move to
 // <builds>/<Game Name>/, which also gets save/ and run.sh.
+static void defs_new_game(const char *dir, const char *tid);   // ui.c
 static void build_finish_output(void) {
     const char *inc = bld.inc;
     DIR *d = opendir(inc);
@@ -1812,11 +1828,7 @@ static void build_finish_output(void) {
 
     char save[1500]; snprintf(save, sizeof save, "%s/save", final);
     mkdir_p(save);
-    char ini[1600]; snprintf(ini, sizeof ini, "%s/settings.ini", save);
-    if (!is_file(ini)) {
-        FILE *f = fopen(ini, "w");
-        if (f) { fprintf(f, "window=%s\nvolume=%d\nmute=0\nhud=%d\nfullscreen=%d\n", WINDOWS[def_window], def_volume, def_hud, def_fullscreen); fclose(f); }
-    }
+    defs_new_game(final, tid);   // a game new here starts as Settings › Games says
     write_game_launcher(final, bn, tid);
     snprintf(bld.nup, sizeof bld.nup, "%s", dest);
     snprintf(bld.final, sizeof bld.final, "%s", final);
@@ -2079,14 +2091,14 @@ static int dlc_build_start(void) {   // pn_dlc.py beside build_host.sh (the AppI
     return 1;
 }
 static int build_start(void) {
-    if (!tools_ok()) { snprintf(msg, sizeof msg, "%s", L("Faltam as ferramentas de build: Configurações › Console", "The build tools are missing: Settings › Console")); msg_until = sdl.GetTicks() + 7000; return 0; }
+    if (!tools_ok()) { snprintf(msg, sizeof msg, "%s", L("Faltam as ferramentas de build: Configurações › Instalação", "The build tools are missing: Settings › Installation")); msg_until = sdl.GetTicks() + 7000; return 0; }
     if (g_dlc_job) {   // a new DLC only (queue_prepare)
         if (!is_file(build_keys)) { snprintf(msg, sizeof msg, "prod.keys nao encontrado"); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset(); prog_start(sdl.GetTicks());
         if (dlc_build_start() != 1) { bld.active = 0; snprintf(msg, sizeof msg, "%s", L("Não consegui importar a DLC", "The DLC could not be imported")); msg_until = sdl.GetTicks() + 5000; return 0; }
         return 1;
     }
-    if (!py_modules_ok()) { snprintf(msg, sizeof msg, "%s", L("Ferramentas incompletas: instale de novo em Configurações › Console", "The tools are incomplete: install them again in Settings › Console")); msg_until = sdl.GetTicks() + 9000; return 0; }
+    if (!py_modules_ok()) { snprintf(msg, sizeof msg, "%s", L("Ferramentas incompletas: instale de novo em Configurações › Instalação", "The tools are incomplete: install them again in Settings › Installation")); msg_until = sdl.GetTicks() + 9000; return 0; }
     if (bld.host_only) {   // the game is built: only its own host is missing
         if (!bld.final[0]) { snprintf(msg, sizeof msg, "%s", L("A pasta do jogo não foi encontrada", "The game's folder was not found")); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset();
@@ -2479,7 +2491,7 @@ static void build_pump(void) {
 // ------------------------------------------------------------------ play
 // The game runs as a child of the builder: gamescope gives the screen to the child's fullscreen window (same
 // Steam app id) and back to ours when it closes, so the builder is still there after the player quits.
-static void save_auto(const game_t *g);   // ui.c: the save copy after a run (Settings › Games)
+static void save_auto(const game_t *g);   // ui.c: the save copy after a run (Settings › Library)
 static int play_game(game_t *g) {
     if (!g->playable) { snprintf(msg, sizeof msg, "%s", L("Este jogo está incompleto: instale de novo", "This game is incomplete: install it again")); msg_until = sdl.GetTicks() + 4000; return 0; }
     ensure_game_settings(g);
@@ -2787,6 +2799,7 @@ static void shot_setup(const char *name) {
     if (!strcmp(name, "fail") && ndet) { scr = SCR_INSTALL; fail_open = 1; snprintf(fail_app, sizeof fail_app, "%s", det[0].app); pretty_name(det[0].name, fail_name, sizeof fail_name);
                                          snprintf(fail_err, sizeof fail_err, "%s", getenv("NXB_ERR") ? getenv("NXB_ERR") : "[RED] main build 0123456789abcdef is none of the profile's builds"); return; }
     if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_pane = getenv("NXB_GSPANE") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); scr = SCR_GAMESET; return; }
+    if (!strcmp(name, "apply")) { ap_open(getenv("NXB_APK") ? atoi(getenv("NXB_APK")) % NDEF : 0); if (getenv("NXB_APALL")) ap_scope(1); if (getenv("NXB_SSEL")) ap_sel = atoi(getenv("NXB_SSEL")); ap_pane = getenv("NXB_SPANE") != NULL; return; }   // NXB_APK: the option (D_*)
     if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; if (getenv("NXB_SSEL")) set_sel = atoi(getenv("NXB_SSEL")); set_pane = getenv("NXB_SPANE") != NULL; return; }
     if (!strcmp(name, "padmap")) {   // NXB_PADMAP: a spec to show; NXB_PMSEL: the row; NXB_PMPOP=auto|seq|one, NXB_PMSTEP: the small window and its step
         pm_parse(getenv("NXB_PADMAP") ? getenv("NXB_PADMAP") : ctl_padmap, pm_cur); pm_sel = getenv("NXB_PMSEL") ? atoi(getenv("NXB_PMSEL")) : 0; scr = SCR_PADMAP;
@@ -3412,6 +3425,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "nxb: shot %s: %s\n", argv[3], ok ? "ok" : "failed");
         return ok ? 0 : 1;
     }
+    defs_migrate();   // not for a --shot: it writes
     if (argc >= 3 && !strcmp(argv[1], "--build-test")) {
         snprintf(base_file, sizeof base_file, "%s", argv[2]);
         for (int i = 3; i < argc && upd_n < (int)(sizeof upd_sel / sizeof *upd_sel); i++) snprintf(upd_sel[upd_n++], sizeof upd_sel[0], "%s", argv[i]);

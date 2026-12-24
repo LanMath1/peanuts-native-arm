@@ -20,17 +20,18 @@ You need your own game dumps (`.nsp` `.xci` `.nsz` `.xcz`) and your own `prod.ke
 
 Three pages, LB/RB between them: *Library*, *Install* and *Settings*. Inside a page the icons at the top are its subjects
 (LT/RT), the list is on the left and the panel on the right explains the row and shows its choices; the in-game menu looks
-the same. In **Settings → App**: *Colours*, *Text size* (the rows grow with it), *Library view* (carousel, grid, list; **Y**
-changes it too) and *Detail on screen*: *Less* keeps the essentials, *More* adds mods, saves, versions and other facts.
+the same. In **Settings → App**: *Colours*, *Text size* (the rows grow with it) and *Detail on screen*: *Less* keeps the
+essentials, *More* adds mods, saves, versions and other facts.
 
 | Where | What |
 |---|---|
 | **Install** | *To install*, *Not supported*, *Updates* (each saying which kind: new version, new profile, new DLC, required or optional host), *Uninstall* (**A** asks first whether to back up the save) and *Queue*. **A** puts a game in the queue, **X** every one, **Start** starts it. The queue shows the game installing with its steps and time, what comes next and what ended, with *Try again* for one that failed and why in plain words. **Select** turns the screen off while installing. |
 | **Library** | **A** play, **X** the game's page. |
-| **Game page** | *Game* (Play and what is set), *Settings* (picture, performance, controls, language, advanced; profiles Balanced, Performance and Battery), *Mods & cheats*, *Saves* (copy now, automatic copies, bring one back), *Steam* (the shortcut, on or off) and *Files* (update or make again, copy, move, remove). **Y** plays from any of them. |
+| **Game page** | *Game* (Play and what is set), *Settings* (picture, performance, controls, language, advanced; profiles Balanced, Performance and Battery), *Mods & cheats*, *Saves* (copy now, bring one back), *Steam* (the shortcut, on or off) and *Files* (update or make again, copy, move, uninstall). A setting that is not the default says *this game only*, and **X** puts the default back. **Y** plays from any of them. |
 | **Mods & cheats** | Import a mod's folder (`romfs/` or `atmosphere/` inside) or an Atmosphère cheat `.txt` named after the game's build; turn each one on or off, **X** moves a mod up. A mod with code (`exefs`) asks for *Build with the mods* once. |
-| **In game** | **Start + Select** opens the menu: *Home* (back to the game, screenshot to `Pictures/Peanuts`, volume, cheats live, restart, quit), *Picture*, *Performance*, *Controls* and *More* (language, the game's own options, the menu's size). |
-| **Settings** | *Library* (folders, order, space, every game to Steam, automatic save copies), *Console* (keys, build tools, last log), *New games* (FPS counter, volume), *Controls* (Xbox or Nintendo, button by button with a drawn controller, rumble, gyro) and *App* (colours, text, detail, languages, updates). |
+| **In game** | **Start + Select** opens the menu: *Home* (back to the game, screenshot to `Pictures/Peanuts`, volume, cheats live, restart, quit), *Picture*, *Performance*, *Controls* and *More* (language, the game's own options, the menu's size, driver, memory). |
+| **Settings** | *Library* (folders, space, view, order, every game to Steam, automatic save copies), *Games*, *Controls* (Xbox or Nintendo, button by button with a drawn controller, button icons, rumble, gyro), *Installation* (keys, build tools, last log) and *App* (colours, text, detail, language, updates). |
+| **Settings → Games** | How a game starts when it is installed: resolution, upscaling, quality, borders, frame rate cap, FPS counter, volume, languages and the menu's size. **X** applies one option, or all of them, to the games you mark; one you had set yourself says *your setting* and starts unmarked. |
 
 The builder and the in-game menu use the Lexend font (SIL Open Font License, `builder/LEXEND-OFL.txt`); games keep their own.
 
@@ -71,18 +72,18 @@ Você precisa dos seus próprios dumps (`.nsp` `.xci` `.nsz` `.xcz`) e do seu pr
 
 Três páginas, LB/RB entre elas: *Biblioteca*, *Instalar* e *Configurações*. Dentro de uma página, os ícones de cima são os
 assuntos (LT/RT), a lista fica à esquerda e o painel da direita explica a linha e mostra as escolhas; o menu dentro do jogo é
-igual. Em **Configurações → Aplicativo**: *Cores*, *Tamanho do texto* (as linhas crescem junto), *Vista da biblioteca*
-(carrossel, grade, lista; **Y** também muda) e *Detalhes na tela*: *Menos* mostra o principal, *Mais* mostra também mods,
-saves, versões e outros dados.
+igual. Em **Configurações → Aplicativo**: *Cores*, *Tamanho do texto* (as linhas crescem junto) e *Detalhes na tela*: *Menos*
+mostra o principal, *Mais* mostra também mods, saves, versões e outros dados.
 
 | Onde | O quê |
 |---|---|
 | **Instalar** | *Para instalar*, *Sem suporte*, *Atualizações* (cada uma dizendo o tipo: versão nova, perfil novo, DLC nova, host obrigatório ou opcional), *Desinstalar* (**A** pergunta antes se quer guardar o save) e *Fila*. **A** põe o jogo na fila, **X** põe todos, **Start** inicia. A fila mostra o jogo instalando, com as etapas e o tempo, o que vem a seguir e o que terminou, com *Tentar de novo* para o que falhou e o motivo em palavras simples. **Select** apaga a tela durante a instalação. |
 | **Biblioteca** | **A** joga, **X** abre a página do jogo. |
-| **Página do jogo** | *Jogo* (Jogar e o que está ajustado), *Ajustes* (imagem, desempenho, controles, idioma, avançado; perfis Equilíbrio, Desempenho e Bateria), *Mods e cheats*, *Saves* (cópia agora, cópia automática, trazer de volta), *Steam* (o atalho, ligado ou desligado) e *Arquivos* (atualizar ou refazer, copiar, mover, remover). **Y** joga a partir de qualquer um. |
+| **Página do jogo** | *Jogo* (Jogar e o que está ajustado), *Ajustes* (imagem, desempenho, controles, idioma, avançado; perfis Equilíbrio, Desempenho e Bateria), *Mods e cheats*, *Saves* (cópia agora, trazer de volta), *Steam* (o atalho, ligado ou desligado) e *Arquivos* (atualizar ou refazer, copiar, mover, desinstalar). Um ajuste diferente do padrão diz *só neste jogo*, e **X** volta ao padrão. **Y** joga a partir de qualquer um. |
 | **Mods e cheats** | Importe a pasta de um mod (com `romfs/` ou `atmosphere/` dentro) ou um `.txt` de cheats do Atmosphère com o nome do build do jogo; ligue ou desligue cada um, **X** sobe um mod na ordem. Um mod com código (`exefs`) pede *Montar com os mods* uma vez. |
-| **No jogo** | **Start + Select** abre o menu: *Início* (voltar ao jogo, captura de tela em `Imagens/Peanuts`, volume, cheats na hora, reiniciar, sair), *Imagem*, *Desempenho*, *Controles* e *Mais* (idioma, opções do jogo, tamanho do menu). |
-| **Configurações** | *Biblioteca* (pastas, ordem, espaço, todos os jogos na Steam, cópia automática do save), *Console* (chaves, ferramentas de build, último log), *Jogos novos* (contador de FPS, volume), *Controles* (Xbox ou Nintendo, botão por botão com o controle desenhado, vibração, giroscópio) e *Aplicativo* (cores, texto, detalhes, idiomas, atualizações). |
+| **No jogo** | **Start + Select** abre o menu: *Início* (voltar ao jogo, captura de tela em `Imagens/Peanuts`, volume, cheats na hora, reiniciar, sair), *Imagem*, *Desempenho*, *Controles* e *Mais* (idioma, opções do jogo, tamanho do menu, driver, memória). |
+| **Configurações** | *Biblioteca* (pastas, espaço, vista, ordem, todos os jogos na Steam, cópia automática do save), *Jogos*, *Controles* (Xbox ou Nintendo, botão por botão com o controle desenhado, ícones dos botões, vibração, giroscópio), *Instalação* (chaves, ferramentas de build, último log) e *Aplicativo* (cores, texto, detalhes, idioma, atualizações). |
+| **Configurações → Jogos** | Como um jogo começa quando é instalado: resolução, ampliação, qualidade, bordas, limite de FPS, FPS na tela, volume, idiomas e tamanho do menu. **X** aplica uma opção, ou todas, nos jogos que você marcar; o que você mudou à mão aparece como *seu ajuste* e começa desmarcado. |
 
 O builder e o menu dentro do jogo usam a fonte Lexend (SIL Open Font License, `builder/LEXEND-OFL.txt`); os jogos mantêm a deles.
 

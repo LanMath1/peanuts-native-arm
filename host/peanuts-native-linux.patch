@@ -2433,10 +2433,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/engine/host/plat/menu_linux.c b/engine/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..02fb90b5
+index 00000000..564bb6c6
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.c
-@@ -0,0 +1,1919 @@
+@@ -0,0 +1,1947 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2538,7 +2538,7 @@ index 00000000..02fb90b5
 +
 +// ---------------------------------------------------------------- game.env (the game's options, shared with the builder)
 +#define NKV 64
-+typedef struct { char k[64], v[512]; } kv_t;
++typedef struct { char k[64], v[1024]; } kv_t;   // v: the mods' folders in one line are the longest (the builder's kv_t too)
 +static kv_t g_env[NKV]; static int g_nenv;     // the file as it is now
 +static kv_t g_env0[NKV]; static int g_nenv0;   // as this run started (what the host read): a different value needs a restart
 +static char g_env_path[1024];
@@ -2558,7 +2558,7 @@ index 00000000..02fb90b5
 +    g_nenv = 0;
 +    FILE *f = fopen(g_env_path, "r");
 +    if (f) {
-+        char line[700];
++        char line[1200];
 +        while (g_nenv < NKV && fgets(line, sizeof line, f)) {
 +            line[strcspn(line, "\r\n")] = 0;
 +            if (!line[0] || line[0] == '#') continue;
@@ -2584,6 +2584,24 @@ index 00000000..02fb90b5
 +        snprintf(g_env[i].v, sizeof g_env[i].v, "%s", v); return;
 +    }
 +    if (v && *v && g_nenv < NKV) { snprintf(g_env[g_nenv].k, sizeof g_env[0].k, "%s", k); snprintf(g_env[g_nenv].v, sizeof g_env[0].v, "%s", v); g_nenv++; }
++}
++static void env_keep(const char *k, const char *v) {   // as env_put, but "" is a value too: it hides the app's (controls.env)
++    env_put(k, NULL); if (g_nenv < NKV) { snprintf(g_env[g_nenv].k, sizeof g_env[0].k, "%s", k); snprintf(g_env[g_nenv].v, sizeof g_env[0].v, "%s", v); g_nenv++; }
++}
++static void app_env(const char *k, char *out, size_t n) {   // the app's value for every game (the builder writes ~/.config/peanuts/controls.env), "" for none
++    out[0] = 0; const char *h = getenv("HOME"); char p[600]; snprintf(p, sizeof p, "%s/.config/peanuts/controls.env", h ? h : "."); size_t kl = strlen(k);
++    FILE *f = fopen(p, "r"); if (!f) return;
++    char line[700]; while (fgets(line, sizeof line, f)) if (!strncmp(line, k, kl) && line[kl] == '=') { char *v = line + kl + 1; v[strcspn(v, "\r\n")] = 0; size_t l = strlen(v); if (l >= 2 && v[0] == '\'') { v[l - 1] = 0; v++; } snprintf(out, n, "%s", v); }
++    fclose(f);
++}
++static void env_apply_next(const char *k, const char *v) {   // for a restart from here: the game's value, else the app's
++    char a[600]; if (!v) { app_env(k, a, sizeof a); if (a[0]) v = a; }
++    if (v) setenv(k, v, 1); else unsetenv(k);
++}
++// the buttons' icons and letters as one choice (the builder's "@@icons"): DM_BUTTON_ICONS and DM_XBOX_LABELS. An empty DM_BUTTON_ICONS is Nintendo's, whatever the app's is
++static const char *icons_of(const kv_t *kv, int n) {
++    const char *bi = kv_get(kv, n, "DM_BUTTON_ICONS"), *xl = kv_get(kv, n, "DM_XBOX_LABELS");
++    return bi && *bi ? bi : !bi && !xl ? "" : xl && atoi(xl) > 0 ? "letters" : "nintendo";
 +}
 +static const char *env_now(const char *k) { return kv_get(g_env, g_nenv, k); }   // the option's value in game.env now (NULL: the default)
 +
@@ -2612,7 +2630,10 @@ index 00000000..02fb90b5
 +static const char HUD_POS_CHOICES[] = "Sup. esq.|Top left=0;Sup. dir.|Top right=1;Inf. esq.|Bottom left=2;Inf. dir.|Bottom right=3";
 +static int show_hud_pos(void);
 +static int show_motion_inv(void) { return !env_is("DM_MOTION", "0"); }
-+static int show_btn_color(void) { const char *e = env_now("DM_BUTTON_ICONS"); return e && *e; }
++static int show_btn_color(void) {   // Xbox's or PlayStation's, here or from the app
++    const char *e = icons_of(g_env, g_nenv); static char a[40]; static int rd; if (!rd) { rd = 1; app_env("DM_BUTTON_ICONS", a, sizeof a); }
++    return *e ? !strcmp(e, "xbox") || !strcmp(e, "ps") : a[0] != 0;
++}
 +// The panel's subjects and the names in them are the builder's game settings' too (builder/ui.c OPTS, gc_of): the same option has one name in both. A help says what the
 +// option does; "applies on a restart" is written by the panel itself (help_text) for a row with live 0
 +static const mopt TAB_DISPLAY_BASE[] = {
@@ -2636,17 +2657,13 @@ index 00000000..02fb90b5
 +     "Menos travadas, mas algo pode aparecer com atraso.", "Fewer hitches, but some things may show up late.", 0, 0},
 +    {K_ENV, "DM_VK_TEX_SOFT", "Texturas leves", "Light textures", DEF3, "Usa menos memória, com menos detalhe.", "Uses less memory, with less detail.", 1, 0},
 +    {K_ENV, "DM_VK_TEX_SOFT_LEVELS", "Redução das texturas", "Texture reduction", "Automática|Auto=;1|1=1;2|2=2;3|3=3", "Quanto maior, menos memória e menos detalhe.", "Higher uses less memory, with less detail.", 1, 0, show_soft_lv},
-+    {K_ENV, "DM_VK_IMG_LIMIT_MB", "Memória para texturas", "Texture memory", "Automática|Auto=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096", "O máximo que as texturas podem ocupar.", "The most the textures may take.", 1, 0},
-+    {K_ENV, "DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", DEF3, "Guarda os shaders em disco. Para jogos que fecham por falta de memória.",
-+     "Keeps the shaders on disk. For games that close when memory runs out.", 0, 0},
-+    {K_ENV, "DM_VK_IMG_PSI", "Proteção de memória", "Memory guard", DEF3, "Solta texturas quando a memória aperta.", "Lets textures go when memory runs short.", 1, 0, show_psi},
 +    {-1},
 +};
 +static const mopt TAB_CONTROLS[] = {
 +    {K_ACT, NULL, "Mapear botões", "Button mapping", NULL, "Detecta o controle e troca os botões, só neste jogo.",
 +     "Detects the controller and swaps the buttons, in this game only.", 1, A_PADMAP},
-+    {K_ENV, "DM_BUTTON_ICONS", "Ícones dos botões", "Button icons", "Nintendo|Nintendo=;Xbox|Xbox=xbox;PlayStation|PlayStation=ps",
-+     "O desenho dos botões dentro do jogo.", "How the game draws its buttons.", 0, 0},
++    {K_ENV, "@icons", "Ícones dos botões", "Button icons", "Do app|The app's=;Nintendo|Nintendo=nintendo;Nintendo, letras do Xbox|Nintendo, Xbox letters=letters;Xbox|Xbox=xbox;PlayStation|PlayStation=ps",
++     "O desenho e as letras dos botões dentro do jogo.", "How the game draws its buttons, and their letters.", 0, 0},
 +    {K_ENV, "DM_BUTTON_ICONS_COLOR", "Cor dos ícones", "Icon colour", "Branco|White=;Colorido|Colour=1",
 +     "Em alguns jogos os ícones continuam brancos.", "In some games the icons stay white.", 0, 0, show_btn_color},
 +    {K_ENV, "DM_RUMBLE", "Vibração", "Rumble", APP3, "A vibração do controle neste jogo.", "The controller's rumble in this game.", 0, 0},
@@ -2657,7 +2674,7 @@ index 00000000..02fb90b5
 +     "Troca o sentido do movimento.", "Turns the motion the other way.", 0, 0, show_motion_inv},
 +    {-1},
 +};
-+// The game language's choices: Default (the builder's language for every game, Settings › App, and its alternative), then the languages this game has
++// The game language's choices: Peanuts' own (controls.env), then the languages this game has
 +// (hle_oe.c dm_game_has_lang, from its control data; all of them when it carries none). Names in Portuguese / English: the menu's font has no Cyrillic, Korean or Thai
 +int dm_game_has_lang(const char *code);
 +static const char *lang_choices(void) {
@@ -2666,7 +2683,7 @@ index 00000000..02fb90b5
 +        {"fr-CA", "Français (CA)", "French (CA)"}, {"de", "Deutsch", "German"}, {"it", "Italiano", "Italian"}, {"nl", "Nederlands", "Dutch"}, {"ru", "Russo", "Russian"},
 +        {"ja", "Japonês", "Japanese"}, {"ko", "Coreano", "Korean"}, {"zh-Hans", "Chinês simplificado", "Chinese (Simplified)"},
 +        {"zh-Hant", "Chinês tradicional", "Chinese (Traditional)"}, {"pl", "Polski", "Polish"}, {"th", "Tailandês", "Thai"}};
-+    static char b[1200]; size_t o = (size_t)snprintf(b, sizeof b, "Do app|The app's=");
++    static char b[1200]; size_t o = (size_t)snprintf(b, sizeof b, "Igual ao do Peanuts|Same as Peanuts=");
 +    for (size_t i = 0; i < sizeof L3 / sizeof *L3; i++)
 +        if (dm_game_has_lang(L3[i][0]) && o < sizeof b - 80) o += (size_t)snprintf(b + o, sizeof b - o, ";%s|%s=%s", L3[i][1], L3[i][2], L3[i][0]);
 +    return b;
@@ -2678,6 +2695,11 @@ index 00000000..02fb90b5
 +    {K_ENV, "VKDRIVER", "Driver de vídeo", "Video driver", "", "O driver da GPU, só neste jogo.", "The GPU driver, for this game only.", 0, 0},
 +    {K_ENV, "DISABLE_GAMESCOPE_WSI", "Camada da Steam", "Steam layer", "Automática|Auto=;Desligada|Off=1",
 +     "Desligue se a imagem travar ou piscar pela Steam.", "Turn it off if the picture freezes or flickers from Steam.", 0, 0},
++    HEAD("Memória", "Memory"),
++    {K_ENV, "DM_VK_IMG_LIMIT_MB", "Memória para texturas", "Texture memory", "Automática|Auto=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096", "O máximo que as texturas podem ocupar.", "The most the textures may take.", 1, 0},
++    {K_ENV, "DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", DEF3, "Guarda os shaders em disco. Para jogos que fecham por falta de memória.",
++     "Keeps the shaders on disk. For games that close when memory runs out.", 0, 0},
++    {K_ENV, "DM_VK_IMG_PSI", "Proteção de memória", "Memory guard", DEF3, "Solta texturas quando a memória aperta.", "Lets textures go when memory runs short.", 1, 0, show_psi},
 +    HEAD("Correções · mude só se algo der errado", "Fixes · change only if something is wrong"),
 +    {K_ENV, "DM_VK_INSTANCE", "Desenhos agrupados", "Grouped draws", DEF3, "Junta desenhos repetidos para aliviar o processador.", "Joins repeated draws to ease the processor.", 0, 0},
 +    {K_ENV, "DM_VK_CLASSIC_RP", "Render clássico", "Classic render", DEF3, "Outro caminho de desenho, para testar.", "Another drawing path, to try.", 0, 0},
@@ -2849,6 +2871,7 @@ index 00000000..02fb90b5
 +        else if (!strcmp(o->key, "menu_scale")) snprintf(out, n, "%d", g_set.menu_scale);
 +        return;
 +    }
++    if (!strcmp(o->key, "@icons")) { snprintf(out, n, "%s", icons_of(g_env, g_nenv)); return; }
 +    if (o->key[0] == '@') { grp_value(g_env, g_nenv, o->key + 1, out, n); return; }
 +    const char *v = kv_get(g_env, g_nenv, !strcmp(o->key, "VKDRIVER") ? "VK_DRIVER_FILES" : o->key);
 +    if (v) snprintf(out, n, "%s", v);
@@ -2869,6 +2892,7 @@ index 00000000..02fb90b5
 +    if (row_live(o)) return 0;
 +    if (o->kind == K_INI) { int w = 0, h = 0; return !strcmp(o->key, "window") && sscanf(g_set.window, "%dx%d", &w, &h) == 2 && (w != g_run_w || h != g_run_h); }
 +    if (o->kind != K_ENV) return 0;
++    if (!strcmp(o->key, "@icons")) return strcmp(icons_of(g_env, g_nenv), icons_of(g_env0, g_nenv0)) != 0;
 +    if (o->key[0] == '@') { char a[96], b[96]; grp_value(g_env, g_nenv, o->key + 1, a, sizeof a); grp_value(g_env0, g_nenv0, o->key + 1, b, sizeof b); return strcmp(a, b) != 0; }
 +    const char *k = !strcmp(o->key, "VKDRIVER") ? "VK_DRIVER_FILES" : o->key;
 +    const char *a = kv_get(g_env, g_nenv, k), *b = kv_get(g_env0, g_nenv0, k);
@@ -3188,12 +3212,7 @@ index 00000000..02fb90b5
 +    for (int q = 0; q < PM_N; q++) if (q != p && m[q] == k) m[q] = old;
 +    m[p] = k;
 +}
-+static void pm_global(char *out, size_t n) {   // the builder's (~/.config/peanuts/controls.env DM_PAD_MAP)
-+    out[0] = 0; const char *h = getenv("HOME"); char p[600]; snprintf(p, sizeof p, "%s/.config/peanuts/controls.env", h ? h : ".");
-+    FILE *f = fopen(p, "r"); if (!f) return;
-+    char line[700]; while (fgets(line, sizeof line, f)) if (!strncmp(line, "DM_PAD_MAP=", 11)) { char *v = line + 11; v[strcspn(v, "\r\n")] = 0; size_t l = strlen(v); if (l >= 2 && v[0] == '\'') { v[l - 1] = 0; v++; } snprintf(out, n, "%s", v); }
-+    fclose(f);
-+}
++static void pm_global(char *out, size_t n) { app_env("DM_PAD_MAP", out, n); }   // the builder's
 +enum { PMR_AUTO, PMR_SEQ, PMR_GLOBAL, PMR_ACT_N };   // the rows above the buttons
 +#define PM_LIST (PMR_ACT_N + PM_N)
 +enum { PMP_NONE, PMP_AUTO, PMP_SEQ, PMP_ONE };
@@ -3354,6 +3373,15 @@ index 00000000..02fb90b5
 +        LOG("menu: upscaler %s (now)", val ? val : "bilinear");
 +        return;
 +    }
++    if (!strcmp(o->key, "@icons")) {
++        int own = val && (!strcmp(val, "xbox") || !strcmp(val, "ps"));
++        if (!val) { env_put("DM_BUTTON_ICONS", NULL); env_put("DM_XBOX_LABELS", NULL); }
++        else { env_keep("DM_BUTTON_ICONS", own ? val : ""); env_put("DM_XBOX_LABELS", own ? NULL : !strcmp(val, "letters") ? "1" : "0"); }
++        env_apply_next("DM_BUTTON_ICONS", env_now("DM_BUTTON_ICONS")); env_apply_next("DM_XBOX_LABELS", env_now("DM_XBOX_LABELS"));
++        env_save(); g_asked = 0;
++        LOG("menu: button icons = %s (next start)", val ? val : "(the app's)");
++        return;
++    }
 +    if (o->key[0] == '@') {   // an option group: its members off, the one chosen on (next start)
 +        for (int g = 0; g < g_ngrp; g++) if (!strcmp(g_grp[g].name, o->key + 1)) {
 +            char m[600]; snprintf(m, sizeof m, "%s", g_grp[g].members);
@@ -3375,7 +3403,7 @@ index 00000000..02fb90b5
 +            if (val) setenv(o->key, val, 1); else unsetenv(o->key);
 +            dm_fps_target_set(t, "the in-game menu");
 +        } else if (!strncmp(o->key, "DM_VK_", 6) && o->live) dm_gfx_ctl_env(o->key, val ? val : "");   // at the next frame (vka_ctl.c)
-+        else if (val) setenv(o->key, val, 1); else unsetenv(o->key);
++        else env_apply_next(o->key, val);   // back to the app's value, for a setting that has one there
 +    }
 +    env_save();
 +    g_asked = 0;   // a new change deserves the restart question again

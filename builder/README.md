@@ -34,13 +34,8 @@ mostra o jogo (mesma appID da Steam) em tela cheia e, quando o jogo fecha, o bui
   - Durante o build a linha vira uma **barra de progresso com % e tempo restante estimado**, a etapa atual
     (`importando base/romfs`, `shaders 620/1548 translating`, ...) e, em fila, `jogo X de Y`; **A** cancela.
     O cabeçalho mostra o mesmo % com o tempo decorrido.
-- **Settings** — padrões usados pelo app:
-  - `prod.keys` padrão
-  - Pasta de builds (saída e biblioteca)
-  - Host (`nxhost`)
-  - Janela padrão (960x540 / 1280x720 / 1600x900 / 1920x1080) — padrão 1920x1080
-  - Fullscreen padrão (ligado), Volume padrão, FPS counter padrão
-  Esses padrões viram o `settings.ini` de cada jogo novo no build.
+- **Configurações** — pastas, controles, chaves e ferramentas, aparência do app, e *Jogos*: os valores que um jogo novo recebe
+  no `game.env` e no `save/settings.ini` dele (`builder/defaults.c`). *Aplicar aos jogos* põe os mesmos valores nos jogos marcados.
 - **Log** — o log do build (com **Jogar** se deu certo e **Limpar log**).
 
 ## Controles
@@ -66,6 +61,7 @@ builds/<Nome> [<titleID>][v<versão>]/
   <Nome> [<titleID>][v<versão>].png     ícone
   <titleID>-work/android-pack/          código patchado + metadados (~200 MB)
   save/                                 save do jogo + settings.ini
+  defaults.txt                          quais ajustes vieram de Configurações → Jogos
   run.sh                                atalho standalone deste jogo
 ```
 - `run.sh` sobe o `nxhost` com o pack, o `.nup` e o `save/` **daquela pasta**: adicionar esse arquivo como
@@ -97,7 +93,7 @@ Se a instalação falhar, o app **não abre o builder em silêncio**: mostra o m
 `peanuts-tools.tar.zst` ao lado do AppImage ou num SD) ou **B** continuar sem as ferramentas. O download
 tenta `curl`, depois `wget`, depois `python3`.
 
-O rodapé mostra **`nxb 0.1.2 · <nome do AppImage>`**, e **Configurações → Console** mostra as ferramentas de build
+O rodapé mostra **`nxb 0.1.2 · <nome do AppImage>`**, e **Configurações → Instalação** mostra as ferramentas de build
 (`OK` ou `Faltam`), com **A** para instalar de novo.
 
 O **completo** é o mesmo app com o pacote embutido (`NXB_TOOLS_PKG` aponta para dentro do AppImage), então
@@ -157,7 +153,7 @@ Pastas feitas por um nxb antigo são convertidas no primeiro Play, ou com `./nxb
   - `./nxb --queue-test <pasta dos jogos> [pasta de updates]` — detecção + fila inteira em dry-run.
   - `./nxb --finish-test <pasta .incoming>` — exercita a montagem da pasta final.
   - `SDL_RENDER_DRIVER=software ./nxb --shot <tela> /tmp/x.bmp`: `lib0` a `lib2` (carrossel, grade, lista), `install`,
-    `install_busy`, `game`, `gameset`, `settings`, `padmap`, `picker`, `wizard0` a `wizard6`, `confirm`, `fail`, `notes`. As
+    `install_busy`, `game`, `gameset`, `settings`, `apply`, `padmap`, `picker`, `wizard0` a `wizard6`, `confirm`, `fail`, `notes`. As
     variáveis `NXB_GAME`, `NXB_SUB`, `NXB_ROW`, `NXB_IFILTER`, `NXB_CAT`, `NXB_SSEL`, `NXB_DETAIL`, `NXB_SCALE`, `NXB_THEME` e
     `NXB_LANG` escolhem o que aparece (`shot_setup` em `nxb.c`).
   - `NXB_KEYS="x wait=200 rt a shot=/tmp/x.bmp quit" ./nxb` aperta os botões sozinho, um por vez, e grava a tela quando pedido.

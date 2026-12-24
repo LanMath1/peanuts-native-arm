@@ -260,7 +260,7 @@ static void hints(const char *const *p) {
     char v[200]; snprintf(v, sizeof v, "Peanuts Native · nxb %s", NXB_VERSION);
     if (x < DW - 70 - text_w(F_TINY, v) - 20) text_right(DW - 70, y - 11, F_TINY, v, U_FAINT);
 }
-enum { SCR_LIB, SCR_INSTALL, SCR_SETTINGS, SCR_TOPS, SCR_GAME, SCR_GAMESET, SCR_WIZARD, SCR_LOG, SCR_PADMAP };
+enum { SCR_LIB, SCR_INSTALL, SCR_SETTINGS, SCR_TOPS, SCR_GAME, SCR_GAMESET, SCR_WIZARD, SCR_LOG, SCR_PADMAP, SCR_APPLY };
 static int scr = SCR_LIB;
 // a message for a few seconds, with what it is: 0 information, 1 done, 2 a warning, 3 an error
 static int msg_kind;
@@ -670,6 +670,9 @@ static void kit_choice(int x, int y, int w, int h, int on, int foc, const char *
     textt(x + 70, yy, F_ROW, lab, U_TEXT, w - 90);
     if (s) textt(x + 70, yy + lh(F_ROW), F_TINY, sub, on ? U_TEXT : U_DIM, w - 90);
 }
+static void kit_tag(int x, int y, int w, int h, const char *lab, const char *t, int on) {   // a word at a choice's right end (the default one), where its name leaves room
+    int tw = text_w(F_TINY, t); if (70 + text_w(F_ROW, lab) + 24 + tw + 24 <= w) textt(x + w - 24 - tw, y + (h - lh(F_TINY)) / 2, F_TINY, t, on ? U_TEXT : U_DIM, 0);
+}
 enum { KB_PLAIN, KB_MAIN, KB_GO, KB_BAD, KB_OFF };
 static int kit_bh(void) { return lh(F_ROW) + 28; }
 static void kit_button(int x, int y, int w, int kind, int foc, const char *g, const char *lab) {   // g: the pad's button that presses it, drawn before its words (NULL: the focus and A)
@@ -995,6 +998,7 @@ static void un_do(int backup) {
     say_ok(s2);
     un_gi = -1; cur_game = -1; un_bytes_ng = -1;
     scan_library(); detect_games(); st_again = 1;
+    if (scr == SCR_GAME) { lib_sel = 0; go(SCR_LIB); }   // asked from the game's own page
 }
 static void un_yes_backup(void) { un_do(1); }
 static void un_yes_plain(void) { un_do(0); }
@@ -1387,12 +1391,12 @@ static void inst_handle(void) {
 }
 
 // ------------------------------------------------------------------ per-game files: settings.ini (the host) and game.env (the options)
-typedef struct { char k[64], v[256]; } kv_t;
+typedef struct { char k[64], v[1024]; } kv_t;   // v: a list of mod folders is the longest
 // a value with an apostrophe is written as '...'\''...' (the shell's way inside single quotes) and read back here; the in-game menu does the same
 static void kv_unquote(char *v) { for (char *r = v, *w = v; ; ) { if (!strncmp(r, "'\\''", 4)) { *w++ = '\''; r += 4; continue; } if (!(*w++ = *r++)) break; } }
 static int kv_load(const char *path, kv_t *kv, int max) {
     FILE *f = fopen(path, "r"); if (!f) return 0;
-    char line[512]; int n = 0;
+    char line[1200]; int n = 0;
     while (n < max && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!line[0] || line[0] == '#') continue;
@@ -1430,6 +1434,7 @@ typedef struct { const char *key, *pt, *en, *choices, *help_pt, *help_en; int in
 // The window's size, fullscreen and mute are not here: the host always opens fullscreen and takes volume 0 for mute
 #define AUTO3 "Automático|Auto=;Não|Off=0;Sim|On=1"
 #define APP3 "Do app|The app's=;Não|Off=0;Sim|On=1"   // unset: the app's setting for every game
+#define ICON_CHOICES "Nintendo|Nintendo=nintendo;Nintendo, letras do Xbox|Nintendo, Xbox letters=letters;Xbox|Xbox=xbox;PlayStation|PlayStation=ps"   // DM_BUTTON_ICONS and DM_XBOX_LABELS as one choice
 static const opt_t OPTS[] = {
     // Picture
     {"DM_OPMODE", "Resolução", "Resolution", "Automática|Auto=;720p|720p=0;1080p|1080p=1", "720p é o modo portátil do jogo; 1080p, o da TV.", "720p is the game's handheld mode; 1080p, its TV mode.", 0},
@@ -1451,28 +1456,30 @@ static const opt_t OPTS[] = {
      "Menos travadas, mas algo pode aparecer com atraso.", "Fewer hitches, but some things may show up late.", 0},
     {"DM_VK_TEX_SOFT", "Texturas leves", "Light textures", AUTO3, "Usa menos memória, com menos detalhe.", "Uses less memory, with less detail.", 0},
     {"DM_VK_TEX_SOFT_LEVELS", "Redução das texturas", "Texture reduction", "Automática|Auto=;1|1=1;2|2=2;3|3=3", "Quanto maior, menos memória e menos detalhe.", "Higher uses less memory, with less detail.", 0},
-    {"DM_VK_IMG_LIMIT_MB", "Memória para texturas", "Texture memory", "Automática|Auto=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096", "O máximo que as texturas podem ocupar.", "The most the textures may take.", 0},
-    {"DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", AUTO3, "Guarda os shaders em disco. Para jogos que fecham por falta de memória.", "Keeps the shaders on disk. For games that close when memory runs out.", 0},
-    {"DM_VK_IMG_PSI", "Proteção de memória", "Memory guard", AUTO3, "Solta texturas quando a memória aperta.", "Lets textures go when memory runs short.", 0},
     // Controls
     {"DM_PAD_MAP", "Mapear botões", "Button mapping",
      "Do app|The app's=;Xbox|Xbox=BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y;Nintendo|Nintendo=BUTTON_A=B",
      "Para escolher botão por botão, abra o menu dentro do jogo.", "To choose button by button, open the menu inside the game.", 0},
-    {"DM_BUTTON_ICONS", "Ícones dos botões", "Button icons", "Nintendo|Nintendo=;Xbox|Xbox=xbox;PlayStation|PlayStation=ps", "O desenho dos botões dentro do jogo.", "How the game draws its buttons.", 0},
+    {"@@icons", "Ícones dos botões", "Button icons", "Do app|The app's=;" ICON_CHOICES, "O desenho e as letras dos botões dentro do jogo.", "How the game draws its buttons, and their letters.", 0},
     {"DM_BUTTON_ICONS_COLOR", "Cor dos ícones", "Icon colour", "Branco|White=;Colorido|Colour=1", "Em alguns jogos os ícones continuam brancos.", "In some games the icons stay white.", 0},
-    {"DM_XBOX_LABELS", "Letras do Xbox", "Xbox letters", APP3, "Troca só as letras dos botões e mantém o desenho da Nintendo.", "Swaps the buttons' letters alone and keeps Nintendo's drawing.", 0},
     {"DM_RUMBLE", "Vibração", "Rumble", APP3, "A vibração do controle neste jogo.", "The controller's rumble in this game.", 0},
     {"DM_RUMBLE_GAIN", "Força da vibração", "Rumble strength", "Do app|The app's=;25%|25%=0.25;50%|50%=0.50;75%|75%=0.75;100%|100%=1.00;150%|150%=1.50;200%|200%=2.00",
      "O quanto o controle vibra neste jogo.", "How strong the rumble is in this game.", 0},
     {"DM_MOTION", "Giroscópio", "Gyro", APP3, "O movimento do controle, quando ele tem.", "The controller's motion, when it has it.", 0},
     {"DM_MOTION_INVERT", "Inverter giroscópio", "Invert gyro", "Do app|The app's=;Não|Off=none;Horizontal|Horizontal=h;Vertical|Vertical=v;Os dois|Both=hv", "Troca o sentido do movimento.", "Turns the motion the other way.", 0},
     // Game
-    {"DM_LANG", "Idioma do jogo", "Game language", "Do app|The app's=;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;English (US)|English (US)=en-US;English (UK)|English (UK)=en-GB;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Français (CA)|French (CA)=fr-CA;Deutsch|German=de;Italiano|Italian=it;Nederlands|Dutch=nl;Russo|Russian=ru;Japonês|Japanese=ja;Coreano|Korean=ko;Chinês simplificado|Chinese (Simplified)=zh-Hans;Chinês tradicional|Chinese (Traditional)=zh-Hant;Polski|Polish=pl;Tailandês|Thai=th",
-     "Se o jogo não tiver o idioma, vale a alternativa das Configurações do app.", "When the game lacks the language, the app's Settings give the alternative.", 0},
-    {"volume", "Volume", "Volume", "0%|0%=0;10%|10%=10;20%|20%=20;30%|30%=30;40%|40%=40;50%|50%=50;60%|60%=60;70%|70%=70;80%|80%=80;90%|90%=90;100%|100%=100", "O volume deste jogo.", "This game's volume.", 1},
+    {"DM_LANG", "Idioma do jogo", "Game language", "Igual ao do Peanuts|Same as Peanuts=;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;English (US)|English (US)=en-US;English (UK)|English (UK)=en-GB;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Français (CA)|French (CA)=fr-CA;Deutsch|German=de;Italiano|Italian=it;Nederlands|Dutch=nl;Russo|Russian=ru;Japonês|Japanese=ja;Coreano|Korean=ko;Chinês simplificado|Chinese (Simplified)=zh-Hans;Chinês tradicional|Chinese (Traditional)=zh-Hant;Polski|Polish=pl;Tailandês|Thai=th",
+     "Se o jogo não tiver este idioma, vale a próxima opção.", "When the game lacks this language, the next option counts.", 0},
+    {"DM_LANG_FALLBACK", "Se o jogo não tiver", "If the game lacks it", "English (US)|English (US)=;English (UK)|English (UK)=en-GB;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Français (CA)|French (CA)=fr-CA;Deutsch|German=de;Italiano|Italian=it;Nederlands|Dutch=nl;Russo|Russian=ru;Japonês|Japanese=ja;Coreano|Korean=ko;Chinês simplificado|Chinese (Simplified)=zh-Hans;Chinês tradicional|Chinese (Traditional)=zh-Hant;Polski|Polish=pl;Tailandês|Thai=th",
+     "O idioma quando o jogo não tem o escolhido.", "The language when the game does not have the one chosen.", 0},
+    {"volume", "Volume", "Volume", "0%|0%=0;10%|10%=10;20%|20%=20;30%|30%=30;40%|40%=40;50%|50%=50;60%|60%=60;70%|70%=70;80%|80%=80;90%|90%=90;100%|100%=100", "O volume do jogo. Em 0% fica mudo.", "The game's volume. At 0% it is muted.", 1},
+    {"menu_size", "Tamanho do menu", "Menu size", "80%|80%=80;90%|90%=90;100%|100%=100;110%|110%=110;120%|120%=120;130%|130%=130", "O tamanho do menu que abre dentro do jogo.", "The size of the menu that opens inside the game.", 1},
     // Advanced
     {"VKDRIVER", "Driver de vídeo", "Video driver", "", "O driver da GPU, só neste jogo.", "The GPU driver, for this game only.", 0},
     {"DISABLE_GAMESCOPE_WSI", "Camada da Steam", "Steam layer", "Automática|Auto=;Desligada|Off=1", "Desligue se a imagem travar ou piscar pela Steam.", "Turn it off if the picture freezes or flickers from Steam.", 0},
+    {"DM_VK_IMG_LIMIT_MB", "Memória para texturas", "Texture memory", "Automática|Auto=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096", "O máximo que as texturas podem ocupar.", "The most the textures may take.", 0},
+    {"DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", AUTO3, "Guarda os shaders em disco. Para jogos que fecham por falta de memória.", "Keeps the shaders on disk. For games that close when memory runs out.", 0},
+    {"DM_VK_IMG_PSI", "Proteção de memória", "Memory guard", AUTO3, "Solta texturas quando a memória aperta.", "Lets textures go when memory runs short.", 0},
     {"DM_VK_INSTANCE", "Desenhos agrupados", "Grouped draws", AUTO3, "Junta desenhos repetidos para aliviar o processador.", "Joins repeated draws to ease the processor.", 0},
     {"DM_VK_CLASSIC_RP", "Render clássico", "Classic render", AUTO3, "Outro caminho de desenho, para testar.", "Another drawing path, to try.", 0},
     {"DM_VK_MESH_PREPASS_SKIP", "Correção de malhas", "Mesh fix", AUTO3, "Para objetos que somem em alguns drivers.", "For objects that vanish on some drivers.", 0},
@@ -1522,6 +1529,8 @@ static int opt_choice(const opt_t *o, int i, char *label, size_t ln, char *val, 
     return -1;
 }
 static kv_t g_ini[40], g_env[60]; static int n_ini, n_env;
+#define ENV_HEAD "# Peanuts Native: this game's options (the builder's game page and the in-game menu write them; run.sh exports them)\n"
+static char gs_pack[780];   // the open game's pack (its profile says which frame rates it takes)
 static char gp_ini[1300], gp_env[1300];
 // The page's rows: OPTS, then this game's own options from its profile (<pack>/game.tsv, the rows the in-game menu's Game tab and the Android app
 // show): option rows (a switch each), option_group rows (one choice among their members: key "@<group>"), the aspect ratio (aspect_plan rows);
@@ -1538,10 +1547,10 @@ static const char *gc_name(int c) {
     return ui_lang ? en[c] : pt[c];
 }
 static int gc_of(const opt_t *o) {
-    static const char *const perf[] = {"@@preset", "DM_FPS_TARGET", "hud", "DM_VK_PSO_ASYNC", "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", "DM_VK_IMG_LIMIT_MB", "DM_MEM_FILEBACK", "DM_VK_IMG_PSI", NULL};
+    static const char *const perf[] = {"@@preset", "DM_FPS_TARGET", "hud", "DM_VK_PSO_ASYNC", "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", NULL};
     static const char *const disp[] = {"DM_OPMODE", "@up", "DM_VK_FSR_SHARP", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_VK_PICTURE_SIZE", "DM_VK_PICTURE_ASPECT", "DM_VK_VEGETATION", NULL};
-    static const char *const ctl[] = {"DM_PAD_MAP", "DM_BUTTON_ICONS", "DM_BUTTON_ICONS_COLOR", "DM_XBOX_LABELS", "DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_MOTION", "DM_MOTION_INVERT", NULL};
-    static const char *const adv[] = {"VKDRIVER", "DISABLE_GAMESCOPE_WSI", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_MESH_PREPASS_SKIP", "DM_NVN_GPU_TS", NULL};
+    static const char *const ctl[] = {"DM_PAD_MAP", "@@icons", "DM_BUTTON_ICONS_COLOR", "DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_MOTION", "DM_MOTION_INVERT", NULL};
+    static const char *const adv[] = {"VKDRIVER", "DISABLE_GAMESCOPE_WSI", "DM_VK_IMG_LIMIT_MB", "DM_MEM_FILEBACK", "DM_VK_IMG_PSI", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_MESH_PREPASS_SKIP", "DM_NVN_GPU_TS", NULL};
     for (int i = 0; perf[i]; i++) if (!strcmp(o->key, perf[i])) return GC_PERF;
     for (int i = 0; disp[i]; i++) if (!strcmp(o->key, disp[i])) return GC_DISPLAY;
     for (int i = 0; ctl[i]; i++) if (!strcmp(o->key, ctl[i])) return GC_CONTROLS;
@@ -1554,8 +1563,7 @@ static int gs_shown(const opt_t *o) {   // an option that means nothing with the
     const char *v;
     if (!strcmp(o->key, "DM_VK_FSR_SHARP")) return (v = gs_env("DM_VK_FSR")) && !strcmp(v, "1");
     if (!strcmp(o->key, "DM_VK_TEX_SOFT_LEVELS")) return (v = gs_env("DM_VK_TEX_SOFT")) && !strcmp(v, "1");
-    if (!strcmp(o->key, "DM_BUTTON_ICONS_COLOR")) return (v = gs_env("DM_BUTTON_ICONS")) && *v;
-    if (!strcmp(o->key, "DM_XBOX_LABELS")) return !((v = gs_env("DM_BUTTON_ICONS")) && *v);   // the icons' drawing brings its own letters (hle_fs.c labels_on)
+    if (!strcmp(o->key, "DM_BUTTON_ICONS_COLOR")) return (v = gs_env("DM_BUTTON_ICONS")) ? *v != 0 : ctl_icons[0] && !gs_env("DM_XBOX_LABELS");
     if (!strcmp(o->key, "DM_RUMBLE_GAIN")) return !((v = gs_env("DM_RUMBLE")) && !strcmp(v, "0"));
     if (!strcmp(o->key, "DM_MOTION_INVERT")) return !((v = gs_env("DM_MOTION")) && !strcmp(v, "0"));
     return 1;
@@ -1635,18 +1643,23 @@ static void gs_build(const game_t *g) {
 }
 static void gs_load(const game_t *g) {
     ensure_game_settings((game_t *)g);
-    gs_build(g);
+    gs_build(g); snprintf(gs_pack, sizeof gs_pack, "%s", g->pack);
     snprintf(gp_ini, sizeof gp_ini, "%s/settings.ini", g->save);
     snprintf(gp_env, sizeof gp_env, "%s/game.env", g->dir);
     n_ini = kv_load(gp_ini, g_ini, 40); n_env = kv_load(gp_env, g_env, 60);
     gs_filter();
 }
 static const char *gs_env(const char *k) { return kv_get(g_env, n_env, k); }
+static int def_of(const opt_t *o) { for (int k = 0; k < NDEF; k++) if (!strcmp(o->key, DEF_KEY[k])) return k; return -1; }   // its place in Settings › Games, -1: it has none there
 static int preset_now(void);
 static void preset_apply(int p);
 static const char *opt_value(const opt_t *o) {
     if (!strcmp(o->key, "@@preset")) { static const char *const v[4] = {"0", "1", "2", "3"}; return v[preset_now() & 3]; }   // 3: custom, none of its choices
-    if (o->ini) return kv_get(g_ini, n_ini, o->key);
+    if (o->ini) { const char *v = kv_get(g_ini, n_ini, o->key); int k = def_of(o); return v ? v : k >= 0 ? DEF_FACT[k] : NULL; }
+    if (!strcmp(o->key, "@@icons")) {   // an empty DM_BUTTON_ICONS is a choice too: Nintendo's, whatever the app's is
+        const char *bi = kv_get(g_env, n_env, "DM_BUTTON_ICONS"), *xl = kv_get(g_env, n_env, "DM_XBOX_LABELS");
+        return bi && *bi ? bi : !bi && !xl ? NULL : xl && atoi(xl) > 0 ? "letters" : "nintendo";
+    }
     if (o->key[0] == '@') {   // a group: the member that is on
         for (int g = 0; g < gs_ngrp; g++) if (!strcmp(gs_grp[g].name, o->key + 1)) {
             static char m[600]; char tmp[600]; snprintf(tmp, sizeof tmp, "%s", gs_grp[g].members);
@@ -1661,7 +1674,11 @@ static void opt_set(const opt_t *o, const char *v) {
     if (!strcmp(o->key, "@@preset")) { preset_apply(v && *v ? atoi(v) : 0); return; }
     if (o->ini) { n_ini = kv_set(g_ini, n_ini, 40, o->key, v); kv_save(gp_ini, g_ini, n_ini, 0, NULL); return; }
     const char *val = v && v[0] ? v : NULL;
-    if (o->key[0] == '@') {   // a group: its members off, the one chosen on
+    if (!strcmp(o->key, "@@icons")) {
+        int own = val && (!strcmp(val, "xbox") || !strcmp(val, "ps"));
+        n_env = kv_set(g_env, n_env, 60, "DM_BUTTON_ICONS", !val ? NULL : own ? val : ""); n_env = kv_set(g_env, n_env, 60, "DM_XBOX_LABELS", !val || own ? NULL : !strcmp(val, "letters") ? "1" : "0");
+    }
+    else if (o->key[0] == '@') {   // a group: its members off, the one chosen on
         for (int g = 0; g < gs_ngrp; g++) if (!strcmp(gs_grp[g].name, o->key + 1)) {
             char tmp[600]; snprintf(tmp, sizeof tmp, "%s", gs_grp[g].members);
             for (char *sv = NULL, *t = strtok_r(tmp, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) n_env = kv_set(g_env, n_env, 60, t, NULL);
@@ -1670,13 +1687,15 @@ static void opt_set(const opt_t *o, const char *v) {
     }
     else if (!strcmp(o->key, "VKDRIVER")) { n_env = kv_set(g_env, n_env, 60, "VK_DRIVER_FILES", val); n_env = kv_set(g_env, n_env, 60, "VK_ICD_FILENAMES", val); }
     else n_env = kv_set(g_env, n_env, 60, o->key, val);
-    kv_save(gp_env, g_env, n_env, 1, "# Peanuts Native: this game's options (the builder's game page writes them; run.sh exports them)\n");
+    kv_save(gp_env, g_env, n_env, 1, ENV_HEAD);
 }
 static int opt_index(const opt_t *o) {   // the current choice
     const char *cur = opt_value(o); char lb[200], v[600];
     for (int i = 0; opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0; i++) if ((!cur && !v[0]) || (cur && !strcmp(cur, v))) return i;
     return cur && strcmp(cur, "0") ? -1 : 0;
 }
+
+#include "defaults.c"
 
 // ------------------------------------------------------------------ jobs: copy / move a game folder, back up / restore saves
 static struct { pid_t pid; int kind; char src[1100], dst[1200], label[200]; long long total; uint32_t t0; } job;   // kind 1 copy, 2 move, 3 backup, 4 restore, 5 a mods step (src: the game, dst: its log)
@@ -1737,11 +1756,6 @@ static game_t *gpage(void) { return cur_game >= 0 && cur_game < ngames ? &games[
 static int gs_pane, gs_ch;   // the game settings: the focus on the list (0) or on the open option's choices (1), and the choice under it
 static int opt_custom(const opt_t *o, int ci) { return ci < 0 && (!strcmp(o->key, "@@preset") || !strcmp(o->key, "DM_PAD_MAP")); }
 static int dest_for;   // 1 copy, 2 move
-static void do_remove(void) {
-    game_t *g = gpage(); if (!g || !g->dir[0]) return;
-    rm_rf(g->dir); say_ok(L("Jogo removido", "Game removed"));
-    scan_library(); detect_games(); cur_game = -1; lib_sel = 0; go(SCR_LIB);
-}
 static void do_rebuild(void) {
     game_t *g = gpage(); if (!g) return;
     int found = -1;
@@ -1789,7 +1803,7 @@ static void preset_apply(int p) {
         if (w && !strcmp(w, "*")) { const char *v = kv_get(g_env, n_env, PRE_KEYS[k]); if (v && !strcmp(v, "30")) n_env = kv_set(g_env, n_env, 60, PRE_KEYS[k], NULL); continue; }
         n_env = kv_set(g_env, n_env, 60, PRE_KEYS[k], w);
     }
-    kv_save(gp_env, g_env, n_env, 1, "# Peanuts Native: this game's options (the builder's game page writes them; run.sh exports them)\n");
+    kv_save(gp_env, g_env, n_env, 1, ENV_HEAD);
 }
 // The page: on the left the subjects (an icon each, LT / RT), the open one's name, large, and its options; on the right the option under the focus, what it does
 // and its choices. A goes to the choices and picks one, B comes back; ‹ › changes the value from the list. Every height comes from the text size chosen
@@ -1799,10 +1813,11 @@ static void opt_label(const opt_t *o, char *lb, size_t n) {
     else if (ci < 0) snprintf(lb, n, "%s", opt_value(o) ? opt_value(o) : ""); else opt_choice(o, ci, lb, n, v, sizeof v);
 }
 static void opt_pick(const opt_t *o, int i) { char lb[200], v[600]; if (opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0) opt_set(o, v[0] ? v : (o->ini ? "0" : NULL)); }
-static void opt_reset(const opt_t *o) {
-    if (o->ini) opt_set(o, !strcmp(o->key, "volume") ? "80" : !strcmp(o->key, "hud") ? (def_hud ? "1" : "0") : "0");
-    else opt_set(o, NULL);
-}
+static const char *opt_def(const opt_t *o) { int k = def_of(o); return k >= 0 ? def_for(gs_pack, k) : !strcmp(o->key, "@@preset") ? "0" : ""; }   // what this game has when the player chooses nothing in it
+static int opt_def_index(const opt_t *o) { char lb[200], v[600]; const char *d = opt_def(o); for (int i = 0; opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0; i++) if (!strcmp(v, d)) return i; return 0; }
+static int opt_is_def(const opt_t *o) { return opt_index(o) == opt_def_index(o); }
+static int opt_of_app(const opt_t *o) { return def_of(o) >= 0 || (gc_of(o) == GC_CONTROLS && strcmp(o->key, "DM_BUTTON_ICONS_COLOR")); }   // the app has a value of its own for it: another here is this game's alone
+static void opt_reset(const opt_t *o) { const char *d = opt_def(o); game_t *g = gpage(); opt_set(o, d[0] ? d : NULL); if (g && def_of(o) >= 0) defs_note(g, def_of(o)); }
 static void opt_cycle(const opt_t *o, int dir) {
     int n = 0; char lb[200], v[600];
     while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
@@ -1841,8 +1856,8 @@ static void gc_icon(int k, int cx, int cy, int s, SDL_Color c, SDL_Color bg) {  
             for (int i = 0; i < 3; i++) { int y = cy - s * 7 / 10 + i * s * 7 / 10, kx = cx + (i == 1 ? s / 3 : -s / 3); fill(cx - s, y - t / 2, 2 * s, t, c); circle(kx, y, t + 2, bg); circle(kx, y, t, c); }
     }
 }
-static int gs_changed(int c) {   // how many of a subject's options are not at their default (the volume and the counter always have a value)
-    int n = 0; for (int i = 0; i < gs_nall; i++) { const opt_t *o = gs_all[i]; if (gc_of(o) == c && !o->ini && gs_shown(o) && opt_index(o) != 0) n++; } return n;
+static int gs_changed(int c) {   // how many of a subject's options are not at their default
+    int n = 0; for (int i = 0; i < gs_nall; i++) { const opt_t *o = gs_all[i]; if (gc_of(o) == c && gs_shown(o) && !opt_is_def(o)) n++; } return n;
 }
 static void scr_gameset(void) {
     game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
@@ -1857,7 +1872,13 @@ static void scr_gameset(void) {
     for (int i = top; i < gs_n && i < top + vis; i++) {
         const opt_t *o = gs_rows[i]; int ry = y + (i - top) * (rh + KG); char lb[200] = ""; opt_label(o, lb, sizeof lb);
         hit_fn(KX, ry, KW, rh, tap_gsrow, i, 0);
-        kit_row(KX, KW, ry, rh, i == gs_sel ? (gs_pane ? 2 : 1) : 0, 28, ui_lang ? o->en : o->pt, U_TEXT, lb, o->ini || opt_index(o) == 0 ? U_DIM : U_ACC, KR_ARROWS);
+        int own = !opt_is_def(o), st = i == gs_sel ? (gs_pane ? 2 : 1) : 0; const char *nm = ui_lang ? o->en : o->pt;
+        kit_row(KX, KW, ry, rh, st, 28, nm, U_TEXT, lb, own ? U_ACC : U_DIM, KR_ARROWS);
+        if (own && opt_of_app(o)) {   // the app says something else: a tag beside the name, where there is room for it
+            const char *t = L("só neste jogo", "this game only"); int tw = text_w(F_TINY, t) + 24, th = lh(F_TINY) + 4, tx = KX + 28 + text_w(F_ROW, nm) + 18, end = KX + KW - 28 - text_w(F_ROW, lb) - (st == 1 ? 72 : 0) - 24;
+            if (tx + tw <= end) { kit_box(tx, ry + (rh - th) / 2, tw, th, th / 2, 2, st == 1 ? U_TEXT : U_ACC, st == 1 ? U_SELFILL : st ? U_CARD2 : U_CARD); textt(tx + 12, ry + (rh - lh(F_TINY)) / 2, F_TINY, t, st == 1 ? U_TEXT : U_ACC, 0); }
+            else if (tx + 14 <= end) circle(tx + 5, ry + rh / 2, 5, st == 1 ? U_TEXT : U_ACC);
+        }
     }
     kit_scroll(KX + KW + 14, y, vis * (rh + KG) - KG, top, vis, gs_n);
     // the option under the focus: whose game this is, what it does, its choices
@@ -1870,17 +1891,25 @@ static void scr_gameset(void) {
         int pre = !strcmp(o->key, "@@preset"), ci = opt_index(o), n = 0; char lb[200], v[600];
         while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
         if (!gs_pane) gs_ch = ci < 0 ? 0 : ci;
-        int ch = kit_ch(pre), cg = 8, cv = (foot - 24 - py + cg) / (ch + cg); if (cv < 1) cv = 1;
+        int di = opt_def_index(o), app = opt_of_app(o), by = foot - 26 - kit_bh();   // at the foot: X, back to the default
+        if (ci != di) {
+            char b[260]; opt_choice(o, di, lb, sizeof lb, v, sizeof v); snprintf(b, sizeof b, "%s (%s)", L("Voltar ao padrão", "Back to the default"), lb);
+            if (text_w(F_ROW, b) > w - 100) snprintf(b, sizeof b, L("Padrão: %s", "Default: %s"), lb);
+            hit_pad(x, by, w, kit_bh(), HP_X); kit_button(x, by, w, KB_PLAIN, 0, "X", b);
+        } else if (app) textt(x, by + (kit_bh() - lh(F_SMALL)) / 2, F_SMALL, def_of(o) >= 0 ? L("Igual ao padrão dos jogos.", "Same as the games' default.") : L("Segue Configurações › Controles.", "Follows Settings › Controls."), U_FAINT, w);
+        int ch = kit_ch(pre), cg = 8, cv = (by - 18 - py + cg) / (ch + cg); if (cv < 1) cv = 1;
         int ct = kit_first(gs_ch, n, cv);
         for (int i = ct; i < n && i < ct + cv; i++) {
             int cy = py + (i - ct) * (ch + cg); opt_choice(o, i, lb, sizeof lb, v, sizeof v);
             kit_choice(x, cy, w, ch, i == ci, gs_pane && i == gs_ch, lb, pre && i < 3 ? (ui_lang ? pd_en[i] : pd_pt[i]) : NULL);
+            if (app && i == di) kit_tag(x, cy, w, ch, lb, L("padrão", "default"), i == ci);
             hit_fn(x, cy, w, ch, tap_gsch, i, 0);
         }
         kit_scroll(x + w + 16, py, cv * (ch + cg) - cg, ct, cv, n);
     }
     if (gs_pane) { const char *h[] = {"A", L("Escolher", "Choose"), "B", L("Voltar à lista", "Back to the list"), ""}; hints(h); }
-    else { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "X", L("Restaurar", "Reset"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else if (gs_n && !opt_is_def(gs_rows[gs_sel])) { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "X", L("Padrão", "Default"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "B", L("Voltar", "Back"), ""}; hints(h); }
 }
 static void gameset_handle(void) {
     if (press_lt() || press_lb()) { gs_subject(gs_cat - 1); return; }
@@ -1922,7 +1951,7 @@ static void save_backup(void) {
     char *argv[] = {"tar", "-czf", out, "-C", g->dir, "save", NULL};
     job_start(3, L("Cópia do save", "Save copy"), g->save, out, argv);
 }
-// after each run (Settings › Games › Automatic save copies): <date>_auto.tar.gz beside the backups; the last 5 automatic ones stay
+// after each run (Settings › Library › Automatic save copies): <date>_auto.tar.gz beside the backups; the last 5 automatic ones stay
 static void save_auto(const game_t *g) {
     if (!g->dir[0] || !is_dir(g->save)) return;
     saves_scan(g); mkdir_p(bk_dir);
@@ -1976,10 +2005,12 @@ static void copy_to(const char *parent) {
 }
 void ui_copy_pick_done(const char *path) { copy_to(path); }
 // ------------------------------------------------------------------ settings
-// The subjects (LT / RT; LB / RB stay the app's three pages): the library, the console, new games, the controllers, the app
-enum { S_LANG, S_VIEW, S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_VOL, S_HUD, S_TOOLS, S_LOG, S_WIZ, S_QUIT,
-       S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, S_PADMAP, S_UPDATE,
-       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_DETAIL, S_GLANG, S_GLANG2, S_N };
+// The subjects (LT / RT; LB / RB stay the app's three pages): the library, the games' defaults, the controllers, what installs the games, the app
+enum { S_LANG, S_VIEW, S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_TOOLS, S_LOG, S_WIZ, S_QUIT,
+       S_RUMBLE, S_RGAIN, S_MOTION, S_INV, S_ICONS, S_PADMAP, S_UPDATE,
+       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_DETAIL,
+       S_DEF = 40,                                // + D_*: a default of the games (def_val)
+       SH_PICTURE = 60, SH_PERF, SH_SOUND };      // headings among the rows: no focus
 
 // ---------- Button mapping (Settings › Controls): which physical button presses which Switch button, the host's DM_PAD_MAP (input_linux.c map_load).
 // The physical buttons by position, with an Xbox pad's labels (as Android names them); the default puts the Switch's buttons on the same positions
@@ -2497,42 +2528,47 @@ static void upd_action(void) {
         default: upd_check(0); break;
     }
 }
-enum { SC_LIBRARY, SC_CONSOLE, SC_NEWGAMES, SC_CONTROLS, SC_APP, SC_N };   // New games: the defaults a game gets when it is installed (FPS counter, volume)
-static const int SC_ITEMS[SC_N][13] = {
-    {S_GAMES, S_ADDONS, S_DEST, S_SPACE, S_ORDER, S_STEAMALL, S_AUTOSAVE, -1},
+enum { SC_LIBRARY, SC_GAMES, SC_CONTROLS, SC_INSTALL, SC_APP, SC_N };
+static const int SC_ITEMS[SC_N][18] = {
+    {S_GAMES, S_ADDONS, S_DEST, S_SPACE, S_VIEW, S_ORDER, S_STEAMALL, S_AUTOSAVE, -1},
+    {SH_PICTURE, S_DEF + D_RES, S_DEF + D_UP, S_DEF + D_SHARP, S_DEF + D_QUAL, S_DEF + D_BORDERS, SH_PERF, S_DEF + D_FPS, S_DEF + D_HUD, SH_SOUND, S_DEF + D_VOL, S_DEF + D_LANG, S_DEF + D_LANG2, S_DEF + D_MENU, -1},
+    {S_PADMAP, S_ICONS, S_RUMBLE, S_RGAIN, S_MOTION, S_INV, -1},
     {S_KEYS, S_TOOLS, S_LOG, -1},
-    {S_HUD, S_VOL, -1},
-    {S_PADMAP, S_RUMBLE, S_RGAIN, S_MOTION, S_INVH, S_INVV, S_XBOX, -1},
-    {S_THEME, S_SCALE, S_DETAIL, S_VIEW, S_LANG, S_GLANG, S_GLANG2, S_UPDATE, S_WIZ, S_QUIT, -1},
+    {S_THEME, S_SCALE, S_DETAIL, S_LANG, S_UPDATE, S_WIZ, S_QUIT, -1},
 };
-static int set_cat;
-static int sc_n(int c) { int n = 0; while (n < 13 && SC_ITEMS[c][n] >= 0) n++; return n; }
-// The games' languages (Settings › App): console codes and their names. The fonts have no Cyrillic, Korean or Thai, so those are named in Portuguese / English
-static const char *const GLANG[][3] = {{"pt-BR", "Português (BR)", "Portuguese (BR)"}, {"pt", "Português", "Portuguese"}, {"en-US", "English (US)", "English (US)"},
-    {"en-GB", "English (UK)", "English (UK)"}, {"es-419", "Español (LA)", "Spanish (LA)"}, {"es", "Español", "Spanish"}, {"fr", "Français", "French"},
-    {"fr-CA", "Français (CA)", "French (CA)"}, {"de", "Deutsch", "German"}, {"it", "Italiano", "Italian"}, {"nl", "Nederlands", "Dutch"}, {"ru", "Russo", "Russian"},
-    {"ja", "Japonês", "Japanese"}, {"ko", "Coreano", "Korean"}, {"zh-Hans", "Chinês simplificado", "Chinese (Simplified)"},
-    {"zh-Hant", "Chinês tradicional", "Chinese (Traditional)"}, {"pl", "Polski", "Polish"}, {"th", "Tailandês", "Thai"}};
-#define NGLANG (int)(sizeof GLANG / sizeof *GLANG)
-static int glang_idx(const char *c) { for (int i = 0; i < NGLANG; i++) if (!strcmp(GLANG[i][0], c)) return i; return -1; }
-static const char *glang_name(const char *c) { int i = glang_idx(c); return i < 0 ? c : ui_lang ? GLANG[i][2] : GLANG[i][1]; }
+static int set_cat, set_it[18], set_ni;   // the open subject, and its rows
+static int set_def(int i) { return i >= S_DEF && i < S_DEF + NDEF ? i - S_DEF : -1; }
+static int set_head(int i) { return i >= SH_PICTURE; }
+static int set_at(void) {   // the subject's rows now (Sharpness only with FSR), the focus on one that is not a heading; returns the row under it
+    set_ni = 0;
+    for (int k = 0; k < 18 && SC_ITEMS[set_cat][k] >= 0; k++) if (SC_ITEMS[set_cat][k] != S_DEF + D_SHARP || !strcmp(def_val[D_UP], "DM_VK_FSR")) set_it[set_ni++] = SC_ITEMS[set_cat][k];
+    if (set_sel >= set_ni) set_sel = set_ni - 1; if (set_sel < 0) set_sel = 0;
+    while (set_sel < set_ni - 1 && set_head(set_it[set_sel])) set_sel++;
+    return set_it[set_sel];
+}
+static void set_move(int d) { int k = set_sel + d; while (k >= 0 && k < set_ni && set_head(set_it[k])) k += d; if (k >= 0 && k < set_ni) set_sel = k; }
+// the buttons' drawing in the games, as one choice (ctl_icons, ctl_xbox)
+static int icons_cur(void) { return !strcmp(ctl_icons, "xbox") ? 2 : !strcmp(ctl_icons, "ps") ? 3 : ctl_xbox ? 1 : 0; }
+static const opt_t ICONS = {"", "", "", ICON_CHOICES, "", "", 0};
+static const char *icons_name(int k) { static char lb[4][80]; char v[600]; opt_choice(&ICONS, k, lb[k & 3], sizeof lb[0], v, sizeof v); return lb[k & 3]; }
 static const char *sc_name(int c) {
     switch (c) {
         case SC_LIBRARY: return L("Biblioteca", "Library");
-        case SC_CONSOLE: return L("Console", "Console");
-        case SC_NEWGAMES: return L("Jogos novos", "New games");
+        case SC_GAMES: return L("Jogos", "Games");
         case SC_CONTROLS: return L("Controles", "Controls");
+        case SC_INSTALL: return L("Instalação", "Installation");
         default: return L("Aplicativo", "App");
     }
 }
 // what a row does, under the list
 static const char *set_help(int i) {
+    int k = set_def(i);
+    if (k == D_LANG) return L("O idioma em que os jogos começam. Igual ao do Peanuts acompanha o idioma do app.", "The language the games start in. Same as Peanuts follows the app's language.");
+    if (k == D_LANG2) return L("O idioma quando o jogo não tem o escolhido. Sem este também, vale o do próprio jogo.", "The language when a game does not have the one chosen. Without this one too, the game's own.");
+    if (k == D_FPS) return L("Automático usa o que é melhor para cada jogo. Um jogo que não aceita o valor escolhido fica no automático.", "Auto uses what is best for each game. A game that does not take the value chosen stays on auto.");
+    if (k >= 0) return ui_lang ? def_opt(k)->help_en : def_opt(k)->help_pt;
     switch (i) {
         case S_LANG: return L("O idioma do Peanuts e do menu dentro do jogo.", "The language of Peanuts and of the in-game menu.");
-        case S_GLANG: return L("O idioma em que todos os jogos começam (a página de cada jogo pode trocar). Igual ao do Peanuts: Português (BR) ou English (US).",
-                               "The language every game starts in (each game's page can change it). Same as Peanuts: Portuguese (BR) or English (US).");
-        case S_GLANG2: return L("Se o jogo não tem o idioma escolhido, ele usa este. Sem nenhum dos dois: o mesmo idioma de outra região (Português no lugar de Português (BR)), senão o do jogo.",
-                                "When the game lacks the chosen language, it gets this one. Without either: the same language for another region (Portuguese for Portuguese (BR)), else the game's own.");
         case S_THEME: return L("As cores do app. Mudam na hora.", "The app's colours. They change at once.");
         case S_SCALE: return L("De 80% a 150%. As linhas crescem junto com as letras.", "From 80% to 150%. The rows grow with the letters.");
         case S_VIEW: return L("Como a biblioteca mostra os jogos (Y na biblioteca também muda).", "How the library shows the games (Y in the library changes it too).");
@@ -2549,15 +2585,13 @@ static const char *set_help(int i) {
         case S_SPACE: return L("Quanto os jogos instalados ocupam e quanto resta no destino.", "How much the installed games take and how much is left at the destination.");
         case S_TOOLS: return L("O que instala os jogos. A instala de novo se faltar algo.", "What installs the games. A installs them again if something is missing.");
         case S_LOG: return L("O que aconteceu na última instalação, linha a linha.", "What happened in the last install, line by line.");
-        case S_HUD: case S_VOL: return L("Como cada jogo novo começa. Depois, cada jogo tem o seu, na página dele e no menu dentro do jogo.", "How each new game starts. After that each game has its own, on its page and in the in-game menu.");
         case S_RUMBLE: return L("A vibração do jogo no controle. Vale para todos os jogos; a página do jogo pode mudar só nele.", "The game's rumble on the controller. For every game; a game's page can change it for that game.");
         case S_RGAIN: return L("A força da vibração (no próximo início do jogo).", "How strong the rumble is (from the game's next start).");
         case S_MOTION: return L("O giroscópio do controle, quando ele tem um (DualSense, Switch Pro, o modo DualSense do console). Sem sensor, o jogo segue sem.", "The controller's gyro, when it has one (DualSense, Switch Pro, the handheld's DualSense mode). Without a sensor the game goes on without.");
-        case S_INVH: return L("Inverte o giro para os lados (mirar para a esquerda vira direita).", "Inverts turning sideways (aiming left becomes right).");
-        case S_INVV: return L("Inverte o giro para cima e para baixo.", "Inverts turning up and down.");
+        case S_INV: return L("Troca o sentido do giro. Horizontal: mirar para a esquerda vira direita. Vertical: para cima vira para baixo.", "Turns the motion the other way. Horizontal: aiming left becomes right. Vertical: up becomes down.");
         case S_PADMAP: return L("Qual botão confirma. Dá também para escolher botão por botão.", "Which button confirms. You can also pick button by button.");
-        case S_UPDATE: return L("Procura a versão nova do Peanuts no GitHub . Ela é baixada e o app reinicia; o arquivo antigo fica guardado como .prev.", "Looks for a new Peanuts on GitHub (the peanuts-native-arm releases). In the AppImage it is downloaded and the app restarts; the old file stays as .prev.");
-        case S_XBOX: return L("Desenha os botões do jogo com as letras do Xbox (A/B e X/Y trocados nos ícones).", "Draws the game's button prompts with Xbox letters (A/B and X/Y swapped in the icons).");
+        case S_UPDATE: return L("Procura a versão nova do Peanuts no GitHub. Ela é baixada e o app reinicia; o arquivo antigo fica guardado como .prev.", "Looks for a new Peanuts on GitHub (the peanuts-native-arm releases). In the AppImage it is downloaded and the app restarts; the old file stays as .prev.");
+        case S_ICONS: return L("O desenho e as letras dos botões dentro dos jogos. A página do jogo pode mudar só nele.", "How the games draw the buttons, and their letters. A game's page can change it for that game.");
         default: return "";
     }
 }
@@ -2572,13 +2606,14 @@ static void space_text(char *o, size_t n) {
     char a[40], b[40]; size_text(used, a, sizeof a); size_text(fr, b, sizeof b);
     snprintf(o, n, ngames == 1 ? L("%s em %d jogo  ·  %s livres", "%s in %d game  ·  %s free") : L("%s em %d jogos  ·  %s livres", "%s in %d games  ·  %s free"), a, ngames, b);
 }
+static const char *inv_name(int k) { return k == 0 ? L("Não", "Off") : k == 1 ? "Horizontal" : k == 2 ? "Vertical" : L("Os dois", "Both"); }
 static void set_row(int i, const char **plab, const char **pval, char *v, size_t vn, SDL_Color *pvc) {   // a settings row: its name, its value, the value's colour
-    const char *lab = "", *val = ""; SDL_Color vc = U_DIM; v[0] = 0;
+    const char *lab = "", *val = ""; SDL_Color vc = U_DIM; v[0] = 0; int d = set_def(i);
+    if (d >= 0) {   // a default of the games: the option's own words
+        def_label(d, def_val[d], v, vn); *plab = d == D_LANG ? L("Idioma dos jogos", "Games' language") : ui_lang ? def_opt(d)->en : def_opt(d)->pt; *pval = v; *pvc = strcmp(def_val[d], DEF_FACT[d]) ? U_ACC : U_DIM; return;
+    }
     switch (i) {
         case S_LANG: lab = L("Idioma do Peanuts", "Peanuts language"); val = ui_lang ? "English" : "Português"; break;
-        case S_GLANG: lab = L("Idioma dos jogos", "Games' language");
-            if (game_lang[0]) val = glang_name(game_lang); else { val = L("Igual ao do Peanuts", "Same as Peanuts"); } break;
-        case S_GLANG2: lab = L("Se o jogo não tiver", "If the game lacks it"); val = game_lang2[0] ? glang_name(game_lang2) : L("O do próprio jogo", "The game's own"); break;
         case S_THEME: lab = L("Cores", "Colours"); val = ui_lang ? THEMES[ui_theme].en : THEMES[ui_theme].pt; break;
         case S_SCALE: lab = L("Tamanho do texto", "Text size"); snprintf(v, vn, "%d%%", ui_scale); val = v; break;
         case S_VIEW: lab = L("Vista da biblioteca", "Library view"); val = lib_view_r == 0 ? L("Carrossel", "Carousel") : lib_view_r == 1 ? L("Grade", "Grid") : L("Lista", "List"); break;
@@ -2592,8 +2627,6 @@ static void set_row(int i, const char **plab, const char **pval, char *v, size_t
         case S_ADDONS: lab = L("Updates e DLCs", "Updates and DLC"); val = addons_dir[0] ? addons_dir : L("A mesma dos jogos", "The games folder"); break;
         case S_KEYS: lab = "prod.keys"; val = keys_path; if (!is_file(keys_path)) vc = U_BAD; break;
         case S_DEST: lab = L("Onde instalar os jogos", "Where games are installed"); val = builds_dir; break;
-        case S_VOL: lab = L("Volume", "Volume"); snprintf(v, vn, "%d%%", def_volume); val = v; break;
-        case S_HUD: lab = L("FPS na tela", "FPS counter"); val = def_hud ? L("Sim", "On") : L("Não", "Off"); break;
         case S_UPDATE: lab = L("Atualizações do app", "App updates"); upd_value(v, vn, &vc); val = v; break;
         case S_TOOLS: lab = L("Ferramentas de build", "Build tools"); val = tools_ok() ? "OK" : L("Faltam", "Missing"); vc = tools_ok() ? U_OK : U_BAD; break;
         case S_LOG: lab = L("Log da última instalação", "Last installation log"); val = bld.err[0] ? L("com erro", "with an error") : ""; if (bld.err[0]) vc = U_BAD; break;
@@ -2602,9 +2635,8 @@ static void set_row(int i, const char **plab, const char **pval, char *v, size_t
         case S_RUMBLE: lab = L("Vibração", "Rumble"); val = ctl_rumble ? L("Sim", "On") : L("Não", "Off"); break;
         case S_RGAIN: lab = L("Força da vibração", "Rumble strength"); snprintf(v, vn, "%d%%", ctl_rumble_gain); val = v; if (!ctl_rumble) vc = U_FAINT; break;
         case S_MOTION: lab = L("Giroscópio", "Gyro"); val = ctl_motion ? L("Quando houver", "When there is one") : L("Não", "Off"); break;
-        case S_INVH: lab = L("Inverter na horizontal", "Invert horizontally"); val = ctl_inv_h ? L("Sim", "On") : L("Não", "Off"); if (ctl_inv_h) vc = U_ACC; break;
-        case S_INVV: lab = L("Inverter na vertical", "Invert vertically"); val = ctl_inv_v ? L("Sim", "On") : L("Não", "Off"); if (ctl_inv_v) vc = U_ACC; break;
-        case S_XBOX: lab = L("Letras do Xbox", "Xbox letters"); val = ctl_xbox ? L("Sim", "On") : L("Não", "Off"); break;
+        case S_INV: lab = L("Inverter giroscópio", "Invert gyro"); val = inv_name(ctl_inv_h | ctl_inv_v << 1); if (!ctl_motion) vc = U_FAINT; else if (ctl_inv_h || ctl_inv_v) vc = U_ACC; break;
+        case S_ICONS: lab = L("Ícones dos botões", "Button icons"); val = icons_name(icons_cur()); break;
         case S_PADMAP: lab = L("Mapear botões", "Button mapping"); val = pm_kind_label(pm_kind(ctl_padmap)); break;
     }
     *plab = lab; *pval = val; *pvc = vc;
@@ -2649,23 +2681,24 @@ static int path_wrap(int x, int top, int fi, const char *s, SDL_Color c, int max
 static void sc_icon(int k, int cx, int cy, int s, SDL_Color c, SDL_Color bg) {   // the subjects' icons
     switch (k) {
         case SC_LIBRARY: kit_icon(KI_TILES, cx, cy, s, c, bg); break;
-        case SC_CONSOLE: kit_icon(KI_CONSOLE, cx, cy, s, c, bg); break;
-        case SC_NEWGAMES: kit_icon(KI_NEW, cx, cy, s, c, bg); break;
+        case SC_GAMES: gc_icon(GC_GAME, cx, cy, s, c, bg); break;
+        case SC_INSTALL: kit_icon(KI_DOWN, cx, cy, s, c, bg); break;
         case SC_CONTROLS: gc_icon(GC_CONTROLS, cx, cy, s, c, bg); break;
         default: gc_icon(GC_ADV, cx, cy, s, c, bg); break;
     }
 }
 static int set_is_path(int i) { return i == S_GAMES || i == S_ADDONS || i == S_KEYS || i == S_DEST; }
 static int *set_switch(int i) {   // the rows that are only on or off
-    switch (i) { case S_AUTOSAVE: return &auto_saves; case S_HUD: return &def_hud; case S_RUMBLE: return &ctl_rumble; case S_MOTION: return &ctl_motion; case S_INVH: return &ctl_inv_h; case S_INVV: return &ctl_inv_v; case S_XBOX: return &ctl_xbox; }
+    switch (i) { case S_AUTOSAVE: return &auto_saves; case S_RUMBLE: return &ctl_rumble; case S_MOTION: return &ctl_motion; }
     return NULL;
 }
 // a row's choices, as the panel lists them: how many (0: it has none, it is an action, a slider or a fact), which one is on, each one's words, and picking one
 static int set_n(int i) {
     if (set_switch(i)) return 2;
+    if (set_def(i) >= 0) { int n = 0; char lb[200], v[600]; while (opt_choice(def_opt(set_def(i)), n, lb, sizeof lb, v, sizeof v) == 0) n++; return n; }
     switch (i) {
         case S_LANG: case S_DETAIL: return 2;
-        case S_GLANG: return NGLANG + 1; case S_GLANG2: return NGLANG;
+        case S_ICONS: case S_INV: return 4;
         case S_THEME: return NTHEMES; case S_VIEW: return 3; case S_ORDER: return 4;
         case S_PADMAP: return PRE_N + 1;
         case S_DEST: if (!dest_n) dest_scan(); return dest_n;
@@ -2674,9 +2707,10 @@ static int set_n(int i) {
 }
 static int set_cur(int i) {
     if (set_switch(i)) return !*set_switch(i);
+    if (set_def(i) >= 0) { char lb[200], v[600]; for (int k = 0; opt_choice(def_opt(set_def(i)), k, lb, sizeof lb, v, sizeof v) == 0; k++) if (!strcmp(v, def_val[set_def(i)])) return k; return -1; }
     switch (i) {
         case S_LANG: return ui_lang; case S_DETAIL: return ui_detail;
-        case S_GLANG: return game_lang[0] ? glang_idx(game_lang) + 1 : 0; case S_GLANG2: return glang_idx(game_lang2);
+        case S_ICONS: return icons_cur(); case S_INV: return ctl_inv_h | ctl_inv_v << 1;
         case S_THEME: return ui_theme; case S_VIEW: return lib_view_r; case S_ORDER: return lib_order;
         case S_PADMAP: { int k = pm_kind(ctl_padmap); return k < PRE_N ? k : PRE_N; }
         case S_DEST: for (int k = 0; k < dest_n; k++) if (dest_path[k][0] && !strcmp(dest_path[k], builds_dir)) return k; return -1;
@@ -2686,12 +2720,13 @@ static int set_cur(int i) {
 static void set_choice(int i, int k, char *o, size_t n, const char **sub) {
     *sub = "";
     if (set_switch(i)) { snprintf(o, n, "%s", k ? L("Desligado", "Off") : L("Ligado", "On")); return; }
+    if (set_def(i) >= 0) { char v[600]; opt_choice(def_opt(set_def(i)), k, o, n, v, sizeof v); if (set_def(i) == D_LANG && !k) *sub = ui_lang ? "English (US)" : "Português (BR)"; return; }
     switch (i) {
         case S_LANG: snprintf(o, n, "%s", k ? "English" : "Português"); break;
         case S_DETAIL: snprintf(o, n, "%s", k ? L("Mais", "More") : L("Menos", "Less"));
             *sub = k ? L("Mostra mods, saves, versões e outros dados", "Shows mods, saves, versions and other facts") : L("Só o principal, com mais espaço livre", "Only the essentials, with more room"); break;
-        case S_GLANG: if (!k) { snprintf(o, n, "%s", L("Igual ao do Peanuts", "Same as Peanuts")); *sub = glang_name(ui_lang ? "en-US" : "pt-BR"); } else snprintf(o, n, "%s", glang_name(GLANG[k - 1][0])); break;
-        case S_GLANG2: snprintf(o, n, "%s", glang_name(GLANG[k][0])); break;
+        case S_ICONS: snprintf(o, n, "%s", icons_name(k)); break;
+        case S_INV: snprintf(o, n, "%s", inv_name(k)); break;
         case S_THEME: snprintf(o, n, "%s", ui_lang ? THEMES[k].en : THEMES[k].pt); break;
         case S_VIEW: snprintf(o, n, "%s", k == 0 ? L("Carrossel", "Carousel") : k == 1 ? L("Grade", "Grid") : L("Lista", "List")); break;
         case S_ORDER: snprintf(o, n, "%s", order_name(k)); break;
@@ -2701,11 +2736,15 @@ static void set_choice(int i, int k, char *o, size_t n, const char **sub) {
 }
 static void set_pick(int i, int k) {
     if (set_switch(i)) { *set_switch(i) = !k; save_config(); return; }
+    if (set_def(i) >= 0) {
+        char lb[200], v[600]; if (opt_choice(def_opt(set_def(i)), k, lb, sizeof lb, v, sizeof v) == 0) snprintf(def_val[set_def(i)], sizeof def_val[0], "%s", v);
+        save_config(); cache_clear(); return;
+    }
     switch (i) {
         case S_LANG: ui_lang = k; dest_n = 0; break;
         case S_DETAIL: ui_detail = k; break;
-        case S_GLANG: snprintf(game_lang, sizeof game_lang, "%s", k ? GLANG[k - 1][0] : ""); break;
-        case S_GLANG2: snprintf(game_lang2, sizeof game_lang2, "%s", GLANG[k][0]); break;
+        case S_ICONS: snprintf(ctl_icons, sizeof ctl_icons, "%s", k == 2 ? "xbox" : k == 3 ? "ps" : ""); ctl_xbox = k == 1; break;
+        case S_INV: ctl_inv_h = k & 1; ctl_inv_v = k >> 1; break;
         case S_THEME: ui_theme = k; theme_apply(); break;
         case S_VIEW: lib_view_r = k; break;
         case S_ORDER: lib_order = k; save_config(); scan_library(); break;
@@ -2738,7 +2777,7 @@ static void set_slider(int x, int top, int w, int val, int lo, int hi, int step,
 }
 static int set_pane, set_ch;   // the focus on the rows (0) or on the open row's choices (1), and the choice under it
 static void set_subject(int c) { set_cat = (c + SC_N) % SC_N; set_sel = 0; set_pane = 0; dest_n = 0; cache_clear(); }
-static void tap_setch(int k) { set_ch = k; set_pane = 0; set_pick(SC_ITEMS[set_cat][set_sel], k); }
+static void tap_setch(int k) { set_ch = k; set_pane = 0; set_pick(set_at(), k); }
 static void set_swatches(int x, int cy, const theme_t *th) {   // a colour scheme, in three dots
     uint32_t c3[3] = {th->bg, th->card, th->banana};
     for (int q = 0; q < 3; q++) { circle(x + 12 + q * 28, cy, 12, alpha(U_TEXT, 120)); circle(x + 12 + q * 28, cy, 10, hexc(c3[q])); }
@@ -2748,24 +2787,30 @@ static void scr_settings(void) {
     kit_panel(104); header(2);
     int y = kit_strip(118, SC_N, set_cat, sc_icon, set_subject, NULL), foot = kit_foot() - 20;
     y = kit_title(y, sc_icon, set_cat, sc_name(set_cat), "");
-    int n = sc_n(set_cat); if (set_sel >= n) set_sel = n - 1; if (set_sel < 0) set_sel = 0;
-    int rh = kit_rh(), vis = (foot - y + KG) / (rh + KG), top = kit_first(set_sel, n, vis);
+    int i = set_at(), n = set_ni, h[18], rh = kit_rh(); for (int k = 0; k < n; k++) h[k] = set_head(set_it[k]) ? lh(F_SMALL) + 12 : rh;
+    int top = kit_vfirst(h, n, set_sel, foot - y), ry = y, k = top; if (top == 1 && set_head(set_it[0])) top = k = 0;
     char v[1300], vb[1400]; const char *lab, *val; SDL_Color vc;
-    for (int k = top; k < n && k < top + vis; k++) {
-        int i = SC_ITEMS[set_cat][k], ry = y + (k - top) * (rh + KG), st = k == set_sel ? (set_pane ? 2 : 1) : 0;
-        set_row(i, &lab, &val, v, sizeof v, &vc);
+    for (; k < n && ry + h[k] <= foot; ry += h[k] + KG, k++) {
+        int q = set_it[k], st = k == set_sel ? (set_pane ? 2 : 1) : 0;
+        if (set_head(q)) { textt(KX + 6, ry + 8, F_SMALL, q == SH_PICTURE ? L("Imagem", "Picture") : q == SH_PERF ? L("Desempenho", "Performance") : L("Som, idioma e menu", "Sound, language and menu"), U_ACC, KW); continue; }
+        set_row(q, &lab, &val, v, sizeof v, &vc);
         hit_sel(KX, ry, KW, rh, &set_sel, k, HP_A, HF_TAP2);
-        if (set_switch(i)) { kit_row(KX, KW, ry, rh, st, 28, lab, U_TEXT, "", U_DIM, *set_switch(i) ? KR_ON : KR_OFF); continue; }
-        int slider = i == S_SCALE || i == S_RGAIN || i == S_VOL, kind = set_n(i) && i != S_DEST ? KR_ARROWS : slider ? KR_ARROWS : KR_SMALL;
-        if (set_is_path(i)) { ell_mid(F_SMALL, val, KW - 28 - text_w(F_ROW, lab) - 90, vb, sizeof vb); val = vb; }
-        kit_row(KX, KW, ry, rh, st, 28, lab, i == S_QUIT ? U_BAD : U_TEXT, val, vc, kind);
-        if (i == S_THEME) set_swatches(KX + KW - 28 - text_w(F_ROW, val) - 106 - (st == 1 ? 72 : 0), ry + rh / 2, &THEMES[ui_theme]);
+        if (set_switch(q)) { kit_row(KX, KW, ry, rh, st, 28, lab, U_TEXT, "", U_DIM, *set_switch(q) ? KR_ON : KR_OFF); continue; }
+        int slider = q == S_SCALE || q == S_RGAIN, kind = (set_n(q) && q != S_DEST) || slider ? KR_ARROWS : KR_SMALL;
+        if (set_is_path(q)) { ell_mid(F_SMALL, val, KW - 28 - text_w(F_ROW, lab) - 90, vb, sizeof vb); val = vb; }
+        kit_row(KX, KW, ry, rh, st, 28, lab, q == S_QUIT ? U_BAD : U_TEXT, val, vc, kind);
+        if (q == S_THEME) set_swatches(KX + KW - 28 - text_w(F_ROW, val) - 106 - (st == 1 ? 72 : 0), ry + rh / 2, &THEMES[ui_theme]);
     }
-    kit_scroll(KX + KW + 14, y, vis * (rh + KG) - KG, top, vis, n);
+    kit_scroll(KX + KW + 14, y, foot - y, top, k - top, n);
     // the row under the focus: what it does, its choices or its action
-    int x = KPX + 40, w = DW - KPX - 90, py = 130, i = SC_ITEMS[set_cat][set_sel], nc = set_n(i), cur = set_cur(i); foot = kit_foot() - 26;
+    int x = KPX + 40, w = DW - KPX - 90, py = 130, nc = set_n(i), cur = set_cur(i); foot = kit_foot() - 26;
     set_row(i, &lab, &val, v, sizeof v, &vc);
     py += kit_head(x, py, w, lab, set_help(i), 6);
+    int apply = set_def(i) >= 0 && ngames > 0;
+    if (set_def(i) >= 0) {   // whom it is for, and the way to the games that are here
+        if (apply) { hit_pad(x, foot - kit_bh(), w, kit_bh(), HP_X); kit_button(x, foot - kit_bh(), w, KB_PLAIN, 0, "X", L("Aplicar aos jogos…", "Apply to games…")); foot -= kit_bh() + 12; }
+        foot -= lh(F_TINY); textt(x, foot, F_TINY, L("Vale para os jogos que você instalar.", "For the games you install from now on."), U_DIM, w); foot -= 14;
+    }
     if (nc) {
         if (!set_pane) set_ch = cur < 0 ? 0 : cur;
         const char *sub; int subs = 0; for (int k = 0; k < nc; k++) { set_choice(i, k, vb, sizeof vb, &sub); if (sub[0]) subs = 1; }
@@ -2778,8 +2823,8 @@ static void scr_settings(void) {
             hit_fn(x, cy, w, ch, tap_setch, k, 0);
         }
         kit_scroll(x + w + 16, py, cv * (ch + cg) - cg, ct, cv, nc);
-    } else if (i == S_SCALE || i == S_RGAIN || i == S_VOL) {
-        int lo = i == S_SCALE ? 80 : i == S_RGAIN ? 25 : 0, hi = i == S_SCALE ? 150 : i == S_RGAIN ? 200 : 100, st = i == S_RGAIN ? 25 : 10, c = i == S_SCALE ? ui_scale : i == S_RGAIN ? ctl_rumble_gain : def_volume;
+    } else if (i == S_SCALE || i == S_RGAIN) {
+        int lo = i == S_SCALE ? 80 : 25, hi = i == S_SCALE ? 150 : 200, st = i == S_RGAIN ? 25 : 10, c = i == S_SCALE ? ui_scale : ctl_rumble_gain;
         py += 10; snprintf(vb, sizeof vb, "%d%%", c); textt(x + (w - text_w(F_TITLE, vb)) / 2, py, F_TITLE, vb, i == S_RGAIN && !ctl_rumble ? U_FAINT : U_TEXT, 0); py += lh(F_TITLE) + 14;
         set_slider(x, py, w, c, lo, hi, st, i == S_SCALE);
         hit_pad(x - 20, py - 20, w / 2 + 20, 90, HP_LEFT); hit_pad(x + w / 2, py - 20, w / 2 + 20, 90, HP_RIGHT);
@@ -2793,16 +2838,17 @@ static void scr_settings(void) {
     }
     if (set_pane) { const char *h[] = {"A", L("Escolher", "Choose"), "B", L("Voltar à lista", "Back to the list"), ""}; hints(h); }
     else if (set_switch(i)) { const char *h[] = {"A", L("Ligar ou desligar", "On or off"), "B", L("Início", "Home"), ""}; hints(h); }
+    else if (apply) { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "X", L("Aplicar aos jogos", "Apply to games"), "B", L("Início", "Home"), ""}; hints(h); }
     else if (nc && i != S_DEST) { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "B", L("Início", "Home"), ""}; hints(h); }
-    else if (i == S_SCALE || i == S_RGAIN || i == S_VOL) { const char *h[] = {"‹ ›", L("Ajustar", "Adjust"), "B", L("Início", "Home"), ""}; hints(h); }
+    else if (i == S_SCALE || i == S_RGAIN) { const char *h[] = {"‹ ›", L("Ajustar", "Adjust"), "B", L("Início", "Home"), ""}; hints(h); }
     else if (nc || set_action(i)[0]) { const char *h[] = {"A", L("Escolher", "Select"), "B", L("Início", "Home"), ""}; hints(h); }
     else { const char *h[] = {"B", L("Início", "Home"), ""}; hints(h); }
 }
+static void ap_open(int k);
 static void settings_handle(void) {
     if (press_lt()) { set_subject(set_cat - 1); return; }
     if (press_rt()) { set_subject(set_cat + 1); return; }
-    int n = sc_n(set_cat); if (set_sel >= n) set_sel = n - 1; if (set_sel < 0) set_sel = 0;
-    int i = SC_ITEMS[set_cat][set_sel], nc = set_n(i);
+    int i = set_at(), nc = set_n(i);
     if (set_pane) {
         if (edge_up() && set_ch > 0) set_ch--;
         if (edge_down() && set_ch < nc - 1) set_ch++;
@@ -2810,9 +2856,10 @@ static void settings_handle(void) {
         if (press_b() || edge_left() || !nc) set_pane = 0;
         return;
     }
-    if (edge_up() && set_sel > 0) { set_sel--; return; }
-    if (edge_down() && set_sel < n - 1) { set_sel++; return; }
+    if (edge_up()) { set_move(-1); return; }
+    if (edge_down()) { set_move(1); return; }
     if (press_b()) { go(SCR_LIB); return; }
+    if (press_x() && set_def(i) >= 0 && ngames) { ap_open(set_def(i)); return; }
     int d = edge_right() ? 1 : edge_left() ? -1 : 0, a = press_a();
     if (set_switch(i)) { if (a || d) set_pick(i, *set_switch(i) ? 1 : 0); return; }
     if (nc) {
@@ -2824,7 +2871,6 @@ static void settings_handle(void) {
     switch (i) {
         case S_RGAIN: if (d) { ctl_rumble_gain += 25 * d; if (ctl_rumble_gain < 25) ctl_rumble_gain = 25; if (ctl_rumble_gain > 200) ctl_rumble_gain = 200; save_config(); } break;
         case S_SCALE: if (d) { int ns = ui_scale + 10 * d; if (ns < 80) ns = 80; if (ns > 150) ns = 150; if (ns != ui_scale) { ui_scale = ns; cache_clear(); fonts_open(); save_config(); } } break;
-        case S_VOL: if (d) { def_volume += 10 * d; if (def_volume < 0) def_volume = 0; if (def_volume > 100) def_volume = 100; save_config(); } break;
         case S_STEAMALL: if (a) steam_all(); break;
         case S_GAMES: if (a) pick_start(PICK_GAMES); break;
         case S_ADDONS: if (a) pick_start(PICK_ADDONS); break;
@@ -2835,6 +2881,95 @@ static void settings_handle(void) {
         case S_WIZ: if (a) { wiz_step = 0; wiz_sel = 0; go(SCR_WIZARD); } break;
         case S_QUIT: if (a) ask_quit(); break;
     }
+}
+// ---------- Settings › Games › Apply to games (defaults.c): the games on the left, each with what it has and what it would get, marked or not; what to apply on the right
+static int ap_sel, ap_pane, ap_pr;   // the game under the focus; the focus on the panel, and its row there (one option, all of them, the button)
+static void ap_open(int k) { ap_k = k; ap_all = 0; ap_sel = ap_pane = ap_pr = 0; ap_scan(); go(SCR_APPLY); }
+static void ap_scope(int all) { if (ap_all != all) { ap_all = all; ap_sel = 0; ap_scan(); } cache_clear(); }
+static void ap_arrow(int x, int cy, int s, SDL_Color c) { fill(x, cy - 1, s, 3, c); for (int i = 0; i < s / 3; i++) { fill(x + s - i, cy - i, 2, 2, c); fill(x + s - i, cy + i, 2, 2, c); } }   // the font has none
+static int ap_change(int x, int y, int fi, const char *a, const char *b, SDL_Color ca, SDL_Color cb, int maxw) {   // "720p → 1080p"; returns its width
+    int aw = lh(fi) * 7 / 10, gap = lh(fi) / 3, wb = text_w(fi, b), ma = maxw - aw - 2 * gap - wb, wa = text_w(fi, a); if (wa > ma) wa = ma;
+    textt(x, y, fi, a, ca, wa); ap_arrow(x + wa + gap, y + lh(fi) / 2, aw, cb); textt(x + wa + aw + 2 * gap, y, fi, b, cb, 0); return wa + aw + 2 * gap + wb;
+}
+static void ap_yes(void) {
+    int n = ap_run(); char s[160]; snprintf(s, sizeof s, n == 1 ? L("Aplicado em %d jogo", "Applied to %d game") : L("Aplicado em %d jogos", "Applied to %d games"), n);
+    gsum_reset(); cache_clear(); say_ok(s); go(SCR_SETTINGS);
+}
+static void ap_go(void) {
+    int own, n = ap_marked(&own);
+    if (!n) { say_warn(L("Marque pelo menos um jogo", "Mark at least one game")); return; }
+    if (!own) { ap_yes(); return; }
+    char q[260]; snprintf(q, sizeof q, own == 1 ? L("%d dos jogos marcados tem um ajuste seu. Trocar pelo que está em Jogos?", "%d of the marked games has a setting of yours. Replace it with what Games says?")
+        : L("%d dos jogos marcados têm um ajuste seu. Trocar pelo que está em Jogos?", "%d of the marked games have a setting of yours. Replace it with what Games says?"), own);
+    ask(q, ap_yes);
+}
+static void ap_mark(int i) { if (i >= 0 && i < napg && apg[i].n) apg[i].mark = !apg[i].mark; }
+static void tap_apg(int i) { ap_pane = 0; ap_sel = i; ap_mark(i); }
+static void tap_apr(int k) { ap_pane = 1; ap_pr = k; if (k < 2) ap_scope(k); else ap_go(); }
+static int ap_all_on(void) { for (int i = 0; i < napg; i++) if (apg[i].n && !apg[i].mark) return 0; return 1; }
+static void scr_apply(void) {
+    fill(0, 0, DW, DH, U_BG); kit_panel(0);
+    char s[200], nv[80], nm[256]; snprintf(s, sizeof s, napg == 1 ? L("%d jogo", "%d game") : L("%d jogos", "%d games"), napg);
+    int y = kit_title(36, sc_icon, SC_GAMES, L("Aplicar aos jogos", "Apply to games"), s), foot = kit_foot() - 20;
+    int rh = lh(F_ROW) + lh(F_TINY) + 24, vis = (foot - y + KG) / (rh + KG), top = kit_first(ap_sel, napg, vis); def_label(ap_k, def_val[ap_k], nv, sizeof nv);
+    for (int i = top; i < napg && i < top + vis; i++) {
+        const apg_t *a = &apg[i]; int ry = y + (i - top) * (rh + KG), st = i == ap_sel && !ap_pane ? 1 : i == ap_sel ? 2 : 0, can = a->n > 0, bx = KX + 24, bs = 34, by = ry + (rh - bs) / 2, tx = KX + 84, ty = ry + 11 + lh(F_ROW);
+        SDL_Color bg = st == 1 ? U_SELFILL : st ? U_CARD2 : U_CARD, dim = st == 1 ? mixc(U_TEXT, U_SELFILL, 25) : U_DIM;
+        kit_card(KX, KW, ry, rh, st); hit_fn(KX, ry, KW, rh, tap_apg, i, 0);
+        if (can) {
+            kit_box(bx, by, bs, bs, 9, 3, a->mark ? (st == 1 ? U_TEXT : U_ACC) : dim, a->mark ? (st == 1 ? U_TEXT : U_ACC) : bg);
+            if (a->mark) { gc_line(bx + 8, by + 17, bx + 14, by + 24, 5, st == 1 ? U_SELFILL : U_BG); gc_line(bx + 14, by + 24, bx + 26, by + 10, 5, st == 1 ? U_SELFILL : U_BG); }
+        }
+        pretty_name(games[a->gi].name, nm, sizeof nm); textt(tx, ry + 11, F_ROW, nm, can ? U_TEXT : dim, KX + KW - 28 - tx);
+        int w1;
+        if (!a->takes) { snprintf(s, sizeof s, L("Não aceita %s", "Does not take %s"), nv); textt(tx, ty, F_TINY, s, dim, 0); continue; }
+        if (!can) { textt(tx, ty, F_TINY, L("Já está assim", "Already so"), dim, 0); continue; }
+        if (ap_all) { snprintf(s, sizeof s, a->n == 1 ? L("%d mudança", "%d change") : L("%d mudanças", "%d changes"), a->n); w1 = textt(tx, ty, F_TINY, s, dim, 0); }
+        else { def_label(ap_k, a->from, s, sizeof s); w1 = ap_change(tx, ty, F_TINY, s, nv, dim, st == 1 ? U_TEXT : U_ACC, KW * 6 / 10); }
+        if (a->own) { snprintf(s, sizeof s, "  ·  %s", L("seu ajuste", "your setting")); textt(tx + w1, ty, F_TINY, s, st == 1 ? U_TEXT : U_WARN, 0); }
+    }
+    kit_scroll(KX + KW + 14, y, vis * (rh + KG) - KG, top, vis, napg);
+    // what to apply, how many games it changes, and the button
+    int x = KPX + 40, w = DW - KPX - 90, py = 36, own, nm_ = ap_marked(&own), stay = napg - nm_; foot = kit_foot() - 26; const char *lab, *val; char v[300], c0[300]; SDL_Color vc;
+    py += kit_head(x, py, w, L("O que aplicar", "What to apply"), "", 0);
+    set_row(S_DEF + ap_k, &lab, &val, v, sizeof v, &vc); int ch = kit_ch(1);
+    snprintf(c0, sizeof c0, L("Só %s", "%s alone"), lab); kit_choice(x, py, w, ch, !ap_all, ap_pane && ap_pr == 0, c0, val); hit_fn(x, py, w, ch, tap_apr, 0, 0); py += ch + 8;
+    kit_choice(x, py, w, ch, ap_all, ap_pane && ap_pr == 1, L("Todas as opções", "Every option"), L("Tudo o que está em Jogos", "Everything in Games")); hit_fn(x, py, w, ch, tap_apr, 1, 0); py += ch + 24;
+    snprintf(s, sizeof s, "%d", nm_); py += kit_fact(x, py, w, L("Vão mudar", "Will change"), s, nm_ ? U_ACC : U_TEXT);
+    snprintf(s, sizeof s, "%d", stay); py += kit_fact(x, py, w, L("Ficam como estão", "Stay as they are"), s, U_TEXT);
+    foot -= kit_bh(); if (!nm_) snprintf(s, sizeof s, "%s", L("Nenhum jogo marcado", "No game marked")); else snprintf(s, sizeof s, nm_ == 1 ? L("Aplicar em %d jogo", "Apply to %d game") : L("Aplicar em %d jogos", "Apply to %d games"), nm_);
+    hit_fn(x, foot, w, kit_bh(), tap_apr, 2, 0); kit_button(x, foot, w, nm_ ? KB_MAIN : KB_OFF, ap_pane && ap_pr == 2, nm_ && !(ap_pane && ap_pr == 2) ? "Start" : NULL, s); foot -= 20;
+    if (napg && ap_sel < napg && apg[ap_sel].n) {   // the game under the focus: its changes, one by one
+        const apg_t *a = &apg[ap_sel]; if (ap_all || a->own) fill(x, py + 8, w, 1, U_LINE); py += 24;
+        if (ap_all) {
+            static int lg = -1, lk; static uint32_t at; static char fr[NDEF][40]; static int ow[NDEF];   // read once a game, not at every frame
+            if (lg != a->gi || lk != ap_k || sdl.GetTicks() - at > 3000) { gf_load(games[a->gi].dir, games[a->gi].save); lg = a->gi; lk = ap_k; at = sdl.GetTicks(); for (int k = 0; k < NDEF; k++) { snprintf(fr[k], sizeof fr[0], "%s", gf_val(k)); ow[k] = gf_own(k); } }
+            for (int k = 0; k < NDEF; k++) if (strcmp(fr[k], def_val[k]) && !(k == D_FPS && !fps_takes(games[a->gi].pack, def_val[k]))) {
+                if (py + lh(F_TINY) > foot) break;
+                char f1[80], t1[80]; def_label(k, fr[k], f1, sizeof f1); def_label(k, def_val[k], t1, sizeof t1); set_row(S_DEF + k, &lab, &val, v, sizeof v, &vc);
+                int lw = w * 46 / 100; textt(x, py, F_TINY, lab, ow[k] ? U_WARN : U_DIM, lw); ap_change(x + lw + 12, py, F_TINY, f1, t1, U_DIM, U_TEXT, w - lw - 12); py += lh(F_TINY) + 8;
+            }
+        } else if (a->own && py + 3 * lh(F_SMALL) <= foot) text_wrap(x, py + font_shift[F_SMALL], F_SMALL, a->mark ? L("Este jogo tem um ajuste seu. Ele será trocado.", "This game has a setting of yours. It will be replaced.") : L("Este jogo tem um ajuste seu e fica como está. Marque se quiser trocar.", "This game has a setting of yours and stays as it is. Mark it to replace it."), U_DIM, w, lh(F_SMALL), 4);
+    }
+    if (ap_pane) { const char *h[] = {"A", L("Escolher", "Choose"), "Start", L("Aplicar", "Apply"), "B", L("Voltar à lista", "Back to the list"), ""}; hints(h); }
+    else if (!napg || !apg[0].n) { const char *h[] = {"›", L("O que aplicar", "What to apply"), "B", L("Voltar", "Back"), ""}; hints(h); }   // nothing would change
+    else { const char *h[] = {"A", L("Marcar", "Mark"), "X", ap_all_on() ? L("Desmarcar todos", "Unmark all") : L("Marcar todos", "Mark all"), "›", L("O que aplicar", "What to apply"), "B", L("Voltar", "Back"), ""}; hints(h); }
+}
+static void apply_handle(void) {
+    if (press_start()) { ap_go(); return; }
+    if (ap_pane) {
+        if (edge_up() && ap_pr > 0) ap_pr--;
+        if (edge_down() && ap_pr < 2) ap_pr++;
+        if (press_a()) { if (ap_pr < 2) ap_scope(ap_pr); else ap_go(); return; }
+        if (press_b() || edge_left()) ap_pane = 0;
+        return;
+    }
+    if (press_b()) { go(SCR_SETTINGS); return; }
+    if (edge_up() && ap_sel > 0) ap_sel--;
+    if (edge_down() && ap_sel < napg - 1) ap_sel++;
+    if (edge_right()) { ap_pane = 1; ap_pr = ap_all; return; }
+    if (press_a()) ap_mark(ap_sel);
+    if (press_x()) { int on = !ap_all_on(); for (int i = 0; i < napg; i++) if (apg[i].n) apg[i].mark = on; }
 }
 static void scr_log(void) {
     fill(0, 0, DW, DH, U_BG);
@@ -3167,7 +3302,7 @@ enum { GP_HOME, GP_SET, GP_MODS, GP_SAVES, GP_STEAM, GP_FILES, GP_N };
 static int gp_sub, gp_row, gp_pane, gp_ch;   // the open subject, its row, the focus on the panel's choices (where to copy to) and the choice under it
 // a subject's rows: an action (A), a switch (A), a line of facts, or a heading
 enum { RW_ACT, RW_INFO, RW_HEAD, RW_SWITCH };
-enum { AC_NONE, AC_PLAY, AC_GO, AC_GS, AC_COPYNOW, AC_AUTOSAVE, AC_RESTORE, AC_STEAM, AC_STEAM_ART, AC_COPY, AC_MOVE, AC_REMOVE, AC_REBUILD, AC_WHERE,
+enum { AC_NONE, AC_PLAY, AC_GO, AC_GS, AC_COPYNOW, AC_RESTORE, AC_STEAM, AC_STEAM_ART, AC_COPY, AC_MOVE, AC_REMOVE, AC_REBUILD, AC_WHERE,
        AC_CH_MASTER, AC_CH_TOGGLE, AC_CH_IMPORT, AC_CH_DELFILE, AC_MOD_TOGGLE, AC_MOD_IMPORT, AC_MOD_PURGE, AC_MOD_BUILD, AC_MOD_SHADERS, AC_MOD_PORT };
 typedef struct { int type, act, arg; char lab[160], val[300]; SDL_Color vc; const char *help; } arow_t;
 static arow_t arow[80]; static int narow;
@@ -3249,7 +3384,7 @@ static void cheats_save(const game_t *g) {
 static int cheats_master(void) { const char *v = kv_get(g_env, n_env, "DM_CHEATS"); return v && *v; }
 static void env_put(const char *k, const char *v) {
     n_env = kv_set(g_env, n_env, 60, k, v && *v ? v : NULL);
-    kv_save(gp_env, g_env, n_env, 1, "# Peanuts Native: this game's options (the builder's game page writes them; run.sh exports them)\n");
+    kv_save(gp_env, g_env, n_env, 1, ENV_HEAD);
 }
 // the one file the host reads, from the imported ones (a section each when there are more than one)
 static void cheats_merge(const game_t *g) {
@@ -3603,8 +3738,8 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             for (int k = GP_SET; k < GP_N; k++) { gp_line(g, k, 0, v, sizeof v, &c); r = row_add(RW_ACT, AC_GO, gp_name(k), v, c, ""); r->arg = k; }
             break;
         case GP_SET: {
-            static const char *hp[GC_N] = {"Resolução, ampliação e bordas.", "Limite de FPS, perfil de uso e memória.", "Botões, vibração e giroscópio.", "Idioma, volume e as opções deste jogo.", "Só para quando algo der errado."};
-            static const char *he[GC_N] = {"Resolution, upscaling and borders.", "Frame rate cap, profile and memory.", "Buttons, rumble and gyro.", "Language, volume and this game's options.", "Only for when something goes wrong."};
+            static const char *hp[GC_N] = {"Resolução, ampliação e bordas.", "Limite de FPS, perfil de uso e texturas.", "Botões, vibração e giroscópio.", "Idioma, volume e as opções deste jogo.", "Driver, memória e correções, para quando algo der errado."};
+            static const char *he[GC_N] = {"Resolution, upscaling and borders.", "Frame rate cap, profile and textures.", "Buttons, rumble and gyro.", "Language, volume and this game's options.", "Driver, memory and fixes, for when something goes wrong."};
             for (int k = 0; k < GC_N; k++) { int m = gs_changed(k); if (m) snprintf(v, sizeof v, m == 1 ? L("%d mudada", "%d changed") : L("%d mudadas", "%d changed"), m); else snprintf(v, sizeof v, "%s", L("Padrão", "Default"));
                 r = row_add(RW_ACT, AC_GS, gc_name(k), v, m ? U_ACC : U_DIM, ui_lang ? he[k] : hp[k]); r->arg = k; }
             break; }
@@ -3612,9 +3747,8 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
         case GP_SAVES: {
             static uint32_t last; if (sdl.GetTicks() - last > 1500) { last = sdl.GetTicks(); saves_scan(g); }
             row_add(RW_ACT, AC_COPYNOW, L("Fazer cópia agora", "Back up now"), "", U_TEXT, L("Guarda o save como está neste momento.", "Keeps the save as it is right now."));
-            row_add(RW_SWITCH, AC_AUTOSAVE, L("Cópia automática", "Automatic copy"), auto_saves ? L("Sim", "On") : L("Não", "Off"), U_DIM, L("Guarda uma cópia ao fechar o jogo. Ficam as 5 mais novas. Vale para todos os jogos.", "Keeps a copy when the game closes. The 5 newest stay. For every game."));
             row_add(RW_HEAD, 0, L("Cópias guardadas", "Saved copies"), "", U_DIM, "");
-            if (!nbk) row_add(RW_INFO, 0, L("Nenhuma ainda", "None yet"), "", U_DIM, "");
+            if (!nbk) row_add(RW_INFO, 0, L("Nenhuma ainda", "None yet"), "", U_DIM, "");   // the automatic ones: Settings › Library
             for (int i = 0; i < nbk && narow < 76; i++) {
                 char d[120]; bk_when(bk_name[i], d, sizeof d);
                 r = row_add(RW_ACT, AC_RESTORE, d, strstr(bk_name[i], "_auto.") ? L("Automática", "Automatic") : strstr(bk_name[i], "_uninstall.") ? L("Ao desinstalar", "On uninstall") : L("Manual", "Manual"), U_DIM, L("Traz esta cópia de volta. O save de agora fica guardado ao lado.", "Brings this copy back. The save of now is kept beside it.")); r->arg = i;
@@ -3630,7 +3764,7 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             row_add(RW_ACT, AC_COPY, L("Copiar para…", "Copy to…"), "", U_TEXT, L("Uma cópia da pasta inteira, com o save. Ela funciona sozinha, até em outro console.", "A copy of the whole folder, with the save. It works on its own, even on another console."));
             row_add(RW_ACT, AC_MOVE, L("Mover para…", "Move to…"), "", U_TEXT, L("Leva a pasta do jogo para outro lugar, como o cartão SD.", "Takes the game's folder somewhere else, such as the SD card."));
             char sz[40]; size_text(game_bytes(g->dir), sz, sizeof sz); row_add(RW_INFO, AC_WHERE, L("Pasta do jogo", "The game's folder"), sz, U_DIM, L("Ela funciona sozinha: dá para copiar para outro console e abrir pelo run.sh.", "It works on its own: copy it to another console and start its run.sh."));
-            row_add(RW_ACT, AC_REMOVE, L("Remover o jogo", "Remove the game"), "", U_BAD, L("Apaga a pasta do jogo. Seus arquivos .nsp e .xci ficam.", "Deletes the game's folder. Your .nsp and .xci files stay."));
+            row_add(RW_ACT, AC_REMOVE, L("Desinstalar o jogo", "Uninstall the game"), "", U_BAD, L("Apaga a pasta do jogo. Dá para guardar uma cópia do save antes. Seus arquivos .nsp e .xci ficam.", "Deletes the game's folder. You can keep a copy of the save first. Your .nsp and .xci files stay."));
             break; }
     }
 }
@@ -3639,12 +3773,12 @@ static const char *row_action(const arow_t *r) {   // what A does on a row: the 
     switch (r->act) {
         case AC_GS: return L("Abrir", "Open");
         case AC_COPYNOW: return L("Fazer cópia", "Back up");
-        case AC_AUTOSAVE: case AC_CH_MASTER: case AC_CH_TOGGLE: case AC_MOD_TOGGLE: return on ? L("Desligar", "Turn off") : L("Ligar", "Turn on");
+        case AC_CH_MASTER: case AC_CH_TOGGLE: case AC_MOD_TOGGLE: return on ? L("Desligar", "Turn off") : L("Ligar", "Turn on");
         case AC_RESTORE: return L("Trazer de volta", "Bring it back");
         case AC_STEAM: return on ? L("Tirar da Steam", "Take it out of Steam") : L("Pôr na Steam", "Put it in Steam");
         case AC_STEAM_ART: return L("Refazer", "Make again");
         case AC_REBUILD: return kit_same(r->vc, U_DIM) ? L("Refazer", "Make again") : L("Atualizar", "Update");
-        case AC_REMOVE: return L("Remover", "Remove"); case AC_CH_DELFILE: return L("Remover", "Remove"); case AC_MOD_PURGE: return L("Apagar", "Delete");
+        case AC_REMOVE: return L("Desinstalar", "Uninstall"); case AC_CH_DELFILE: return L("Remover", "Remove"); case AC_MOD_PURGE: return L("Apagar", "Delete");
         case AC_CH_IMPORT: return L("Escolher o arquivo", "Pick the file"); case AC_MOD_IMPORT: return L("Escolher a pasta", "Pick the folder");
         case AC_MOD_BUILD: return L("Montar", "Build"); case AC_MOD_SHADERS: return L("Preparar", "Prepare"); case AC_MOD_PORT: return L("Converter", "Convert");
     }
@@ -3755,12 +3889,11 @@ static void gp_do(arow_t *r) {   // A on a row
         case AC_GO: gp_go(r->arg); break;
         case AC_GS: gs_sel = 0; gs_pane = 0; gs_cat = r->arg; gs_filter(); go(SCR_GAMESET); break;
         case AC_COPYNOW: save_backup(); gsum_reset(); break;
-        case AC_AUTOSAVE: auto_saves = !auto_saves; save_config(); break;
         case AC_RESTORE: snprintf(restore_pick, sizeof restore_pick, "%s", bk_name[r->arg]); ask(L("Trazer esta cópia de volta? O save de agora fica guardado ao lado (save.before-restore).", "Bring this copy back? The save of now is kept beside it (save.before-restore)."), save_restore); break;
         case AC_STEAM: if (steam_has(g)) ask(L("Tirar o atalho deste jogo da Steam? O jogo continua instalado aqui.", "Take this game's shortcut out of Steam? The game stays installed here."), steam_off); else steam_on(g); break;
         case AC_STEAM_ART: steam_on(g); break;
         case AC_COPY: case AC_MOVE: dest_for = r->act == AC_COPY ? 1 : 2; if (!ndu) du_build(); gp_pane = 1; gp_ch = 0; break;
-        case AC_REMOVE: { char nm[256], q[300]; pretty_name(g->name, nm, sizeof nm); snprintf(q, sizeof q, L("Remover \"%s\"? A pasta e o save dele serão apagados.", "Remove \"%s\"? Its folder and save will be deleted."), nm); ask(q, do_remove); break; }
+        case AC_REMOVE: un_ask(cur_game); break;   // the same as Install › Uninstall: the save first
         case AC_REBUILD: { int sb = stale_bits(g->dir);
             ask(sb & (ST_CODE | ST_SHADERS) ? L("Atualizar este jogo agora? Ele é refeito com o perfil novo; os saves ficam.", "Update this game now? It is made again with the new profile; the saves stay.")
                 : sb & ST_HOST ? L("Fazer o host deste jogo de novo? Leva alguns minutos.", "Make this game's host again? It takes a few minutes.")
@@ -4015,6 +4148,7 @@ static void ui_render(void) {
             case SCR_WIZARD: scr_wizard(); break;
             case SCR_LOG: scr_log(); break;
             case SCR_PADMAP: scr_padmap(); break;
+            case SCR_APPLY: scr_apply(); break;
         }
         job_card();
         if (fail_open && !confirm_on && !notes_on) fail_draw();
@@ -4042,6 +4176,7 @@ static void ui_handle(void) {
         case SCR_WIZARD: wizard_handle(); break;
         case SCR_LOG: log_handle(); break;
         case SCR_PADMAP: padmap_handle(); break;
+        case SCR_APPLY: apply_handle(); break;
     }
 }
 static void ui_start(void) { scr = wizard_done ? (ngames ? SCR_LIB : SCR_INSTALL) : SCR_WIZARD; write_lang(); }
