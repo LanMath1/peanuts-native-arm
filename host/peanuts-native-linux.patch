@@ -255,6 +255,15 @@ index 7c411c4a..7d685d58 100644
  int dm_host_has_pac(void) { static int v = -1; if (v < 0) v = (getauxval(AT_HWCAP) & (1ul << 30)) != 0; return v; }   // HWCAP_PACA
  
  // What the faulting address was, for SIGSEGV / SIGBUS: the kernel's code (unmapped or no permission), whether the access was a write, and the mappings of
+diff --git a/engine/host/front.h b/engine/host/front.h
+index f0ac09d2..7ae85f55 100644
+--- a/engine/host/front.h
++++ b/engine/host/front.h
+@@ -32,3 +32,4 @@ void dm_touch_script(const dm_touch *t, int n);   // scripted touches (DM_KEYS,
+ // Timing: when a save write fails (disk full etc.) within one of the game's save transactions (between two Commits), so that this Commit is refused and the previously committed save is unchanged, it is called once per refused transaction;
+ // the next transaction that succeeds commits as usual, and the front end need not do any recovery. err = the first failing errno (ENOSPC = 28 means out of space). Called on the game thread; the front end switches to the main thread itself and must not block
+ void front_save_failed(int err);
++void front_save_commit_extra(const char *commit_dir, const char *work_dir);   // PEANUTS-LINUX: before a save's commit (hle_fs.c, under its lock): the front end's own files go along
 diff --git a/engine/host/hle_fpslock.c b/engine/host/hle_fpslock.c
 index 98298dbf..d7e06430 100644
 --- a/engine/host/hle_fpslock.c
@@ -287,7 +296,7 @@ index 98298dbf..d7e06430 100644
  static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
  static void steps_tick(const lock_t *L, int r, int target, const char *src) {
 diff --git a/engine/host/hle_fs.c b/engine/host/hle_fs.c
-index a7dc092d..f76c6888 100644
+index a7dc092d..80f88a43 100644
 --- a/engine/host/hle_fs.c
 +++ b/engine/host/hle_fs.c
 @@ -397,7 +397,15 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
@@ -326,7 +335,21 @@ index a7dc092d..f76c6888 100644
  // nn::fs::GetCacheStorageMax(int *index_max, int64_t *size_max): the highest cache storage index and the most data and journal one may take, which the SDK reads from the
  // application's control data (NACP CacheStorageIndexMax +0x3188, CacheStorageDataAndJournalSizeMax +0x3180). The host reads them from the control data the .nup carries (the
  // package's meta record 2, nup_image.h nup_meta_record); without it (a folder dump, an NSP read in place) 0 and 0, a game that declared no cache storage. Without the take-over
-@@ -1705,14 +1726,393 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
+@@ -1148,9 +1169,13 @@ int dm_fs_clone_committed(const char *dir, const char *to) {
+ }
+ // Both Commit overloads share this transaction engine. Caller holds the path
+ // and mount locks; front-end failure notification is delivered after unlocking.
++// PEANUTS-LINUX: the front end's own file in the save folder (menu_linux.c: settings.ini) goes into the transaction as it is now. The commit makes the save folder what the work
++// folder is: a volume changed in the menu went back to the one of the start at the game's next save, and Mario Kart 8 Deluxe, which clears its save folder, dropped the file
++__attribute__((weak)) void front_save_commit_extra(const char *commit_dir, const char *work_dir) { (void)commit_dir; (void)work_dir; }
+ static Result commit_mount_locked(int i, int *notify_error) {
+     int txn = g_mnt[i].txn_root;
+     if (txn < 0 || txn >= g_nmnt) return RES_FAIL;
++    front_save_commit_extra(g_mnt[i].commit, g_mnt[i].dir);
+     pthread_once(&g_txn_lock_once, txn_locks_init);
+     // save watch (DM_SAVE_WATCH, DM_SAVE_DUMP_AFTER)
+     uint64_t tl0 = plat_clock_ns(CLOCK_MONOTONIC);
+@@ -1705,14 +1730,393 @@ static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button f
  static int labels_on(void) {
      static int on = -1;
      if (on < 0) {
@@ -722,7 +745,7 @@ index a7dc092d..f76c6888 100644
      if (g_labels_busy || !labels_on() || (mode & (MODE_WRITE | MODE_APPEND))) return -1;
      size_t pl = strlen(path); if (pl < 9 || strcmp(path + pl - 9, ".bfarc.zs") || !strstr(path, "/Font/")) return -1;   // content:/Font/Font.Nin_Ounce_NVN2.bfarc.zs
      g_labels_busy = 1; int fd = -1; uint8_t *z = NULL, *a = NULL, *o = NULL; uint64_t h = 0; int64_t zn = 0;
-@@ -1743,6 +2143,7 @@ out:
+@@ -1743,6 +2147,7 @@ out:
  }
  #else
  static int labels_open(const char *path, int mode) { (void)path; (void)mode; return -1; }
@@ -1268,10 +1291,10 @@ index 00000000..079316de
 +const AVCodec *ff_decoder(const ff_api *f, const char *const *names, const char **which);
 diff --git a/engine/host/plat/front_linux.c b/engine/host/plat/front_linux.c
 new file mode 100644
-index 00000000..672d7424
+index 00000000..06cbd875
 --- /dev/null
 +++ b/engine/host/plat/front_linux.c
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,81 @@
 +// Host front end, Linux: an X11 window (front_x11.c) that the Vulkan replay presents to; the guest runs on
 +// the calling thread while a pump thread reads the window's events and updates the in-game menu's HUD.
 +#include "../dm.h"
@@ -1347,6 +1370,7 @@ index 00000000..672d7424
 +    return -2;
 +}
 +
++void front_save_commit_extra(const char *commit_dir, const char *work_dir) { menu_save_commit(commit_dir, work_dir); }
 +void front_save_failed(int err) {
 +    LOG("front: save failed (errno %d), the commit is refused and the previous save stays", err);
 +    if (err == ENOSPC || err == EDQUOT) menu_notice("O jogo não conseguiu salvar: falta espaço livre no disco.", "The game could not save: the disk is full.");
@@ -2462,10 +2486,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/engine/host/plat/menu_linux.c b/engine/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..e1e4e5c7
+index 00000000..0eedec89
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.c
-@@ -0,0 +1,1988 @@
+@@ -0,0 +1,1996 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2538,12 +2562,19 @@ index 00000000..e1e4e5c7
 +        snprintf(buf, n, "%s/.config/nxhost-settings.ini", h && *h ? h : ".");
 +    }
 +}
-+static void save_settings(void) {   // through a file beside it: a full disk or a power cut keeps the settings as they were
-+    char p[512], tmp[530]; settings_path(p, sizeof p); snprintf(tmp, sizeof tmp, "%s.tmp", p);
++static void write_settings(const char *p) {   // through a file beside it: a full disk or a power cut keeps the settings as they were
++    char tmp[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", p);
 +    FILE *f = fopen(tmp, "w");
 +    if (!f) return;
 +    fprintf(f, "window=%s\nvolume=%d\nmute=%d\nhud=%d\nfullscreen=%d\nmenu_size=%d\nhud_pos=%d\n", g_set.window, g_set.volume, g_set.mute, g_set.hud, g_set.fullscreen, g_set.menu_scale, g_set.hud_pos);
 +    int bad = ferror(f); if (fclose(f) || bad || rename(tmp, p)) unlink(tmp);
++}
++static void save_settings(void) { char p[512]; settings_path(p, sizeof p); write_settings(p); }
++static int g_set_ready;   // menu_init has read them
++void menu_save_commit(const char *commit_dir, const char *work_dir) {   // front_linux.c front_save_commit_extra: settings.ini lives in the game's save folder (DM_SAVE)
++    const char *d = getenv("DM_SAVE"); size_t l = d ? strlen(d) : 0; while (l > 1 && d[l - 1] == '/') l--;
++    if (!g_set_ready || !l || strncmp(commit_dir, d, l) || commit_dir[l]) return;
++    char p[1200]; snprintf(p, sizeof p, "%s/settings.ini", work_dir); write_settings(p);
 +}
 +static void load_settings(void) {
 +    char p[512]; settings_path(p, sizeof p);
@@ -4446,6 +4477,7 @@ index 00000000..e1e4e5c7
 +    g_run_w = rw ? atoi(rw) : 1280;
 +    g_run_h = rh ? atoi(rh) : 720;
 +    save_settings();   // the run's settings (including a launcher's overrides) are what a restart reads back
++    g_set_ready = 1;
 +    font_load();
 +    LOG("menu: Start+Select (or F1) opens the in-game menu (%s); window %s, volume %d%%, %s; options in %s (%d set)", g_en ? "English" : "Portuguese",
 +        g_set.window, g_set.volume, g_set.mute ? "muted" : "unmuted", g_env_path, g_nenv);
@@ -4456,10 +4488,10 @@ index 00000000..e1e4e5c7
 +int menu_is_open(void) { return g_open; }
 diff --git a/engine/host/plat/menu_linux.h b/engine/host/plat/menu_linux.h
 new file mode 100644
-index 00000000..02eeb527
+index 00000000..ec33508a
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,24 @@
 +// In-game settings menu on Linux (menu_linux.c): a Vulkan overlay drawn into the presented image through the
 +// host's own overlay compositor (vka_present.c nxhost_overlay_set), opened with Start+Select.
 +#pragma once
@@ -4473,6 +4505,7 @@ index 00000000..02eeb527
 +int menu_audio_volume(void);                     // 0..100, live
 +int menu_audio_muted(void);
 +int menu_is_open(void);
++void menu_save_commit(const char *commit_dir, const char *work_dir);   // settings.ini into a save's commit
 +void menu_notice(const char *pt, const char *en);   // a line over the game for a few seconds, from any thread
 +// The preparing screen (shader parts compiled before the game starts, front_linux.c): drawn on the window by menu_tick (the pump thread)
 +// between these two; B (or Esc / K) asks the step to stop where it is (Play anyway: the rest is prepared at the next start)
