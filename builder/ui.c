@@ -1229,8 +1229,8 @@ static void scr_install(void) {
                            : inst_filter == IF_SUP ? L("Todos os jogos com suporte já estão instalados.", "Every supported game is installed.") : inst_filter == IF_UPD ? L("Todos os jogos estão em dia.", "Every game is up to date.") : L("Todos os seus jogos têm suporte.", "All your games are supported.");
             const char *s2 = !ndet && !un ? L("Os arquivos (.nsp, .xci, .nsz, .xcz) precisam ter o title ID entre colchetes no nome, como [0100000000010000]. A pasta é escolhida em Configurações.",
                                               "The files (.nsp, .xci, .nsz, .xcz) need the title ID in brackets in their name, like [0100000000010000]. The folder is chosen in Settings.") : "";
-            int h = 30 + lh(F_ROW) + (s2[0] ? 10 + wrap_count(F_SMALL, s2, KW - 72, 4) * lh(F_SMALL) : 0) + 30;
-            rrect(KX, y, KW, h, 18, U_CARD); textt(KX + 36, y + 30, F_ROW, s1, U_TEXT, KW - 72); if (s2[0]) text_wrap(KX + 36, y + 40 + lh(F_ROW) + font_shift[F_SMALL], F_SMALL, s2, U_DIM, KW - 72, lh(F_SMALL), 4);
+            int h1 = wrap_count(F_ROW, s1, KW - 72, 2) * lh(F_ROW), h = 30 + h1 + (s2[0] ? 10 + wrap_count(F_SMALL, s2, KW - 72, 5) * lh(F_SMALL) : 0) + 30;
+            rrect(KX, y, KW, h, 18, U_CARD); text_wrap(KX + 36, y + 30 + font_shift[F_ROW], F_ROW, s1, U_TEXT, KW - 72, lh(F_ROW), 2); if (s2[0]) text_wrap(KX + 36, y + 40 + h1 + font_shift[F_SMALL], F_SMALL, s2, U_DIM, KW - 72, lh(F_SMALL), 5);
         }
         int rh = kit_rh(), vis = (foot - y + KG) / (rh + KG), top = kit_first(inst_sel, n, vis), cs = rh - 16;
         for (int k = top; k < n && k < top + vis; k++) {
