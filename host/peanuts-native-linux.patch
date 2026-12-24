@@ -2433,10 +2433,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/engine/host/plat/menu_linux.c b/engine/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..f247300e
+index 00000000..02fb90b5
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.c
-@@ -0,0 +1,1924 @@
+@@ -0,0 +1,1919 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2497,7 +2497,7 @@ index 00000000..f247300e
 +#define TR(pt, en) (g_en ? (en) : (pt))
 +
 +// ---------------------------------------------------------------- settings.ini (the host's own)
-+static struct { char window[24]; int volume, mute, hud, fullscreen, menu_scale, font_scale, hud_pos; } g_set = {"1280x720", 80, 0, 1, 0, 100, 100, 1};   // hud: 0 off, 1 minimal, 2 compact, 3 detailed; hud_pos: 0 top left, 1 top right, 2 bottom left, 3 bottom right   // menu_scale: the menu's size, in percent (80..160)
++static struct { char window[24]; int volume, mute, hud, fullscreen, menu_scale, hud_pos; } g_set = {"1280x720", 80, 0, 1, 0, 100, 1};   // hud: 0 off, 1 minimal, 2 compact, 3 detailed; hud_pos: 0 top left, 1 top right, 2 bottom left, 3 bottom right   // menu_scale: the menu's size, in percent (80..130; the key menu_size: the old menu_scale / font_scale were for the smaller panel)
 +static _Atomic int g_vol = 80, g_muted;
 +static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 +
@@ -2513,7 +2513,7 @@ index 00000000..f247300e
 +    char p[512]; settings_path(p, sizeof p);
 +    FILE *f = fopen(p, "w");
 +    if (!f) return;
-+    fprintf(f, "window=%s\nvolume=%d\nmute=%d\nhud=%d\nfullscreen=%d\nmenu_scale=%d\nfont_scale=%d\nhud_pos=%d\n", g_set.window, g_set.volume, g_set.mute, g_set.hud, g_set.fullscreen, g_set.menu_scale, g_set.font_scale, g_set.hud_pos);
++    fprintf(f, "window=%s\nvolume=%d\nmute=%d\nhud=%d\nfullscreen=%d\nmenu_size=%d\nhud_pos=%d\n", g_set.window, g_set.volume, g_set.mute, g_set.hud, g_set.fullscreen, g_set.menu_scale, g_set.hud_pos);
 +    fclose(f);
 +}
 +static void load_settings(void) {
@@ -2529,8 +2529,7 @@ index 00000000..f247300e
 +        else if (!strcmp(k, "mute")) g_set.mute = atoi(v) != 0;
 +        else if (!strcmp(k, "hud")) { g_set.hud = atoi(v); if (g_set.hud < 0 || g_set.hud > 3) g_set.hud = 1; }
 +        else if (!strcmp(k, "hud_pos")) { g_set.hud_pos = atoi(v); if (g_set.hud_pos < 0 || g_set.hud_pos > 3) g_set.hud_pos = 1; }
-+        else if (!strcmp(k, "font_scale")) { g_set.font_scale = atoi(v); if (g_set.font_scale < 80 || g_set.font_scale > 160) g_set.font_scale = 100; }
-+        else if (!strcmp(k, "menu_scale")) { g_set.menu_scale = atoi(v); if (g_set.menu_scale < 80 || g_set.menu_scale > 160) g_set.menu_scale = 100; }
++        else if (!strcmp(k, "menu_size")) { g_set.menu_scale = atoi(v); if (g_set.menu_scale < 80 || g_set.menu_scale > 130) g_set.menu_scale = 100; }
 +        else if (!strcmp(k, "fullscreen")) g_set.fullscreen = atoi(v) != 0;
 +        else if (!strcmp(k, "stretch")) g_set.fullscreen = atoi(v) != 0;   // the old key: the stretch was replaced by fullscreen
 +    }
@@ -2598,8 +2597,8 @@ index 00000000..f247300e
 +typedef struct { int kind; const char *key, *pt, *en, *choices, *help_pt, *help_en; int live, id; int (*show)(void); } mopt;
 +#define HEAD(pt, en) {K_HEAD, NULL, pt, en, NULL, NULL, NULL, 0, 0, NULL}
 +#define INFO(id, pt, en, hpt, hen) {K_INFO, NULL, pt, en, NULL, hpt, hen, 1, id, NULL}
-+static const char ONOFF[] = "Não|Off=0;Sim|On=1", DEF3[] = "Padrão|Default=;Não|Off=0;Sim|On=1";
-+static char g_fps_choices[400] = "Padrão|Default=;30 fps|30 fps=30;60 fps|60 fps=60";
++static const char ONOFF[] = "Não|Off=0;Sim|On=1", DEF3[] = "Automático|Auto=;Não|Off=0;Sim|On=1", APP3[] = "Do app|The app's=;Não|Off=0;Sim|On=1";   // APP3: unset, the builder's setting for every game
++static char g_fps_choices[400] = "Automático|Auto=;Do jogo|Game's own=0;30 fps|30 fps=30;60 fps|60 fps=60";
 +static const char *env_now(const char *k);
 +static int env_is(const char *k, const char *v) { const char *e = env_now(k); return e && !strcmp(e, v); }
 +static int show_sharp(void) { return env_is("DM_VK_FSR", "1"); }
@@ -2614,54 +2613,48 @@ index 00000000..f247300e
 +static int show_hud_pos(void);
 +static int show_motion_inv(void) { return !env_is("DM_MOTION", "0"); }
 +static int show_btn_color(void) { const char *e = env_now("DM_BUTTON_ICONS"); return e && *e; }
++// The panel's subjects and the names in them are the builder's game settings' too (builder/ui.c OPTS, gc_of): the same option has one name in both. A help says what the
++// option does; "applies on a restart" is written by the panel itself (help_text) for a row with live 0
 +static const mopt TAB_DISPLAY_BASE[] = {
-+    HEAD("Tela cheia", "Fullscreen"),
-+    {K_ENV, "DM_OPMODE", "Resolução", "Resolution", "Padrão|Default=;720p (portátil)|720p (handheld)=0;1080p (TV)|1080p (TV)=1",
-+     "O jogo desenha como no modo portátil (720p) ou na TV (1080p); a imagem ocupa a tela inteira.", "The game draws as in handheld mode (720p) or on a TV (1080p); the picture fills the screen.", 0, 0},
-+    {K_ENV, "DM_VK_STRETCH", "Proporção", "Aspect", "Manter|Keep=;Esticar|Stretch=1", "Manter deixa bordas; Esticar ocupa a tela toda.", "Keep leaves borders; Stretch fills the whole screen.", 1, 0},
-+    HEAD("Upscaling", "Upscaling"),
-+    {K_ENV, "@up", "Método", "Method", "Suave|Smooth=;Pixel|Pixel=DM_VK_PRESENT_NEAREST;FSR 1|FSR 1=DM_VK_FSR;SGSR 1|SGSR 1=DM_VK_PRESENT_SGSR",
-+     "Como a imagem do jogo é ampliada até a tela. FSR 1 e SGSR 1 reconstroem as bordas.", "How the game's picture is scaled up to the screen. FSR 1 and SGSR 1 rebuild the edges.", 1, 0},
-+    // the resolution scale of every game (vka_resscale.inc, the Android launcher's Resolution scale): the game's render targets at that factor, the Method below
-+    // scales the picture up to the screen; read once at the start
++    {K_ENV, "DM_OPMODE", "Resolução", "Resolution", "Automática|Auto=;720p|720p=0;1080p|1080p=1",
++     "720p é o modo portátil do jogo; 1080p, o da TV.", "720p is the game's handheld mode; 1080p, its TV mode.", 0, 0},
++    {K_ENV, "@up", "Ampliação", "Upscaling", "Suave|Smooth=;Pixel|Pixel=DM_VK_PRESENT_NEAREST;FSR|FSR=DM_VK_FSR;SGSR|SGSR=DM_VK_PRESENT_SGSR",
++     "Como a imagem cresce até a tela. FSR e SGSR refazem as bordas.", "How the picture grows to the screen. FSR and SGSR rebuild the edges.", 1, 0},
++    {K_ENV, "DM_VK_FSR_SHARP", "Nitidez", "Sharpness", "Automática|Auto=;Forte|Strong=0;Média|Medium=0.5;Leve|Light=1;Mínima|Minimal=2",
++     "O quanto o FSR realça as bordas.", "How much FSR sharpens the edges.", 1, 0, show_sharp},
++    // the resolution scale of every game (vka_resscale.inc, the Android launcher's Resolution scale): the game's render targets at that factor, Upscaling
++    // brings the picture up to the screen; read once at the start
 +    {K_ENV, "DM_RES_SCALE", "Qualidade", "Quality", "100%|100%=;75%|75%=0.75;50%|50%=0.5",
-+     "O jogo desenha nessa fração da resolução e o Método acima amplia até a tela: menos ganha desempenho, 100% é a imagem inteira. Vale ao reiniciar.",
-+     "The game draws at that fraction of its resolution and the Method above scales it up to the screen: lower gains speed, 100% is the whole picture. Applies on a restart.", 0, 0},
-+    {K_ENV, "DM_VK_FSR_SHARP", "Nitidez", "Sharpness", "Padrão|Default=;Forte|Strong=0;Média|Medium=0.5;Leve|Light=1;Mínima|Minimal=2",
-+     "A nitidez do FSR 1 depois de ampliar.", "FSR 1's sharpening after scaling up.", 1, 0, show_sharp},
++     "Menos qualidade dá mais velocidade.", "Less quality gives more speed.", 0, 0},
++    {K_ENV, "DM_VK_STRETCH", "Bordas", "Borders", "Manter|Keep=;Esticar|Stretch=1", "Manter a proporção do jogo ou esticar até encher a tela.", "Keep the game's shape, or stretch it to fill the screen.", 1, 0},
 +    {-1},
 +};
 +static const mopt TAB_PERF[] = {
-+    HEAD("Quadros", "Frame rate"),
 +    {K_ENV, "DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", g_fps_choices,
-+     "O limite de quadros por segundo. Padrão: o que o perfil do jogo escolhe.", "The frame rate cap. Default: what the game's profile picks.", 1, 0},
-+    {K_ENV, "DM_VK_PSO_ASYNC", "Pipelines em 2º plano", "Background pipelines", "Padrão|Default=;Não|Off=0;1|1=1;2|2=2;4|4=4",
-+     "Compila pipelines novos fora do quadro: menos travadas, alguns desenhos atrasam.", "Builds new pipelines off the frame: fewer hitches, some draws come late.", 0, 0},
-+    HEAD("Memória", "Memory"),
-+    {K_ENV, "DM_VK_TEX_SOFT", "Texturas leves", "Soft textures", DEF3, "Texturas grandes sem o nível mais fino (menos memória). Vale para as texturas novas.", "Large textures without their finest level (less memory). For new textures.", 1, 0},
-+    {K_ENV, "DM_VK_TEX_SOFT_LEVELS", "Níveis a menos", "Levels left out", "Padrão|Default=;1|1=1;2|2=2;3|3=3", "1 guarda um quarto da textura; 2, um dezesseis avos.", "1 keeps a quarter of the texture; 2, a sixteenth.", 1, 0, show_soft_lv},
-+    {K_ENV, "DM_VK_IMG_LIMIT_MB", "Cache de texturas", "Texture cache", "Auto|Auto=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096", "Quanto de memória as texturas podem usar.", "How much memory the textures may use.", 1, 0},
-+    {K_ENV, "DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", DEF3, "Guarda o código de shaders num arquivo na pasta do jogo em vez da RAM. Para quando falta memória. Vale ao reabrir.",
-+     "Keeps shader code in a file in the game's folder instead of RAM. For when memory runs short. Applies on the next start.", 0, 0},
-+    {K_ENV, "DM_VK_IMG_PSI", "Proteção de memória", "Memory pressure guard", DEF3, "Libera texturas quando a memória aperta.", "Frees textures when memory runs short.", 1, 0, show_psi},
++     "Automático usa o que é melhor para este jogo.", "Auto uses what is best for this game.", 1, 0},
++    {K_ENV, "DM_VK_PSO_ASYNC", "Shaders em 2º plano", "Background shaders", "Automático|Auto=;Não|Off=0;1|1=1;2|2=2;4|4=4",
++     "Menos travadas, mas algo pode aparecer com atraso.", "Fewer hitches, but some things may show up late.", 0, 0},
++    {K_ENV, "DM_VK_TEX_SOFT", "Texturas leves", "Light textures", DEF3, "Usa menos memória, com menos detalhe.", "Uses less memory, with less detail.", 1, 0},
++    {K_ENV, "DM_VK_TEX_SOFT_LEVELS", "Redução das texturas", "Texture reduction", "Automática|Auto=;1|1=1;2|2=2;3|3=3", "Quanto maior, menos memória e menos detalhe.", "Higher uses less memory, with less detail.", 1, 0, show_soft_lv},
++    {K_ENV, "DM_VK_IMG_LIMIT_MB", "Memória para texturas", "Texture memory", "Automática|Auto=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096", "O máximo que as texturas podem ocupar.", "The most the textures may take.", 1, 0},
++    {K_ENV, "DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", DEF3, "Guarda os shaders em disco. Para jogos que fecham por falta de memória.",
++     "Keeps the shaders on disk. For games that close when memory runs out.", 0, 0},
++    {K_ENV, "DM_VK_IMG_PSI", "Proteção de memória", "Memory guard", DEF3, "Solta texturas quando a memória aperta.", "Lets textures go when memory runs short.", 1, 0, show_psi},
 +    {-1},
 +};
 +static const mopt TAB_CONTROLS[] = {
-+    HEAD("Botões", "Buttons"),
-+    {K_ACT, NULL, "Mapear botões", "Button mapping", NULL, "Detectar o controle, mapear em sequência ou um botão por vez. Vale na hora, só neste jogo.",
-+     "Detect the controller, map in sequence or one button at a time. Applies at once, this game only.", 1, A_PADMAP},
++    {K_ACT, NULL, "Mapear botões", "Button mapping", NULL, "Detecta o controle e troca os botões, só neste jogo.",
++     "Detects the controller and swaps the buttons, in this game only.", 1, A_PADMAP},
 +    {K_ENV, "DM_BUTTON_ICONS", "Ícones dos botões", "Button icons", "Nintendo|Nintendo=;Xbox|Xbox=xbox;PlayStation|PlayStation=ps",
-+     "Os ícones de botões do jogo no desenho de outro controle, cada um no botão da mesma posição.", "The game's button prompts drawn as another controller's, each on the button in the same place.", 0, 0},
-+    {K_ENV, "DM_BUTTON_ICONS_COLOR", "Cor dos ícones", "Icon colour", "Preto e branco|Black and white=;Colorido|Colour=1",
-+     "Colorido pinta cada botão com a cor do controle. Alguns jogos pintam os ícones de uma cor só, e neles eles continuam brancos (Super Mario 3D World).", "Colour paints each button in the controller's colour. Some games paint their prompts one colour, and there they stay white (Super Mario 3D World).", 0, 0, show_btn_color},
-+    HEAD("Vibração", "Rumble"),
-+    {K_ENV, "DM_RUMBLE", "Vibração", "Rumble", DEF3, "A vibração do controle neste jogo (Padrão: a do builder).", "The controller's rumble in this game (Default: the builder's).", 0, 0},
-+    {K_ENV, "DM_RUMBLE_GAIN", "Intensidade", "Strength", "Padrão|Default=;25%|25%=0.25;50%|50%=0.50;75%|75%=0.75;100%|100%=1.00;150%|150%=1.50;200%|200%=2.00",
-+     "A força da vibração neste jogo.", "How strong the rumble is in this game.", 0, 0, show_rumble_gain},
-+    HEAD("Movimento", "Motion"),
-+    {K_ENV, "DM_MOTION", "Giroscópio", "Gyro", "Padrão|Default=;Não|Off=0;Quando houver|When there is one=1", "O giroscópio do controle neste jogo, quando ele tem um.", "The controller's gyro in this game, when it has one.", 0, 0},
-+    {K_ENV, "DM_MOTION_INVERT", "Inverter", "Invert", "Padrão|Default=;Não|Off=none;Horizontal|Horizontal=h;Vertical|Vertical=v;Os dois|Both=hv",
-+     "Inverte o giro para os lados, para cima e para baixo, ou os dois.", "Inverts turning sideways, up and down, or both.", 0, 0, show_motion_inv},
++     "O desenho dos botões dentro do jogo.", "How the game draws its buttons.", 0, 0},
++    {K_ENV, "DM_BUTTON_ICONS_COLOR", "Cor dos ícones", "Icon colour", "Branco|White=;Colorido|Colour=1",
++     "Em alguns jogos os ícones continuam brancos.", "In some games the icons stay white.", 0, 0, show_btn_color},
++    {K_ENV, "DM_RUMBLE", "Vibração", "Rumble", APP3, "A vibração do controle neste jogo.", "The controller's rumble in this game.", 0, 0},
++    {K_ENV, "DM_RUMBLE_GAIN", "Força da vibração", "Rumble strength", "Do app|The app's=;25%|25%=0.25;50%|50%=0.50;75%|75%=0.75;100%|100%=1.00;150%|150%=1.50;200%|200%=2.00",
++     "O quanto o controle vibra neste jogo.", "How strong the rumble is in this game.", 0, 0, show_rumble_gain},
++    {K_ENV, "DM_MOTION", "Giroscópio", "Gyro", APP3, "O movimento do controle, quando ele tem.", "The controller's motion, when it has it.", 0, 0},
++    {K_ENV, "DM_MOTION_INVERT", "Inverter giroscópio", "Invert gyro", "Do app|The app's=;Não|Off=none;Horizontal|Horizontal=h;Vertical|Vertical=v;Os dois|Both=hv",
++     "Troca o sentido do movimento.", "Turns the motion the other way.", 0, 0, show_motion_inv},
 +    {-1},
 +};
 +// The game language's choices: Default (the builder's language for every game, Settings › App, and its alternative), then the languages this game has
@@ -2673,30 +2666,29 @@ index 00000000..f247300e
 +        {"fr-CA", "Français (CA)", "French (CA)"}, {"de", "Deutsch", "German"}, {"it", "Italiano", "Italian"}, {"nl", "Nederlands", "Dutch"}, {"ru", "Russo", "Russian"},
 +        {"ja", "Japonês", "Japanese"}, {"ko", "Coreano", "Korean"}, {"zh-Hans", "Chinês simplificado", "Chinese (Simplified)"},
 +        {"zh-Hant", "Chinês tradicional", "Chinese (Traditional)"}, {"pl", "Polski", "Polish"}, {"th", "Tailandês", "Thai"}};
-+    static char b[1200]; size_t o = (size_t)snprintf(b, sizeof b, "Padrão|Default=");
++    static char b[1200]; size_t o = (size_t)snprintf(b, sizeof b, "Do app|The app's=");
 +    for (size_t i = 0; i < sizeof L3 / sizeof *L3; i++)
 +        if (dm_game_has_lang(L3[i][0]) && o < sizeof b - 80) o += (size_t)snprintf(b + o, sizeof b - o, ";%s|%s=%s", L3[i][1], L3[i][2], L3[i][0]);
 +    return b;
 +}
-+static const mopt TAB_ADV[] = {
++// More's fixed rows, after the game's own (game_rows_load puts both in g_game_rows)
++static const mopt TAB_MORE_BASE[] = {
 +    HEAD("Sistema", "System"),
-+    {K_ENV, "VKDRIVER", "Driver Vulkan", "Vulkan driver", "", "O driver da GPU para este jogo: o do sistema, os do Pocknix e os seus (~/.local/share/peanuts/drivers). Vale ao reabrir.", "The GPU driver for this game: the system's, Pocknix's and yours (~/.local/share/peanuts/drivers). Applies on the next start.", 0, 0},
-+    {K_ENV, "DISABLE_GAMESCOPE_WSI", "Camada do Gamescope", "Gamescope layer", "Padrão|Default=;Desligada|Off=1",
-+     "Pela Steam a imagem passa pela camada do Gamescope; desligada, pelo XWayland.", "From Steam the picture goes through Gamescope's layer; off, through XWayland.", 0, 0},
-+    HEAD("Contornos · mude só se tiver problema", "Workarounds · change only on trouble"),
-+    {K_ENV, "DM_VK_INSTANCE", "Desenhos instanciados", "Instanced draws", DEF3, "Junta desenhos repetidos (menos CPU).", "Joins repeated draws (less CPU).", 0, 0},
-+    {K_ENV, "DM_VK_CLASSIC_RP", "Render passes clássicos", "Classic render passes", DEF3, "Outro caminho de passes de render (teste se houver problemas).", "Another render pass path (try it on trouble).", 0, 0},
-+    {K_ENV, "DM_VK_MESH_PREPASS_SKIP", "Contorno do mesh prepass", "Mesh prepass workaround", DEF3, "Contorno de um problema de alguns drivers.", "A workaround for some drivers.", 0, 0},
-+    {K_ENV, "DM_NVN_GPU_TS", "Tempo da GPU", "GPU timing", "Padrão|Default=;Por segmento|Per segment=segment;Por envio|Per submission=submission", "Como o jogo mede o tempo da GPU.", "How the game measures GPU time.", 0, 0},
-+    HEAD("Menu", "Menu"),
-+    {K_INI, "menu_scale", "Tamanho do menu", "Menu size", "", "O painel inteiro maior ou menor (< >).", "The whole panel larger or smaller (< >).", 1, 0},
-+    {K_INI, "font_scale", "Tamanho da letra", "Text size", "", "Só as letras; as linhas acompanham (< >).", "Only the letters; the rows follow (< >).", 1, 0},
++    {K_INI, "menu_scale", "Tamanho do menu", "Menu size", "", "O painel, as letras e os ícones juntos.", "The panel, its letters and its icons together.", 1, 0},
++    {K_ENV, "VKDRIVER", "Driver de vídeo", "Video driver", "", "O driver da GPU, só neste jogo.", "The GPU driver, for this game only.", 0, 0},
++    {K_ENV, "DISABLE_GAMESCOPE_WSI", "Camada da Steam", "Steam layer", "Automática|Auto=;Desligada|Off=1",
++     "Desligue se a imagem travar ou piscar pela Steam.", "Turn it off if the picture freezes or flickers from Steam.", 0, 0},
++    HEAD("Correções · mude só se algo der errado", "Fixes · change only if something is wrong"),
++    {K_ENV, "DM_VK_INSTANCE", "Desenhos agrupados", "Grouped draws", DEF3, "Junta desenhos repetidos para aliviar o processador.", "Joins repeated draws to ease the processor.", 0, 0},
++    {K_ENV, "DM_VK_CLASSIC_RP", "Render clássico", "Classic render", DEF3, "Outro caminho de desenho, para testar.", "Another drawing path, to try.", 0, 0},
++    {K_ENV, "DM_VK_MESH_PREPASS_SKIP", "Correção de malhas", "Mesh fix", DEF3, "Para objetos que somem em alguns drivers.", "For objects that vanish on some drivers.", 0, 0},
++    {K_ENV, "DM_NVN_GPU_TS", "Medição da GPU", "GPU timing", "Automática|Auto=;Por segmento|Per segment=segment;Por envio|Per submission=submission", "Como o jogo mede o tempo da GPU.", "How the game measures GPU time.", 0, 0},
 +    {-1},
 +};
-+// ---- the Game tab: the game's language, then this game's own options, from its profile (<pack>/game.tsv; DM_PACK_DIR, plat_linux.c), built at start
++// ---- More: the game's language, then this game's own options, from its profile (<pack>/game.tsv; DM_PACK_DIR, plat_linux.c), built at start
 +// (game_rows_load): option rows (a switch each; live or next start as the row says), option_group rows (one choice among their members). The picture's
 +// rows of the profile (aspect_plan, mesh_vegetation_cut) go to the Picture tab, after its own (g_disp_rows)
-+#define NGR 40
++#define NGR 60
 +static mopt g_game_rows[NGR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL}};
 +static mopt g_disp_rows[NGR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL}};
 +static char g_gr_str[2][NGR][4][1024];   // per table, per row: key, label, choices, help
@@ -2714,12 +2706,12 @@ index 00000000..f247300e
 +    QADD(K_TILES, NULL, "", "", NULL, NULL, NULL, 1, 0, NULL);
 +    QADD(K_PERF, NULL, "", "", NULL, NULL, NULL, 1, 0, NULL);
 +    QADD(K_INI, "volume", "Volume", "Volume", "", "O volume do jogo. Em 0% fica mudo.", "The game's volume. At 0% it is muted.", 1, 0, NULL);
-+    QADD(K_INI, "hud", "FPS na tela", "FPS counter", HUD_CHOICES, "Mínimo: só o FPS. Compacto: FPS, tempo de quadro e gráfico. Detalhado: também GPU e o mínimo recente.", "Minimal: the fps alone. Compact: fps, frame time and a graph. Detailed: the GPU and the recent low too.", 1, 0, NULL);
-+    QADD(K_INI, "hud_pos", "Canto do contador", "Counter corner", HUD_POS_CHOICES, "Em qual canto da tela o contador fica.", "Which corner of the screen the counter sits in.", 1, 0, show_hud_pos);
++    QADD(K_INI, "hud", "FPS na tela", "FPS counter", HUD_CHOICES, "Mostra os quadros por segundo num canto da tela.", "Shows the frames per second in a corner of the screen.", 1, 0, NULL);
++    QADD(K_INI, "hud_pos", "Posição do FPS", "FPS position", HUD_POS_CHOICES, "Em qual canto ele fica.", "Which corner it sits in.", 1, 0, show_hud_pos);
 +    int nc = dm_cheats_found() ? dm_cheats_ncheats() : 0, shown = 0, on = 0;
 +    for (int i = 0; i < nc; i++) { int k = dm_cheat_kind_at(i); if (k == 0 || k == 2) { shown++; if (dm_cheat_on_at(i)) on++; } }
-+    snprintf(g_cheat_head[0], sizeof g_cheat_head[0], "Cheats · %d de %d ligados", on, shown);
-+    snprintf(g_cheat_head[1], sizeof g_cheat_head[1], "Cheats · %d of %d on", on, shown);
++    if (shown) { snprintf(g_cheat_head[0], sizeof g_cheat_head[0], "Cheats · %d de %d ligados", on, shown); snprintf(g_cheat_head[1], sizeof g_cheat_head[1], "Cheats · %d of %d on", on, shown); }
++    else for (int i = 0; i < 2; i++) snprintf(g_cheat_head[i], sizeof g_cheat_head[i], "Cheats");
 +    QADD(K_HEAD, NULL, g_cheat_head[0], g_cheat_head[1], NULL, NULL, NULL, 0, 0, NULL);
 +    shown = 0;
 +    const char *sec = "";
@@ -2732,9 +2724,9 @@ index 00000000..f247300e
 +        QADD(K_CHEAT, NULL, nm, nm, NULL, "Liga ou desliga na hora. Fica salvo para o próximo início.", "Turns it on or off at once. Kept for the next start.", 1, i, NULL);
 +        shown++;
 +    }
-+    if (!shown) QADD(K_INFO, NULL, dm_cheats_dir_path()[0] ? "Nenhum cheat para esta versão" : "Cheats desligados neste jogo",
-+                     dm_cheats_dir_path()[0] ? "No cheats for this version" : "Cheats are off for this game",
-+                     NULL, "No builder: página do jogo › Mods e cheats.", "In the builder: the game's page › Mods & Cheats.", 1, I_NOCHEAT, NULL);
++    if (!shown) QADD(K_INFO, NULL, dm_cheats_dir_path()[0] ? "Nenhum para esta versão do jogo" : "Nenhum neste jogo",
++                     dm_cheats_dir_path()[0] ? "None for this version of the game" : "None in this game",
++                     NULL, "Para adicionar, abra Mods na página do jogo, no app.", "To add some, open Mods on the game's page, in the app.", 1, I_NOCHEAT, NULL);
 +    #undef QADD
 +    g_quick_rows[n].kind = -1;
 +}
@@ -2751,13 +2743,14 @@ index 00000000..f247300e
 +    snprintf(g_shot_msg, sizeof g_shot_msg, "%s", strrchr(path, '/') + 1);
 +    LOG("menu: screenshot -> %s", path);
 +}
-+enum { T_QUICK, T_DISPLAY, T_PERF, T_CONTROLS, T_GAME, T_ADV, T_N };
-+static const mopt *const TABS[T_N] = {g_quick_rows, g_disp_rows, TAB_PERF, TAB_CONTROLS, g_game_rows, TAB_ADV};
++enum { T_QUICK, T_DISPLAY, T_PERF, T_CONTROLS, T_MORE, T_N };
++static const mopt *const TABS[T_N] = {g_quick_rows, g_disp_rows, TAB_PERF, TAB_CONTROLS, g_game_rows};
 +static const char *tab_name(int t) {
-+    static const char *pt[T_N] = {"Rápido", "Imagem", "Desempenho", "Controles", "Jogo", "Avançado"}, *en[T_N] = {"Quick", "Picture", "Performance", "Controls", "Game", "Advanced"};
++    static const char *pt[T_N] = {"Início", "Imagem", "Desempenho", "Controles", "Mais"}, *en[T_N] = {"Home", "Picture", "Performance", "Controls", "More"};
 +    return g_en ? en[t] : pt[t];
 +}
 +static int tab_len(int t) { int n = 0; while (TABS[t][n].kind >= 0) n++; return n; }
++static int is_slider(const mopt *o) { return !strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale"); }   // of the K_INI rows
 +static int visible(const mopt *o) { return !o->show || o->show(); }
 +static int focusable(const mopt *o) { return o->kind != K_HEAD && o->kind != K_PERF && visible(o); }
 +
@@ -2854,7 +2847,6 @@ index 00000000..f247300e
 +        else if (!strcmp(o->key, "mute")) snprintf(out, n, "%d", g_set.mute);
 +        else if (!strcmp(o->key, "volume")) snprintf(out, n, "%d", g_set.volume);
 +        else if (!strcmp(o->key, "menu_scale")) snprintf(out, n, "%d", g_set.menu_scale);
-+        else if (!strcmp(o->key, "font_scale")) snprintf(out, n, "%d", g_set.font_scale);
 +        return;
 +    }
 +    if (o->key[0] == '@') { grp_value(g_env, g_nenv, o->key + 1, out, n); return; }
@@ -2921,6 +2913,8 @@ index 00000000..f247300e
 +    LOG("[RED] menu: no TTF font (DM_MENU_FONT, DM_SHARED_FONT); the menu draws without text");
 +    return 0;
 +}
++static const int XCP[] = {0x2039, 0x203A, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026};   // ‹ › – — ‘ ’ “ ” • …
++#define NXCP ((int)(sizeof XCP / sizeof *XCP))
 +static glyph_t *glyphs_at(int size) {
 +    if (!g_font_ok) return NULL;
 +    int slot = -1;
@@ -2933,17 +2927,18 @@ index 00000000..f247300e
 +    float sc = stbtt_ScaleForPixelHeight(&g_font, (float)size);
 +    for (int cp = 32; cp < 256; cp++) {
 +        glyph_t *gl = &g_cache[slot].g[cp - 32];
-+        if (cp >= 127 && cp < 160) continue;
++        int uc = cp;
++        if (cp >= 127 && cp < 160) { if (cp - 127 >= NXCP) continue; uc = XCP[cp - 127]; if (!stbtt_FindGlyphIndex(&g_font, uc)) uc = cp - 127 == 0 ? '<' : cp - 127 == 1 ? '>' : cp - 127 < 4 ? '-' : cp - 127 < 8 ? '\'' : '.'; }
 +        int w = 0, h = 0, xo = 0, yo = 0;
-+        unsigned char *bmp = stbtt_GetCodepointBitmap(&g_font, 0, sc, cp, &w, &h, &xo, &yo);
-+        int adv = 0, lsb = 0; stbtt_GetCodepointHMetrics(&g_font, cp, &adv, &lsb);
++        unsigned char *bmp = stbtt_GetCodepointBitmap(&g_font, 0, sc, uc, &w, &h, &xo, &yo);
++        int adv = 0, lsb = 0; stbtt_GetCodepointHMetrics(&g_font, uc, &adv, &lsb);
 +        gl->w = w; gl->h = h; gl->xo = xo; gl->yo = yo; gl->adv = (int)(adv * sc + 0.5f);
 +        if (bmp && w > 0 && h > 0) { gl->px = malloc((size_t)w * h); if (gl->px) memcpy(gl->px, bmp, (size_t)w * h); }
 +        stbtt_FreeBitmap(bmp, NULL);
 +    }
 +    return g_cache[slot].g;
 +}
-+// the next code point of a UTF-8 string (Latin-1 range; anything else is '?')
++// the next character of a UTF-8 string: Latin-1, the few others the texts use (XCP, kept in the slots 127..), a '?' for the rest
 +static int utf8_next(const char **s) {
 +    const unsigned char *p = (const unsigned char *)*s;
 +    int c = *p++;
@@ -2951,6 +2946,7 @@ index 00000000..f247300e
 +        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0, cp = c & (0x3F >> extra);
 +        for (int i = 0; i < extra && (*p & 0xC0) == 0x80; i++) cp = (cp << 6) | (*p++ & 0x3F);
 +        c = cp < 256 && cp >= 160 ? cp : '?';
++        for (int i = 0; i < NXCP; i++) if (cp == XCP[i]) { *s = (const char *)p; return 127 + i; }
 +    }
 +    *s = (const char *)p;
 +    return c < 32 ? '?' : c;
@@ -2961,9 +2957,9 @@ index 00000000..f247300e
 +static int g_ks = 1000;   // layout scale: 1000 = 720p, 1500 = 1080p
 +#define S(x) ((int)((x) * g_ks / 1000))
 +typedef struct { int r, g, b, a; } col_t;
-+// Peanuts' in-game look (android dev.peanuts.ingame.Look)
++// The panel's greys, and the builder's blue: C_ACC fills (white on it), C_ACC_HI for icons, frames and coloured text on the dark panel
 +static const col_t C_SHEET = {32, 33, 36, 245}, C_ROW = {45, 46, 49, 255}, C_CHIP = {58, 59, 62, 255}, C_TEXT = {232, 234, 237, 255},
-+    C_QUIET = {176, 179, 184, 255}, C_YELLOW = {255, 213, 79, 255}, C_ON_YELLOW = {42, 29, 12, 255}, C_TAN = {205, 180, 140, 255},
++    C_QUIET = {176, 179, 184, 255}, C_ACC = {59, 113, 214, 255}, C_ON_ACC = {255, 255, 255, 255}, C_ACC_HI = {127, 176, 255, 255}, C_WARN = {255, 201, 77, 255},
 +    C_BAD = {255, 150, 112, 255}, C_HAIR = {58, 59, 62, 255}, C_SCRIM = {0, 0, 0, 102};
 +
 +static void blend(int x, int y, col_t c) {
@@ -3002,10 +2998,7 @@ index 00000000..f247300e
 +    line_aa(cx - dir * s / 2, cy - s, cx + dir * s / 2, cy, S(2) > 1 ? S(2) : 2, c);
 +    line_aa(cx + dir * s / 2, cy, cx - dir * s / 2, cy + s, S(2) > 1 ? S(2) : 2, c);
 +}
-+#define FSZ(size) ((size) * (g_set.font_scale ? g_set.font_scale : 100) / 100)   // Text size (General › Menu): every text, the rows with it
-+#define FS(x) FSZ(x)
 +static int text_w(int size, const char *s) {
-+    size = FSZ(size);
 +    glyph_t *gl = glyphs_at(size); if (!gl) return 0;
 +    int w = 0;
 +    while (*s) { int c = utf8_next(&s); w += gl[c - 32].adv; }
@@ -3013,9 +3006,8 @@ index 00000000..f247300e
 +}
 +// text at baseline y; maxw > 0 cuts it with "..."
 +static int text(int x, int baseline, int size, const char *s, col_t c, int maxw) {
-+    int size0 = size; size = FSZ(size);
 +    glyph_t *gl = glyphs_at(size); if (!gl) return 0;
-+    int dots = maxw > 0 && text_w(size0, s) > maxw, limit = dots ? maxw - 3 * gl['.' - 32].adv : 1 << 30, x0 = x;
++    int dots = maxw > 0 && text_w(size, s) > maxw, limit = dots ? maxw - 3 * gl['.' - 32].adv : 1 << 30, x0 = x;
 +    while (*s) {
 +        int cp = utf8_next(&s);
 +        glyph_t *ch = &gl[cp - 32];
@@ -3038,7 +3030,7 @@ index 00000000..f247300e
 +        free(g_cv); g_cw = w; g_ch = h;
 +        g_cv = malloc((size_t)w * h * 4);
 +    }
-+    g_ks = (int)((long long)h * 1000 / 720 * (g_set.menu_scale ? g_set.menu_scale : 100) / 100);   // the window's height, then the menu's size (General › Menu size)
++    g_ks = (int)((long long)h * 1000 / 720 * (g_set.menu_scale ? g_set.menu_scale : 100) / 100);   // the window's height, then the menu's size (More › Menu size)
 +    if (g_ks < 500) g_ks = 500;
 +    if (g_cv) memset(g_cv, 0, (size_t)w * h * 4);
 +}
@@ -3263,33 +3255,33 @@ index 00000000..f247300e
 +    if (++g_pm_step >= PM_N) { pm_store(); g_pm_pop = PMP_NONE; }
 +}
 +static void pm_draw(int px, int pw, int pad) {
-+    text(px + pad, S(44), S(20), TR("Mapeamento de botões", "Button mapping"), C_TEXT, pw - 2 * pad);
-+    { char sub[200]; snprintf(sub, sizeof sub, "%s  ·  %s %s", pm_own() ? TR("Só deste jogo; vale na hora", "This game's own; applies at once") : TR("O do builder", "The builder's"), TR("Padrão:", "Preset:"), pm_kind_label(pm_kind()));
-+      text(px + pad, S(68), S(12), sub, C_QUIET, pw - 2 * pad); }
-+    int top_y = S(84), bottom = g_ch - S(60), rh = S(40), gap = S(5), vis = (bottom - top_y) / (rh + gap);
++    text(px + pad, S(50), S(28), TR("Mapear botões", "Button mapping"), C_TEXT, pw - 2 * pad);
++    { char sub[200]; snprintf(sub, sizeof sub, "%s  ·  %s %s", pm_own() ? TR("Só deste jogo; vale na hora", "This game's own; applies at once") : TR("O do app", "The app's"), TR("Modelo:", "Preset:"), pm_kind_label(pm_kind()));
++      text(px + pad, S(78), S(15), sub, C_QUIET, pw - 2 * pad); }
++    int top_y = S(94), bottom = g_ch - S(46), rh = S(48), gap = S(6), vis = (bottom - top_y) / (rh + gap);
 +    if (g_pm_sel < g_pm_top) g_pm_top = g_pm_sel;
 +    if (g_pm_sel >= g_pm_top + vis) g_pm_top = g_pm_sel - vis + 1;
 +    int y = top_y, w = pw - 2 * pad, x = px + pad;
 +    char nm[128]; int ven = 0, pro = 0, has = input_p1_info(nm, sizeof nm, &ven, &pro);
 +    for (int i = g_pm_top; i < PM_LIST && i < g_pm_top + vis; i++, y += rh + gap) {
-+        int on = i == g_pm_sel, r = S(10), cy = y + rh / 2, base = cy + S(5);
-+        if (on) { rrect(x, y, w, rh, r, C_YELLOW); rrect(x + S(2), y + S(2), w - S(4), rh - S(4), r - S(2), C_ROW); } else rrect(x, y, w, rh, r, i < PMR_ACT_N ? C_CHIP : C_ROW);
++        int on = i == g_pm_sel, r = S(10), cy = y + rh / 2, base = cy + S(7);
++        if (on) { rrect(x, y, w, rh, r, C_ACC_HI); rrect(x + S(2), y + S(2), w - S(4), rh - S(4), r - S(2), C_ROW); } else rrect(x, y, w, rh, r, i < PMR_ACT_N ? C_CHIP : C_ROW);
 +        const char *lab = "", *val = ""; char v[300] = ""; col_t vc = C_QUIET;
 +        if (i == PMR_AUTO) { lab = TR("Detectar controle", "Detect controller"); snprintf(v, sizeof v, "%s", has ? nm : TR("nenhum", "none")); val = v; }
 +        else if (i == PMR_SEQ) { lab = TR("Mapear em sequência", "Map in sequence"); val = TR("um por vez", "one at a time"); }
-+        else if (i == PMR_GLOBAL) { lab = TR("Usar o do builder", "Use the builder's"); val = pm_own() ? TR("este jogo tem o seu", "this game has its own") : TR("em uso", "in use"); }
++        else if (i == PMR_GLOBAL) { lab = TR("Usar o do app", "Use the app's"); val = pm_own() ? TR("este jogo tem o seu", "this game has its own") : TR("em uso", "in use"); }
 +        else {
 +            int k = PM_ROWS[i - PMR_ACT_N]; lab = pm_sw_label(k); size_t o = 0; int dflt = 1;
 +            for (int p = 0; p < PM_N; p++) { if (g_pm_cur[p] == k) o += (size_t)snprintf(v + o, o < sizeof v ? sizeof v - o : 0, "%s%s", o ? " + " : "", pm_src_label(p)); if ((g_pm_cur[p] == k) != (PM_POS[p] == k)) dflt = 0; }
 +            if (!v[0]) { snprintf(v, sizeof v, "%s", pm_sw_label(PM_NONE)); vc = C_BAD; } else if (!dflt) vc = C_TEXT;
 +            val = v;
 +        }
-+        text(x + S(14), base, S(14), lab, C_TEXT, w / 2);
-+        text_right(x + w - S(14), base - S(1), S(13), val, vc);
++        int lw = text(x + S(16), base, S(20), lab, C_TEXT, w * 58 / 100), vw = text_w(S(18), val), mv = w - S(32) - lw - S(16); if (vw > mv) vw = mv;
++        text(x + w - S(16) - vw, base, S(18), val, vc, mv);
 +    }
-+    int by = g_ch - S(30), bx = px + pad;
-+    const char *hint[] = {"A", g_pm_sel < PMR_ACT_N ? TR("Escolher", "Select") : TR("Mapear", "Map"), "X", TR("Padrão", "Default"), "Y", TR("Padrão", "Preset"), "B", TR("Voltar", "Back"), NULL};
-+    for (int i = 0; hint[i]; i += 2) { bx += glyph(bx, by, hint[i]) + S(6); bx += text(bx, by + S(5), S(12), hint[i + 1], C_QUIET, 0) + S(14); }
++    int by = g_ch - S(23), bx = px + pad;
++    const char *hint[] = {"A", g_pm_sel < PMR_ACT_N ? TR("Escolher", "Select") : TR("Mapear", "Map"), "X", TR("Padrão", "Default"), "Y", TR("Modelo", "Preset"), "B", TR("Voltar", "Back"), NULL};
++    for (int i = 0; hint[i]; i += 2) { bx += glyph(bx, by, hint[i]) + S(6); bx += text(bx, by + S(6), S(17), hint[i + 1], C_QUIET, 0) + S(16); }
 +    if (!g_pm_pop) return;
 +    // the small window
 +    int ww = S(520), wh = S(230); if (ww > g_cw - S(40)) ww = g_cw - S(40);
@@ -3304,7 +3296,7 @@ index 00000000..f247300e
 +        else {
 +            text(wx + S(24), wy + S(80), S(15), nm, C_TEXT, ww - S(48));
 +            snprintf(t, sizeof t, "%s  ·  %04x:%04x", fam, ven, pro); text(wx + S(24), wy + S(104), S(12), t, C_QUIET, ww - S(48));
-+            snprintf(t, sizeof t, "%s %s", TR("Sugerido:", "Suggested:"), pm_kind_label(lab)); text(wx + S(24), wy + S(140), S(15), t, C_YELLOW, ww - S(48));
++            snprintf(t, sizeof t, "%s %s", TR("Sugerido:", "Suggested:"), pm_kind_label(lab)); text(wx + S(24), wy + S(140), S(15), t, C_ACC_HI, ww - S(48));
 +        }
 +        int gx = wx + S(24), gy = wy + wh - S(28);
 +        if (has) { gx += glyph(gx, gy, "A") + S(6); gx += text(gx, gy + S(5), S(12), TR("Aplicar", "Apply"), C_QUIET, 0) + S(16); }
@@ -3312,16 +3304,16 @@ index 00000000..f247300e
 +        return;
 +    }
 +    int k = g_pm_pop == PMP_SEQ ? PM_ROWS[g_pm_step < PM_N ? g_pm_step : PM_N - 1] : PM_ROWS[g_pm_sel - PMR_ACT_N];
-+    if (g_pm_pop == PMP_SEQ) { snprintf(t, sizeof t, TR("Em sequência  ·  %d de %d", "In sequence  ·  %d of %d"), g_pm_step + 1, PM_N); rect(wx + S(24), wy + S(50), (ww - S(48)) * g_pm_step / PM_N, S(3), C_YELLOW); }
++    if (g_pm_pop == PMP_SEQ) { snprintf(t, sizeof t, TR("Em sequência  ·  %d de %d", "In sequence  ·  %d of %d"), g_pm_step + 1, PM_N); rect(wx + S(24), wy + S(50), (ww - S(48)) * g_pm_step / PM_N, S(3), C_ACC_HI); }
 +    else snprintf(t, sizeof t, "%s", TR("Mapear um botão", "Map one button"));
 +    text(wx + S(24), wy + S(36), S(12), t, C_QUIET, ww - S(48));
 +    const char *a = TR("Aperte no controle o botão para", "Press the controller button for"); text(wx + (ww - text_w(S(15), a)) / 2, wy + S(86), S(15), a, C_TEXT, 0);
-+    snprintf(t, sizeof t, TR("%s do Switch", "the Switch's %s"), pm_sw_label(k)); text(wx + (ww - text_w(S(24), t)) / 2, wy + S(126), S(24), t, C_YELLOW, 0);
++    snprintf(t, sizeof t, TR("%s do Switch", "the Switch's %s"), pm_sw_label(k)); text(wx + (ww - text_w(S(24), t)) / 2, wy + S(126), S(24), t, C_ACC_HI, 0);
 +    uint64_t now = now_ms();
 +    if (g_pm_held >= 0) {
 +        uint64_t d = now - g_pm_hold0; if (d > PM_HOLD_MS) d = PM_HOLD_MS;
 +        snprintf(t, sizeof t, TR("%s · solte para confirmar", "%s · release to confirm"), pm_src_label(g_pm_held)); text(wx + (ww - text_w(S(12), t)) / 2, wy + S(160), S(12), t, C_TEXT, 0);
-+        rect(wx + S(24), wy + S(170), (int)((ww - S(48)) * d / PM_HOLD_MS), S(3), C_TAN);
++        rect(wx + S(24), wy + S(170), (int)((ww - S(48)) * d / PM_HOLD_MS), S(3), C_QUIET);
 +    } else if (g_pm_note[0]) text(wx + (ww - text_w(S(12), g_pm_note)) / 2, wy + S(160), S(12), g_pm_note, C_BAD, 0);
 +    int left = g_pm_wait_up ? PM_WAIT_MS / 1000 : (int)((PM_WAIT_MS - (now - g_pm_t0 < PM_WAIT_MS ? now - g_pm_t0 : PM_WAIT_MS) + 999) / 1000);
 +    snprintf(t, sizeof t, g_pm_pop == PMP_SEQ ? TR("Segure 2 s para cancelar · sem apertar, pula em %d s", "Hold 2 s to cancel · pressing nothing skips in %d s")
@@ -3401,8 +3393,7 @@ index 00000000..f247300e
 +    else if (!strcmp(o->key, "hud_pos")) g_set.hud_pos = (g_set.hud_pos + (dir > 0 ? 1 : 3)) % 4;
 +    else if (!strcmp(o->key, "volume")) { g_set.volume += dir > 0 ? 10 : -10; if (g_set.volume < 0) g_set.volume = 0; if (g_set.volume > 100) g_set.volume = 100; apply_volume(); }
 +    else if (!strcmp(o->key, "mute")) { g_set.mute = !g_set.mute; apply_volume(); }
-+    else if (!strcmp(o->key, "font_scale")) { g_set.font_scale += dir > 0 ? 10 : -10; if (g_set.font_scale < 80) g_set.font_scale = 80; if (g_set.font_scale > 160) g_set.font_scale = 160; g_top = 0; }
-+    else if (!strcmp(o->key, "menu_scale")) { g_set.menu_scale += dir > 0 ? 10 : -10; if (g_set.menu_scale < 80) g_set.menu_scale = 80; if (g_set.menu_scale > 160) g_set.menu_scale = 160; g_top = 0; }
++    else if (!strcmp(o->key, "menu_scale")) { g_set.menu_scale += dir > 0 ? 10 : -10; if (g_set.menu_scale < 80) g_set.menu_scale = 80; if (g_set.menu_scale > 130) g_set.menu_scale = 130; g_top = 0; }
 +    save_settings();
 +}
 +static void adjust(const mopt *o, int dir) {
@@ -3429,7 +3420,7 @@ index 00000000..f247300e
 +        if (o->id == A_SHOT) { screenshot_now(); return; }
 +    }
 +    if (o->kind == K_INFO) return;
-+    if (o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale") || !strcmp(o->key, "font_scale"))) return;   // left / right
++    if (o->kind == K_INI && is_slider(o)) return;   // left / right
 +    adjust(o, 1);
 +}
 +
@@ -3453,15 +3444,15 @@ index 00000000..f247300e
 +static int glyph(int x, int cy, const char *b) {
 +    col_t c = !strcmp(b, "A") ? (col_t){70, 180, 110, 255} : !strcmp(b, "B") ? (col_t){214, 84, 84, 255} : !strcmp(b, "X") ? (col_t){70, 130, 230, 255}
 +            : !strcmp(b, "Y") ? (col_t){230, 180, 60, 255} : C_CHIP;
-+    int size = S(12), w = strlen(b) > 1 ? text_w(size, b) + S(16) : S(22), h = S(22);
++    int size = S(15), w = strlen(b) > 1 ? text_w(size, b) + S(18) : S(26), h = S(26);
 +    rrect(x, cy - h / 2, w, h, h / 2, c);
 +    text(x + (w - text_w(size, b)) / 2, cy + size / 3 + S(1), size, b, C_TEXT, 0);
 +    return w;
 +}
 +static void toggle(int xr, int cy, int on) {   // a switch, right edge at xr
-+    int w = S(44), h = S(24), x = xr - w;
-+    rrect(x, cy - h / 2, w, h, h / 2, on ? C_YELLOW : C_CHIP);
-+    circle(on ? x + w - h / 2 : x + h / 2, cy, h / 2 - S(3), on ? C_ON_YELLOW : C_QUIET);
++    int w = S(52), h = S(28), x = xr - w;
++    rrect(x, cy - h / 2, w, h, h / 2, on ? C_ACC : C_CHIP);
++    circle(on ? x + w - h / 2 : x + h / 2, cy, h / 2 - S(3), on ? C_ON_ACC : C_QUIET);
 +}
 +// ---- the panel of 2026-12: shapes for the icons (outlines over the tile's own colour), the rows, the tabs
 +static const col_t C_GREEN = {127, 209, 139, 255}, C_CARD = {42, 43, 46, 255}, C_BAR = {74, 75, 79, 255};
@@ -3481,31 +3472,28 @@ index 00000000..f247300e
 +static void box_line(int x, int y, int w, int h, int r, int t, col_t c, col_t bg) { rrect(x, y, w, h, r, c); rrect(x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 0, bg); }
 +// a tab's icon, centred at cx, cy, about 2s wide
 +static void tab_icon(int t, int cx, int cy, int s, col_t c, col_t bg) {
-+    int lw = S(2) > 1 ? S(2) : 2;
++    int lw = s / 5 > 2 ? s / 5 : 2;
 +    switch (t) {
-+        case T_QUICK:   // a lightning bolt
-+            tri(cx + s * 2 / 10, cy - s, cx - s * 6 / 10, cy + s * 2 / 10, cx + s * 1 / 10, cy + s * 2 / 10, c);
-+            tri(cx - s * 2 / 10, cy + s, cx + s * 6 / 10, cy - s * 2 / 10, cx - s * 1 / 10, cy - s * 2 / 10, c); break;
++        case T_QUICK:   // a house
++            tri(cx - s, cy, cx, cy - s, cx + s, cy, c); rrect(cx - s * 7 / 10, cy - s / 10, s * 14 / 10, s, s / 6, c); rect(cx - s * 2 / 10, cy + s * 3 / 10, s * 4 / 10, s * 6 / 10, bg); break;
 +        case T_DISPLAY:   // a picture: a frame, a hill and the sun
-+            box_line(cx - s, cy - s * 3 / 4, 2 * s, s * 3 / 2, S(3), lw, c, bg);
++            box_line(cx - s, cy - s * 3 / 4, 2 * s, s * 3 / 2, s / 3, lw, c, bg);
 +            tri(cx - s + lw, cy + s * 3 / 4 - lw, cx - s / 4, cy - s / 6, cx + s / 2, cy + s * 3 / 4 - lw, c);
 +            circle(cx + s / 2, cy - s / 3, s / 5 > 1 ? s / 5 : 1, c); break;
 +        case T_PERF:   // a gauge
 +            arc(cx, cy + s / 3, s, lw, 0, 180, c); line_aa(cx, cy + s / 3, cx + s * 6 / 10, cy - s * 3 / 10, lw, c); circle(cx, cy + s / 3, lw, c); break;
 +        case T_CONTROLS:   // a controller: the body, the cross, two buttons
-+            box_line(cx - s * 12 / 10, cy - s * 6 / 10, s * 24 / 10, s * 12 / 10, s * 6 / 10, lw, c, bg);
++            box_line(cx - s * 12 / 10, cy - s * 7 / 10, s * 24 / 10, s * 14 / 10, s * 7 / 10, lw, c, bg);
 +            line_aa(cx - s * 8 / 10, cy, cx - s * 2 / 10, cy, lw, c); line_aa(cx - s / 2, cy - s * 3 / 10, cx - s / 2, cy + s * 3 / 10, lw, c);
-+            circle(cx + s * 4 / 10, cy + s / 6, lw, c); circle(cx + s * 7 / 10, cy - s / 6, lw, c); break;
-+        case T_GAME:   // a cartridge: its outline and the label
-+            box_line(cx - s * 8 / 10, cy - s, s * 16 / 10, 2 * s, S(3), lw, c, bg);
-+            rect(cx - s * 4 / 10, cy - s / 3, s * 8 / 10, lw, c); rect(cx - s * 4 / 10, cy + s / 6, s * 8 / 10, lw, c); break;
-+        default:   // sliders
-+            for (int i = 0; i < 3; i++) { int y = cy - s * 6 / 10 + i * s * 6 / 10, k = cx + (i == 1 ? s / 3 : -s / 3); rect(cx - s, y - lw / 2, 2 * s, lw, c); circle(k, y, lw + 1, c); }
++            circle(cx + s * 4 / 10, cy + s / 6, s / 6 > 1 ? s / 6 : 1, c); circle(cx + s * 7 / 10, cy - s / 6, s / 6 > 1 ? s / 6 : 1, c); break;
++        default:   // three dots in a ring
++            ring(cx, cy, s, lw, c, bg);
++            for (int i = -1; i <= 1; i++) circle(cx + i * s * 45 / 100, cy, s / 7 > 1 ? s / 7 : 1, c);
 +    }
 +}
 +// Quick's buttons: an icon each
 +static void tile_icon(int k, int cx, int cy, int s, col_t c, col_t bg) {
-+    int lw = S(2) > 1 ? S(2) : 2;
++    int lw = s / 5 > 2 ? s / 5 : 2;
 +    switch (k) {
 +        case 0: tri(cx - s * 6 / 10, cy - s * 8 / 10, cx - s * 6 / 10, cy + s * 8 / 10, cx + s * 8 / 10, cy, c); break;   // play
 +        case 1: box_line(cx - s, cy - s * 6 / 10, 2 * s, s * 14 / 10, S(3), lw, c, bg); rect(cx - s / 3, cy - s * 9 / 10, s * 2 / 3, s * 3 / 10, c); ring(cx, cy + s / 10, s * 45 / 100, lw, c, bg); break;   // camera
@@ -3515,10 +3503,10 @@ index 00000000..f247300e
 +}
 +#define NHIST 32
 +static float g_hist[NHIST]; static int g_hn;   // the frame rate over the last seconds (menu_tick), oldest first
-+static int env_fit(const mopt *o, int w) {   // the choices as chips: 1 when they fit in w
-+    char lb[200], v[512]; int n = 0, tot = 0;
-+    for (; choice(o, n, lb, sizeof lb, v, sizeof v) == 0; n++) tot += text_w(S(11), lb) + S(14);
-+    return n >= 2 && n <= 6 && tot + (n - 1) * S(4) <= w;
++static int env_fit(const mopt *o, int w) {   // the choices as chips, of one width: 1 when each one's name fits its chip in w
++    char lb[200], v[512]; int n = 0, mx = 0;
++    for (; choice(o, n, lb, sizeof lb, v, sizeof v) == 0; n++) { int t = text_w(S(17), lb); if (t > mx) mx = t; }
++    return n >= 2 && n <= 6 && n * (mx + S(12)) + (n - 1) * S(5) <= w;
 +}
 +static int ini_choices(const mopt *o) { return o->kind == K_INI && o->choices && o->choices != ONOFF && o->choices[0]; }
 +static int expanded(const mopt *o, int w) { return (o->kind == K_ENV || ini_choices(o)) && env_fit(o, w - S(20)); }
@@ -3528,148 +3516,152 @@ index 00000000..f247300e
 +                  "In this game the cap changes on a restart. When the menu closes, it asks whether to restart now.");
 +    const char *h = g_en ? o->help_en : o->help_pt; return h && *h ? h : NULL;
 +}
++// The focused row's help, broken into at most three lines of width w; a row whose change waits for the next start says so first, in its own colour
++#define HELP_LINES 3
++static int help_lines(const mopt *o, int w, char out[HELP_LINES][300], int *restart) {
++    const char *h = help_of(o); if (!h || o->kind == K_CHEAT) return 0;
++    *restart = (o->kind == K_ENV || o->kind == K_INI) && !row_live(o);
++    char t[700]; snprintf(t, sizeof t, "%s%s", *restart ? TR("Vale ao reiniciar. ", "Applies on a restart. ") : "", h);
++    int n = 0; out[0][0] = 0;
++    for (char *sv = NULL, *wd = strtok_r(t, " ", &sv); wd; wd = strtok_r(NULL, " ", &sv)) {
++        char ln[300]; snprintf(ln, sizeof ln, "%s%s%s", out[n], out[n][0] ? " " : "", wd);
++        if (out[n][0] && text_w(S(17), ln) > w) { if (n == HELP_LINES - 1) { strncat(out[n], "…", sizeof out[n] - strlen(out[n]) - 1); break; } n++; snprintf(out[n], sizeof out[n], "%s", wd); }
++        else snprintf(out[n], sizeof out[n], "%s", ln);
++    }
++    return n + 1;
++}
 +static int row_h(const mopt *o, int w, int focused) {
-+    if (o->kind == K_HEAD) return FS(S(24));
-+    if (o->kind == K_TILES) return FS(S(64));
-+    if (o->kind == K_PERF) return FS(S(72));
-+    int h = FS(S(38));
-+    if (focused && expanded(o, w)) h += FS(S(30)) + S(6);
-+    if (focused && help_of(o) && o->kind != K_CHEAT) h += FS(S(18));
++    if (o->kind == K_HEAD) return S(34);
++    if (o->kind == K_TILES) return S(84);
++    if (o->kind == K_PERF) return S(92);
++    int h = S(50);
++    if (focused && expanded(o, w)) h += S(44);
++    if (focused) { char ln[HELP_LINES][300]; int rs, n = help_lines(o, w - S(32), ln, &rs); if (n) h += n * S(22) + S(6); }
 +    return h;
 +}
-+static void live_dot(int x, int cy, int live) {   // filled green: at once; a tan ring: at the next start
-+    if (live) circle(x, cy, S(3) > 2 ? S(3) : 2, C_GREEN); else ring(x, cy, S(4) > 3 ? S(4) : 3, S(2) > 1 ? S(2) : 1, C_TAN, C_ROW);
++static void draw_help(const mopt *o, int x, int y, int w) {   // y: the first line's top
++    char ln[HELP_LINES][300]; int rs = 0, n = help_lines(o, w, ln, &rs);
++    for (int i = 0; i < n; i++) {
++        int bl = y + S(16) + i * S(22), dx = 0; const char *p = ln[i], *pre = TR("Vale ao reiniciar.", "Applies on a restart.");
++        if (!i && rs && !strncmp(p, pre, strlen(pre))) { dx = text(x, bl, S(17), pre, C_WARN, 0); p += strlen(pre); }
++        text(x + dx, bl, S(17), p, C_QUIET, 0);
++    }
 +}
 +static void draw_row(const mopt *o, int x, int y, int w, int h, int focused) {
-+    if (o->kind == K_HEAD) { text(x + S(4), y + h - S(7), S(11), g_en ? o->en : o->pt, C_TAN, w); return; }
++    if (o->kind == K_HEAD) { text(x + S(4), y + h - S(8), S(17), g_en ? o->en : o->pt, C_QUIET, w); return; }
 +    if (o->kind == K_TILES) {
 +        static const char *pt[4] = {"Continuar", "Captura", "Reiniciar", "Sair"}, *en[4] = {"Resume", "Screenshot", "Restart", "Quit"};
-+        int gap = S(6), tw = (w - 3 * gap) / 4;
++        int gap = S(8), tw = (w - 3 * gap) / 4;
 +        for (int k = 0; k < 4; k++) {
 +            int tx = x + k * (tw + gap), on = focused && k == g_tile;
 +            mh_add(tx, y, tw, h, MH_TILE, g_draw_idx, k);
-+            col_t bg = on ? C_YELLOW : C_ROW, fg = on ? C_ON_YELLOW : k == 3 ? C_BAD : C_TEXT;
++            col_t bg = on ? C_ACC : C_ROW, fg = on ? C_ON_ACC : k == 3 ? C_BAD : C_TEXT;
 +            rrect(tx, y, tw, h, S(12), bg);
-+            tile_icon(k, tx + tw / 2, y + h * 40 / 100, S(10), fg, bg);
-+            const char *l = g_en ? en[k] : pt[k]; int lw = text_w(S(11), l);
-+            text(tx + (tw - lw) / 2, y + h - S(10), S(11), l, fg, tw - S(6));
++            tile_icon(k, tx + tw / 2, y + S(32), S(14), fg, bg);
++            const char *l = g_en ? en[k] : pt[k]; int lw = text_w(S(17), l); if (lw > tw - S(8)) lw = tw - S(8);
++            text(tx + (tw - lw) / 2, y + h - S(12), S(17), l, fg, tw - S(8));
 +        }
-+        if (focused && g_tile == 1 && g_shot_msg[0]) { (void)0; }
 +        return;
 +    }
 +    if (o->kind == K_PERF) {
 +        rrect(x, y, w, h, S(12), C_CARD);
 +        char a[32], b[96]; snprintf(a, sizeof a, "%.0f", g_fps[0]);
-+        int ax = x + S(12), aw = text(ax, y + S(30), S(24), a, C_TEXT, 0);
-+        text(ax + aw + S(6), y + S(30), S(12), "fps", C_QUIET, 0);
++        int ax = x + S(16), aw = text(ax, y + S(36), S(32), a, C_TEXT, 0);
++        text(ax + aw + S(6), y + S(36), S(16), "fps", C_QUIET, 0);
 +        if (g_fps[5] >= 0) snprintf(b, sizeof b, "%.1f ms  ·  GPU %.1f ms", g_fps[2], g_fps[5]); else snprintf(b, sizeof b, "%.1f ms", g_fps[2]);
-+        text_right(x + w - S(12), y + S(26), S(11), b, C_QUIET);
-+        int bx = x + S(12), bw = w - S(24), by = y + S(40), bh = h - S(40) - S(10), n = g_hn ? g_hn : 1;
++        if (!g_en) for (char *c = b; *c; c++) if (*c == '.') *c = ',';
++        text_right(x + w - S(16), y + S(34), S(17), b, C_QUIET);
++        int bx = x + S(16), bw = w - S(32), by = y + S(50), bh = h - S(50) - S(12), n = g_hn ? g_hn : 1;
 +        float mx = 30; for (int i = 0; i < g_hn; i++) if (g_hist[i] > mx) mx = g_hist[i];
 +        float med = 0; for (int i = 0; i < g_hn; i++) med += g_hist[i]; med = g_hn ? med / g_hn : 0;
-+        int cw = bw / NHIST; if (cw < 2) cw = 2;
-+        for (int i = 0; i < g_hn; i++) {
-+            int hh = (int)(bh * g_hist[i] / mx); if (hh < 1) hh = 1;
-+            col_t c = i == g_hn - 1 ? C_YELLOW : g_hist[i] < med * 0.85f ? C_BAD : C_BAR;
-+            rect(bx + (NHIST - n + i) * cw, by + bh - hh, cw - (cw > 3 ? S(2) > 0 ? S(2) : 1 : 0), hh, c);
++        for (int i = 0; i < g_hn; i++) {   // each bar's edges from the card's width, so the newest ends at its right edge
++            int k = NHIST - n + i, x0 = bx + bw * k / NHIST, x1 = bx + bw * (k + 1) / NHIST - (S(2) > 0 ? S(2) : 1), hh = (int)(bh * g_hist[i] / mx); if (hh < 1) hh = 1;
++            rect(x0, by + bh - hh, x1 > x0 ? x1 - x0 : 1, hh, i == g_hn - 1 ? C_ACC_HI : g_hist[i] < med * 0.85f ? C_BAD : C_BAR);
 +        }
 +        return;
 +    }
-+    int r = S(10);
-+    if (focused) { rrect(x, y, w, h, r, C_YELLOW); rrect(x + S(2), y + S(2), w - S(4), h - S(4), r - S(2), C_ROW); }
++    int r = S(10), b = S(2) > 1 ? S(2) : 2;
++    if (focused) { rrect(x, y, w, h, r, C_ACC_HI); rrect(x + b, y + b, w - 2 * b, h - 2 * b, r - b, C_ROW); }
 +    else rrect(x, y, w, h, r, C_ROW);
-+    int lh = FS(S(38)), cy = y + lh / 2, base = cy + FS(S(5)), lx = x + S(14), xr = x + w - S(14);
-+    col_t lc = o->kind == K_INFO ? C_QUIET : C_TEXT;
++    int lh = S(50), cy = y + lh / 2, base = cy + S(7), lx = x + S(16), xr = x + w - S(16), chips = focused && expanded(o, w);
 +    const char *label = g_en ? o->en : o->pt;
-+    int helpy = y + lh + FS(S(12));
-+    if ((o->kind == K_ENV || ini_choices(o)) && focused && expanded(o, w)) {   // the label, its timing, the choices as chips, the help
-+        text(lx, base, S(14), label, lc, w / 2);
-+        const char *tm = row_live(o) ? TR("na hora", "now") : TR("reinício", "next start");
-+        int tw = text_w(S(11), tm); text(xr - tw, base, S(11), tm, row_live(o) ? C_GREEN : C_TAN, 0); live_dot(xr - tw - S(9), cy, row_live(o));
++    if (focused) draw_help(o, lx, y + lh + (chips ? S(44) : 0) - S(2), w - S(32));
++    if (o->kind == K_INFO) { text(lx, base, S(21), label, C_QUIET, w - S(32)); return; }
++    int lw = text(lx, base, S(21), label, C_TEXT, chips ? w - S(32) : w * 58 / 100);
++    if (chips) {   // the label, the choices as chips, the help
 +        char lb[200], v[512]; int n = 0; while (choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
-+        int ci = choice_index(o), cx = x + S(10), cwid = (w - S(20) - (n - 1) * S(4)) / n, chy = y + lh, chh = FS(S(26));
++        int ci = choice_index(o), cx = x + S(12), cw = w - S(24), chy = y + lh - S(2), chh = S(36);
 +        for (int i = 0; i < n; i++) {
 +            choice(o, i, lb, sizeof lb, v, sizeof v);
-+            int on = i == (ci < 0 ? 0 : ci), bx = cx + i * (cwid + S(4));
-+            mh_add(bx, chy - S(3), cwid, chh + S(6), MH_CHIP, g_draw_idx, i);
-+            rrect(bx, chy, cwid, chh, S(7), on ? C_YELLOW : C_CHIP);
-+            int lw = text_w(S(11), lb); text(bx + (cwid - lw) / 2, chy + chh / 2 + FS(S(4)), S(11), lb, on ? C_ON_YELLOW : C_TEXT, cwid - S(6));
++            int on = i == (ci < 0 ? 0 : ci), bx = cx + (cw + S(5)) * i / n, wid = cx + (cw + S(5)) * (i + 1) / n - S(5) - bx;
++            mh_add(bx, chy - S(3), wid, chh + S(6), MH_CHIP, g_draw_idx, i);
++            rrect(bx, chy, wid, chh, S(8), on ? C_ACC : C_CHIP);
++            text(bx + (wid - text_w(S(17), lb)) / 2, chy + chh / 2 + S(6), S(17), lb, on ? C_ON_ACC : C_TEXT, 0);
 +        }
-+        helpy = chy + chh + S(6) + FS(S(12));
-+        const char *hp = help_of(o); if (hp) text(lx, helpy, S(11), hp, C_QUIET, w - S(28));
 +        return;
 +    }
-+    if (focused && help_of(o) && o->kind != K_CHEAT) text(lx, helpy, S(11), help_of(o), C_QUIET, w - S(28));
-+    int lw = text_w(S(14), label); if (lw > w / 2) lw = w / 2;
-+    text(lx, base, S(14), label, lc, o->kind == K_INFO ? w - S(28) : w / 2 + S(30));
 +    if (o->kind == K_CHEAT) {
 +        int k = dm_cheat_kind_at(o->id);
-+        if (k == 2) { const char *why = dm_cheat_why_at(o->id); text_right(xr, base - S(1), S(11), why && *why ? why : TR("desligado", "off"), C_BAD); return; }
++        if (k == 2) { const char *why = dm_cheat_why_at(o->id); text_right(xr, base, S(17), why && *why ? why : TR("desligado", "off"), C_BAD); return; }
 +        toggle(xr, cy, dm_cheat_on_at(o->id));
 +        return;
 +    }
 +    if (o->kind == K_ACT) {
-+        chevron(xr - S(4), cy, S(5), 1, focused ? C_TEXT : C_QUIET);
++        chevron(xr - S(5), cy, S(6), 1, focused ? C_TEXT : C_QUIET);
 +        if (o->id == A_PADMAP) {   // the map in use: by position / by label / custom, and whose
 +            int m[16]; const char *e = kv_get(g_env, g_nenv, "DM_PAD_MAP"); char gl[600] = ""; if (!e) { pm_global(gl, sizeof gl); e = gl; }
 +            pm_parse(e, m); int k = pm_kind_m(m);
 +            char v[120]; snprintf(v, sizeof v, "%s%s", pm_kind_label(k), kv_get(g_env, g_nenv, "DM_PAD_MAP") ? TR(" · este jogo", " · this game") : "");
-+            text_right(xr - S(16), base - S(1), S(12), v, C_QUIET);
++            text_right(xr - S(22), base, S(19), v, C_QUIET);
 +        }
 +        return;
 +    }
-+    if (o->kind == K_INFO) return;
-+    if (o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale") || !strcmp(o->key, "font_scale"))) {   // a slider: the volume (0..100), the sizes (80..160)
-+        int ms = strcmp(o->key, "volume") != 0, val = !strcmp(o->key, "menu_scale") ? g_set.menu_scale : !strcmp(o->key, "font_scale") ? g_set.font_scale : g_set.volume, lo = ms ? 80 : 0, hi = ms ? 160 : 100;
++    if (o->kind == K_INI && is_slider(o)) {   // the volume (0..100), the menu's size (80..130)
++        int ms = strcmp(o->key, "volume") != 0, val = ms ? g_set.menu_scale : g_set.volume, lo = ms ? 80 : 0, hi = ms ? 130 : 100;
 +        char v[16]; if (!ms && !val) snprintf(v, sizeof v, "%s", TR("mudo", "muted")); else snprintf(v, sizeof v, "%d%%", val);
-+        int vw = S(44), bw = w - S(28) - (lw + S(16)) - vw - S(10); if (bw > S(170)) bw = S(170); if (bw < S(40)) bw = S(40);
-+        int bx = xr - vw - S(10) - bw, fx = bx + bw * (val - lo) / (hi - lo);
-+        text_right(xr, base, S(13), v, C_TEXT);
-+        rrect(bx, cy - S(2), bw, S(4), S(2), C_CHIP);
-+        rrect(bx, cy - S(2), fx - bx, S(4), S(2), C_YELLOW);
-+        circle(fx, cy, S(7), focused ? C_YELLOW : C_TEXT);
++        int vw = S(58), bw = w - S(32) - (lw + S(20)) - vw - S(12); if (bw > S(240)) bw = S(240); if (bw < S(40)) bw = S(40);
++        int bx = xr - vw - S(12) - bw, fx = bx + bw * (val - lo) / (hi - lo);
++        text_right(xr, base, S(19), v, C_TEXT);
++        rrect(bx, cy - S(3), bw, S(6), S(3), C_CHIP);
++        rrect(bx, cy - S(3), fx - bx, S(6), S(3), C_ACC_HI);
++        circle(fx, cy, S(9), focused ? C_ACC_HI : C_TEXT);
 +        return;
 +    }
-+    if (o->kind == K_INI && !ini_choices(o)) { char v[16]; value_of(o, v, sizeof v); toggle(xr, cy, atoi(v) != 0); live_dot(xr - S(44) - S(10), cy, 1); return; }
-+    // a choice: its label (grey when the default), the timing's mark, the arrows when focused (choices that do not fit as chips)
++    if (o->kind == K_INI && !ini_choices(o)) { char v[16]; value_of(o, v, sizeof v); toggle(xr, cy, atoi(v) != 0); return; }
++    // a choice: its name (grey when it is the default, amber while the change waits for a restart), the arrows when focused (choices that do not fit as chips)
 +    char lb[200] = "", v[512]; int ci = choice_index(o);
 +    if (ci < 0) value_of(o, lb, sizeof lb); else choice(o, ci, lb, sizeof lb, v, sizeof v);
-+    int maxv = w / 2 - S(40), vw = text_w(S(13), lb); if (vw > maxv) vw = maxv;
-+    int vx = xr - (focused ? S(16) : 0) - vw;
-+    text(vx, base - S(1), S(13), lb, ci > 0 ? C_TEXT : C_QUIET, maxv);
-+    live_dot(vx - (focused ? S(26) : S(10)), cy, row_live(o));
-+    if (focused) { chevron(vx - S(12), cy, S(4), -1, C_TEXT); chevron(xr - S(3), cy, S(4), 1, C_TEXT); }
++    int maxv = w - S(32) - lw - S(20) - (focused ? S(44) : 0), vw = text_w(S(19), lb); if (vw > maxv) vw = maxv;
++    int vx = xr - (focused ? S(20) : 0) - vw;
++    text(vx, base, S(19), lb, pending(o) ? C_WARN : ci > 0 || (focused && ci) ? C_TEXT : C_QUIET, maxv);
++    if (focused) { chevron(vx - S(16), cy, S(6), -1, C_TEXT); chevron(xr - S(4), cy, S(6), 1, C_TEXT); }
 +}
 +static int count_pending(void) { int n = 0; for (int t = 0; t < T_N; t++) for (int i = 0; TABS[t][i].kind >= 0; i++) if (pending(&TABS[t][i])) n++; return n; }
 +static void draw_menu(void) {
 +    canvas_fit();
 +    if (!g_cv) return;
 +    rect(0, 0, g_cw, g_ch, C_SCRIM);
-+    int pw = S(470); if (pw > g_cw * 70 / 100) pw = g_cw * 70 / 100;
-+    int px = g_cw - pw, pad = S(16);
++    int pw = S(600); if (pw > g_cw * 80 / 100) pw = g_cw * 80 / 100;
++    int px = g_cw - pw, pad = S(20);
 +    g_nmh = 0; mh_add(0, 0, px, g_ch, MH_CLOSE, 0, 0); mh_add(px, 0, pw, g_ch, MH_NONE, 0, 0);
 +    rect(px, 0, pw, g_ch, C_SHEET);
 +    rect(px, 0, S(1) > 0 ? S(1) : 1, g_ch, C_HAIR);
 +    if (g_pm) { g_nmh = 0; pm_draw(px, pw, pad); if (g_dlg) draw_dialog(); return; }   // the button mapping screen takes the panel
-+    // header: the game and the frame rate
-+    { char f[32]; snprintf(f, sizeof f, "%.0f fps", g_fps[0]); int fw = text_w(S(12), f);
-+      text(px + pad, S(14) + FS(S(18)), S(17), DM_GAME_NAME, C_TEXT, pw - 2 * pad - fw - S(12));
-+      text(px + pw - pad - fw, S(14) + FS(S(18)), S(12), f, C_QUIET, 0); }
-+    // the tabs: an icon over each name, across the width
-+    int ty = S(14) + FS(S(30)), th = FS(S(50)), gapx = S(4), tw = (pw - 2 * pad - gapx * (T_N - 1)) / T_N;
++    // the subjects: an icon each across the width; under them the open one's icon and name, large, and the frame rate
++    int ty = S(16), th = S(46), gapx = S(8), tw = (pw - 2 * pad - gapx * (T_N - 1)) / T_N;
 +    for (int i = 0; i < T_N; i++) {
 +        int x = px + pad + i * (tw + gapx), on = i == g_tab;
 +        mh_add(x, ty, tw, th, MH_TAB, i, 0);
-+        col_t bg = on ? C_YELLOW : C_ROW, fg = on ? C_ON_YELLOW : C_QUIET;
-+        rrect(x, ty, tw, th, S(10), bg);
-+        tab_icon(i, x + tw / 2, ty + th * 38 / 100, S(8), fg, bg);
-+        const char *nm = tab_name(i); int fs = S(11); while (text_w(fs, nm) > tw - S(6) && fs > S(8)) fs--;
-+        text(x + (tw - text_w(fs, nm)) / 2, ty + th - S(9), fs, nm, fg, tw - S(4));
++        rrect(x, ty, tw, th, S(10), on ? C_ACC : C_ROW);
++        tab_icon(i, x + tw / 2, ty + th / 2, S(12), on ? C_ON_ACC : C_QUIET, on ? C_ACC : C_ROW);
 +    }
++    { int cy = ty + th + S(35); col_t bg = C_SHEET; bg.a = 255; tab_icon(g_tab, px + pad + S(22), cy, S(17), C_ACC_HI, bg);
++      text(px + pad + S(56), cy + S(13), S(38), tab_name(g_tab), C_TEXT, 0);
++      char f[32]; snprintf(f, sizeof f, "%.0f fps", g_fps[0]); if (g_tab != T_QUICK) text_right(px + pw - pad, cy + S(8), S(20), f, C_QUIET); }
 +    // the rows, scrolled so the focused one shows; hidden ones (show() false) are skipped
-+    const mopt *rows = TABS[g_tab]; int n = tab_len(g_tab), w = pw - 2 * pad, gap = S(5);
++    const mopt *rows = TABS[g_tab]; int n = tab_len(g_tab), w = pw - 2 * pad, gap = S(6);
 +    int npend = count_pending();
-+    int top_y = ty + th + S(10), bottom = g_ch - S(34) - (npend ? FS(S(34)) + S(6) : 0);
++    int top_y = ty + th + S(70), bottom = g_ch - S(46) - (npend ? S(42) + S(6) : 0), more = 0;
 +    if (g_row < g_top) g_top = g_row;
 +    for (;;) {   // move the window down until the focused row fits
 +        int y = top_y; for (int i = g_top; i <= g_row && i < n; i++) if (visible(&rows[i])) y += row_h(&rows[i], w, i == g_row) + gap;
@@ -3686,34 +3678,40 @@ index 00000000..f247300e
 +    for (int i = g_top; i < n; i++) {
 +        if (!visible(&rows[i])) continue;
 +        int h = row_h(&rows[i], w, i == g_row);
-+        if (y + h > bottom) break;
++        if (y + h > bottom) { more = 1; break; }
 +        if (focusable(&rows[i])) mh_add(px + pad, y, w, h, MH_ROW, i, 0);
 +        g_draw_idx = i;
 +        draw_row(&rows[i], px + pad, y, w, h, i == g_row);
 +        y += h + gap;
 +    }
-+    if (npend) {   // the next-start changes so far
-+        int bh = FS(S(34)), by = g_ch - S(34) - bh;
-+        rrect(px + pad, by, w, bh, S(10), (col_t){58, 50, 34, 255});
-+        char t[160]; snprintf(t, sizeof t, npend > 1 ? TR("%d mudanças valem no próximo início", "%d changes apply at the next start") : TR("%d mudança vale no próximo início", "%d change applies at the next start"), npend);
-+        text(px + pad + S(12), by + bh / 2 + FS(S(4)), S(12), t, C_YELLOW, w - S(140));
-+        text_right(px + pad + w - S(12), by + bh / 2 + FS(S(4)), S(11), TR("Rápido › Reiniciar", "Quick › Restart"), C_TAN);
++    if (g_top > 0 || more) {   // rows above or below: a thin bar at the panel's edge
++        int nv = 0, at = 0; for (int i = 0; i < n; i++) if (focusable(&rows[i])) { if (i < g_row) at++; nv++; }
++        int bh = (bottom - top_y) * 2 / 5, sx = px + pw - S(10), sy = top_y + (nv > 1 ? (bottom - top_y - bh) * at / (nv - 1) : 0);
++        rrect(sx, top_y, S(4), bottom - top_y, S(2), C_ROW); rrect(sx, sy, S(4), bh, S(2), C_BAR);
 +    }
-+    int by = g_ch - S(18), bx = px + pad;
++    if (npend) {   // the changes that wait for a restart, and where it is
++        int bh = S(42), by = g_ch - S(46) - bh;
++        rrect(px + pad, by, w, bh, S(10), (col_t){58, 50, 34, 255});
++        char t[160]; snprintf(t, sizeof t, npend > 1 ? TR("%d mudanças valem ao reiniciar", "%d changes apply on a restart") : TR("%d mudança vale ao reiniciar", "%d change applies on a restart"), npend);
++        const char *go = TR("Início › Reiniciar", "Home › Restart");
++        text(px + pad + S(16), by + bh / 2 + S(6), S(17), t, C_WARN, w - S(32) - text_w(S(17), go) - S(12));
++        text_right(px + pad + w - S(16), by + bh / 2 + S(6), S(17), go, C_QUIET);
++    }
++    int by = g_ch - S(23), bx = px + pad;
 +    const mopt *o = &rows[g_row];
-+    const char *hint[] = {"A", o->kind == K_ACT || o->kind == K_TILES ? TR("Escolher", "Select") : TR("Mudar", "Change"), "B", TR("Voltar ao jogo", "Back to the game"), "L", "", "R", TR("Abas", "Tabs"), NULL};
++    const char *hint[] = {"A", o->kind == K_ACT || o->kind == K_TILES ? TR("Escolher", "Select") : TR("Mudar", "Change"), "B", TR("Voltar ao jogo", "Back to the game"), "L", "", "R", TR("Assunto", "Subject"), NULL};
 +    for (int i = 0; hint[i]; i += 2) {
 +        int x0 = bx;
-+        bx += glyph(bx, by, hint[i]) + S(5);
-+        if (hint[i + 1][0]) bx += text(bx, by + S(4), S(11), hint[i + 1], C_QUIET, 0) + S(14);
-+        if (!strcmp(hint[i], "B")) mh_add(x0 - S(6), by - S(16), bx - x0, S(30), MH_CLOSE, 0, 0);   // Back to the game
++        bx += glyph(bx, by, hint[i]) + S(6);
++        if (hint[i + 1][0]) bx += text(bx, by + S(6), S(17), hint[i + 1], C_QUIET, 0) + S(18);
++        if (!strcmp(hint[i], "B")) mh_add(x0 - S(6), by - S(20), bx - x0, S(40), MH_CLOSE, 0, 0);   // Back to the game
 +    }
 +    if (g_dlg) draw_dialog();
 +}
 +// a question over the menu or the game: restart for the next-start options, or quit
 +static void draw_dialog(void) {
 +    if (!g_dlg) return;
-+    int w = S(560), h = S(196); if (w > g_cw - S(40)) w = g_cw - S(40);
++    int w = S(620), h = S(226); if (w > g_cw - S(40)) w = g_cw - S(40);
 +    int x = (g_cw - w) / 2, y = (g_ch - h) / 2;
 +    g_nmh = 0; mh_add(0, 0, g_cw, g_ch, MH_DLG, -1, 0); mh_add(x, y, w, h, MH_NONE, 0, 0);
 +    rect(0, 0, g_cw, g_ch, (col_t){0, 0, 0, 110});
@@ -3722,16 +3720,16 @@ index 00000000..f247300e
 +    const char *title = g_dlg == DLG_QUIT ? TR("Sair do jogo?", "Quit the game?") : TR("Reiniciar o jogo?", "Restart the game?");
 +    const char *body = g_dlg == DLG_QUIT ? TR("O progresso não salvo se perde.", "Unsaved progress is lost.")
 +                                         : TR("Algumas mudanças valem só no próximo início.", "Some changes apply only at the next start.");
-+    text(x + S(28), y + S(48), S(20), title, C_TEXT, w - S(56));
-+    text(x + S(28), y + S(80), S(14), body, C_QUIET, w - S(56));
++    text(x + S(28), y + S(56), S(28), title, C_TEXT, w - S(56));
++    text(x + S(28), y + S(94), S(18), body, C_QUIET, w - S(56));
 +    const char *lab[2] = {g_dlg == DLG_QUIT ? TR("Sair", "Quit") : TR("Reiniciar agora", "Restart now"), g_dlg == DLG_QUIT ? TR("Cancelar", "Cancel") : TR("Depois", "Later")};
-+    int bw = (w - S(56) - S(12)) / 2, bh = S(42), byy = y + h - S(26) - bh;
++    int bw = (w - S(56) - S(12)) / 2, bh = S(52), byy = y + h - S(26) - bh;
 +    for (int i = 0; i < 2; i++) {
 +        int bx = x + S(28) + i * (bw + S(12)), sel = i == g_dlg_sel;
 +        mh_add(bx, byy, bw, bh, MH_DLG, i, 0);
-+        rrect(bx, byy, bw, bh, bh / 2, sel ? C_YELLOW : C_CHIP);
-+        int tw = text_w(S(15), lab[i]);
-+        text(bx + (bw - tw) / 2, byy + bh / 2 + S(5), S(15), lab[i], sel ? C_ON_YELLOW : (i == 0 && g_dlg == DLG_QUIT ? C_BAD : C_TEXT), 0);
++        rrect(bx, byy, bw, bh, S(12), sel ? C_ACC : C_CHIP);
++        int tw = text_w(S(19), lab[i]);
++        text(bx + (bw - tw) / 2, byy + bh / 2 + S(7), S(19), lab[i], sel ? C_ON_ACC : (i == 0 && g_dlg == DLG_QUIT ? C_BAD : C_TEXT), 0);
 +    }
 +}
 +static void draw_dialog_scene(void) {   // the question over the game alone (the menu is closed)
@@ -3753,7 +3751,7 @@ index 00000000..f247300e
 +// The frame rate counter (slot 1 of the present's overlay, in the corner chosen): 1 the fps alone; 2 the fps, the frame time and the bars of the last seconds;
 +// 3 those, the GPU time, the cap and the lowest of the last seconds. The number is green on pace, yellow a little under, orange well under; the pace is 30 or 60,
 +// whichever the last seconds are nearer (a game at its own 30 is on pace)
-+static col_t hud_col(float fps, float pace) { return fps >= pace * 0.95f ? C_GREEN : fps >= pace * 0.75f ? C_YELLOW : C_BAD; }
++static col_t hud_col(float fps, float pace) { return fps >= pace * 0.95f ? C_GREEN : fps >= pace * 0.75f ? C_WARN : C_BAD; }
 +static void draw_hud(void) {
 +    int mode = g_set.hud; if (mode < 1 || mode > 3) return;
 +    float mx = 0, lo = 1e9f; for (int i = 0; i < g_hn; i++) { if (g_hist[i] > mx) mx = g_hist[i]; if (g_hist[i] < lo) lo = g_hist[i]; }
@@ -3832,14 +3830,14 @@ index 00000000..f247300e
 +    cover_load();
 +    int cs = S(240), cx = (g_cw - cs) / 2, cy = g_ch * 18 / 100;
 +    int ri = S(24), ro = ri + S(6);
-+    rrect(cx - S(6), cy - S(6), cs + S(12), cs + S(12), ro, C_YELLOW);   // the ring around the cover (Classic's rounded square)
++    rrect(cx - S(6), cy - S(6), cs + S(12), cs + S(12), ro, C_ACC_HI);   // the ring around the cover (Classic's rounded square)
 +    if (g_cover) {
 +        blit_scaled(g_cover, g_cover_w, g_cover_h, cx, cy, cs, cs);
 +        col_t bg = {21, 22, 24, 255};   // its corners: the ring between the two curves, the screen past the outer one
 +        for (int i = 0; i < ri; i++) for (int k = 0; k < ri; k++) {
 +            double dx = ri - k - 0.5, dy = ri - i - 0.5, d = sqrt(dx * dx + dy * dy);
 +            if (d <= ri) continue;
-+            col_t c = d <= ro ? C_YELLOW : bg;
++            col_t c = d <= ro ? C_ACC_HI : bg;
 +            blend(cx + k, cy + i, c); blend(cx + cs - 1 - k, cy + i, c); blend(cx + k, cy + cs - 1 - i, c); blend(cx + cs - 1 - k, cy + cs - 1 - i, c);
 +        }
 +    } else rrect(cx, cy, cs, cs, ri, C_ROW);
@@ -3850,11 +3848,11 @@ index 00000000..f247300e
 +    uint32_t total = p > 0 ? (uint32_t)(p >> 32) : 0, done = p > 0 ? (uint32_t)p : 0;
 +    if (done > total) done = total;
 +    const char *st = atomic_load(&g_prep_skip) ? TR("Terminando o shader em andamento...", "Finishing the shader in hand...") : TR("Preparando shaders", "Preparing shaders");
-+    y += S(48); text((g_cw - text_w(S(17), st)) / 2, y, S(17), st, C_TAN, 0);
++    y += S(48); text((g_cw - text_w(S(17), st)) / 2, y, S(17), st, C_QUIET, 0);
 +    int bw = S(560), bh = S(10), bx = (g_cw - bw) / 2, by = y + S(28);
 +    rrect(bx, by, bw, bh, bh / 2, C_CHIP);
-+    if (total) rrect(bx, by, (int)((uint64_t)bw * done / total), bh, bh / 2, C_YELLOW);
-+    else { int seg = bw / 5, off = (int)((now_ms() / 4) % (uint64_t)(bw + seg)) - seg; int a = off < 0 ? 0 : off, b = off + seg > bw ? bw : off + seg; if (b > a) rrect(bx + a, by, b - a, bh, bh / 2, C_YELLOW); }
++    if (total) rrect(bx, by, (int)((uint64_t)bw * done / total), bh, bh / 2, C_ACC_HI);
++    else { int seg = bw / 5, off = (int)((now_ms() / 4) % (uint64_t)(bw + seg)) - seg; int a = off < 0 ? 0 : off, b = off + seg > bw ? bw : off + seg; if (b > a) rrect(bx + a, by, b - a, bh, bh / 2, C_ACC_HI); }
 +    // the count and the time left, from the rate since the counting started (the first second's figures are not used)
 +    char line[160] = "";
 +    if (total) {
@@ -3878,7 +3876,7 @@ index 00000000..f247300e
 +        int ww = text_w(S(13), warn) + S(56); if (ww > g_cw - S(60)) ww = g_cw - S(60);
 +        int wx = (g_cw - ww) / 2, wy = by + S(104);
 +        rrect(wx, wy, ww, S(36), S(18), (col_t){63, 48, 20, 255});
-+        circle(wx + S(20), wy + S(18), S(9), C_YELLOW); text(wx + S(17), wy + S(23), S(12), "!", C_ON_YELLOW, 0);
++        circle(wx + S(20), wy + S(18), S(9), C_WARN); text(wx + S(17), wy + S(23), S(12), "!", (col_t){42, 29, 12, 255}, 0);
 +        text(wx + S(38), wy + S(23), S(13), warn, C_TEXT, ww - S(48));
 +    }
 +    if (!atomic_load(&g_prep_skip)) {   // B: Play anyway
@@ -3977,7 +3975,7 @@ index 00000000..f247300e
 +    if (tw > room) sx -= tw - room;   // the end of a long text stays in view
 +    text(sx < fx + S(18) ? sx : fx + S(18), fy + fh / 2 + size / 3, size, s, C_TEXT, 0);
 +    int cx = (sx < fx + S(18) ? sx : fx + S(18)) + tw + S(2);
-+    if ((now_ms() / 500) & 1) rect(cx, fy + S(12), S(2), fh - S(24), C_YELLOW);   // the cursor
++    if ((now_ms() / 500) & 1) rect(cx, fy + S(12), S(2), fh - S(24), C_ACC_HI);   // the cursor
 +    char cnt[48]; snprintf(cnt, sizeof cnt, "%d / %d", g_txt.n, g_txt.max);
 +    text_right(fx + fw, fy + fh + S(24), S(13), cnt, g_txt.n < g_txt.min ? C_BAD : C_QUIET);
 +    int by = y + h - S(46);
@@ -4141,7 +4139,7 @@ index 00000000..f247300e
 +            case MH_ROW: {
 +                const mopt *o = &TABS[g_tab][h->a]; int was = g_row == h->a;
 +                g_row = h->a;
-+                int slider = o->kind == K_INI && (!strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale") || !strcmp(o->key, "font_scale"));
++                int slider = o->kind == K_INI && is_slider(o);
 +                if (o->kind == K_ACT || o->kind == K_CHEAT || (o->kind == K_INI && !ini_choices(o) && !slider)) { activate(o); return 0; }   // a switch or an action: at once
 +                if (!was || o->kind == K_INFO || o->kind == K_TILES || o->kind == K_PERF) return 0;   // the first tap focuses (its choices show)
 +                int w = h->w;
@@ -4162,7 +4160,7 @@ index 00000000..f247300e
 +    else if (ev == 1 && down) {
 +        if (!drag && (abs(x - x0) > S(14) || abs(y - y0) > S(14))) drag = 1;
 +        if (drag && g_open && !g_dlg && !g_pm) {   // a step a row; the finger up: the rows below
-+            int step = FS(S(40)) > 0 ? FS(S(40)) : 40;
++            int step = S(54) > 0 ? S(54) : 54;
 +            while (y - ay <= -step) { move_row(1); ay -= step; redraw = 1; }
 +            while (y - ay >= step) { move_row(-1); ay += step; redraw = 1; }
 +        }
@@ -4299,11 +4297,9 @@ index 00000000..f247300e
 +        arr_[*np_] = (mopt){kind_, key_ ? st_[0] : NULL, st_[1], en_ ? en_ : st_[1], ch_ ? st_[2] : NULL, st_[3], hen_ ? hen_ : st_[3], live_, id_, NULL}; (*np_)++; } } while (0)
 +    int nd = 0;
 +    for (int i = 0; TAB_DISPLAY_BASE[i].kind >= 0 && nd < NGR; i++) g_disp_rows[nd++] = TAB_DISPLAY_BASE[i];
-+    ROW(0, K_HEAD, NULL, "Idioma", "Language", NULL, NULL, NULL, 0, 0);
 +    ROW(0, K_ENV, "DM_LANG", "Idioma do jogo", "Game language", lang_choices(),
-+        "Só os idiomas que este jogo tem. Padrão: o idioma geral (builder › Configurações › Aplicativo) e, se o jogo não tiver, a alternativa de lá. Vale ao reabrir.",
-+        "Only the languages this game has. Default: the general language (builder › Settings › App) and, when the game lacks it, the alternative there. Applies on the next start.", 0, 0);
-+    if (nop || ngr) ROW(0, K_HEAD, NULL, "Correções deste jogo", "This game's fixes", NULL, NULL, NULL, 0, 0);
++        "Só aparecem os idiomas que o jogo tem.", "Only the languages the game has are listed.", 0, 0);
++    if (nop || ngr) ROW(0, K_HEAD, NULL, "Deste jogo", "This game's own", NULL, NULL, NULL, 0, 0);
 +    for (int g = 0; g < ngr && g_ngrp < 8; g++) {   // a group: one choice among its members
 +        char ch[360] = "Nenhum|None=", key[80]; size_t o = strlen(ch), mo = 0;
 +        snprintf(g_grp[g_ngrp].name, sizeof g_grp[0].name, "%s", gr[g].name); g_grp[g_ngrp].members[0] = 0;
@@ -4316,14 +4312,13 @@ index 00000000..f247300e
 +        ROW(0, K_ENV, key, gr[g].label, NULL, ch, gr[g].desc, NULL, 0, 0);
 +    }
 +    for (int i = 0; i < nop; i++) if (!op[i].group[0]) ROW(0, K_ENV, op[i].env, op[i].label, NULL, "Não|Off=;Sim|On=1", op[i].desc, NULL, op[i].live, 0);
-+    if (!nop && !ngr) ROW(0, K_INFO, NULL, "Sem correções próprias", "No fixes of its own", NULL, "O perfil deste jogo não traz opções próprias.", "This game's profile brings no options of its own.", 1, I_NOGAME);
-+    if (aspect || veg) ROW(1, K_HEAD, NULL, "Do perfil deste jogo", "From this game's profile", NULL, NULL, NULL, 0, 0);
-+    if (aspect) ROW(1, K_ENV, "DM_VK_PICTURE_ASPECT", "Proporção do jogo", "Game's aspect", "Original (16:9)|As shipped (16:9)=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3",
-+                    "O jogo desenha na proporção escolhida (o perfil tem esse ajuste). Numa tela 16:9 as outras ficam com bordas.",
-+                    "The game draws at the chosen shape (its profile has the patch). On a 16:9 screen the others get borders.", 0, 0);
-+    if (veg) ROW(1, K_ENV, "DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", "Padrão|Default=;Não|Off=0;Sim|On=1",
-+                 "Desligar omite parte da vegetação (mais desempenho).", "Off leaves part of the vegetation out (faster).", 0, 0);
++    if (aspect) ROW(1, K_ENV, "DM_VK_PICTURE_ASPECT", "Formato da imagem", "Picture shape", "Original|Original=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3",
++                    "Desenha o jogo em outro formato. Numa tela 16:9, os outros ficam com bordas.",
++                    "Draws the game in another shape. On a 16:9 screen the others get borders.", 0, 0);
++    if (veg) ROW(1, K_ENV, "DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", DEF3,
++                 "Sem ela o jogo fica mais rápido.", "Without it the game runs faster.", 0, 0);
 +#undef ROW
++    for (int i = 0; TAB_MORE_BASE[i].kind >= 0 && n < NGR; i++) g_game_rows[n++] = TAB_MORE_BASE[i];
 +    g_game_rows[n] = (mopt){-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL};
 +    g_disp_rows[nd] = (mopt){-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL};
 +    if (g_ngrp < 8) { snprintf(g_grp[g_ngrp].name, sizeof g_grp[0].name, "up"); snprintf(g_grp[g_ngrp].members, sizeof g_grp[0].members, "DM_VK_PRESENT_NEAREST,DM_VK_FSR,DM_VK_PRESENT_SGSR"); g_ngrp++; }

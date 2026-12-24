@@ -2819,7 +2819,7 @@ static void shot_setup(const char *name) {
     if (!strcmp(name, "fail") && ndet) { scr = SCR_INSTALL; fail_open = 1; snprintf(fail_app, sizeof fail_app, "%s", det[0].app); pretty_name(det[0].name, fail_name, sizeof fail_name);
                                          snprintf(fail_err, sizeof fail_err, "%s", getenv("NXB_ERR") ? getenv("NXB_ERR") : "[RED] main build 0123456789abcdef is none of the profile's builds"); return; }
     if (!strcmp(name, "det")) { int k = getenv("NXB_DET") ? atoi(getenv("NXB_DET")) : 0; if (k < ndet) det_open(k); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); return; }
-    if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_mode = getenv("NXB_GSCAT") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); if (gs_mode) gs_filter(); scr = SCR_GAMESET; return; }
+    if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_pane = getenv("NXB_GSPANE") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); scr = SCR_GAMESET; return; }
     if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
     if (!strcmp(name, "copy") && ngames) { cur_game = 0; dest_for = 1; scr = SCR_DEST; return; }
     if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; if (getenv("NXB_SETUI")) set_ui = atoi(getenv("NXB_SETUI")); if (getenv("NXB_SSEL")) set_sel = atoi(getenv("NXB_SSEL")); return; }
@@ -3488,6 +3488,7 @@ int main(int argc, char **argv) {
         return bld.nup[0] ? 0 : 1;
     }
 
+    if (getenv("NXB_SCREEN")) shot_setup(getenv("NXB_SCREEN"));   // for tests: starts on that screen (the names of --shot), then runs as usual
     int running = 1;
     uint32_t last_build_render = 0, last_focus_check = 0, last_pad_check = 0;
     while (running) {

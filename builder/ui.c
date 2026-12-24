@@ -1802,50 +1802,57 @@ static void kv_save(const char *path, kv_t *kv, int n, int quote, const char *he
 // (peanuts-docs/reference/advanced_settings.tsv, tiers friendly and advanced) as environment switches, then the Linux ones
 typedef struct { const char *key, *pt, *en, *choices, *help_pt, *help_en; int ini; } opt_t;
 // choices: "label_pt|label_en=value;..." ("" value = the default)
+// The names and the subjects are the in-game menu's too (engine/host/plat/menu_linux.c: TAB_DISPLAY_BASE ...): the same option has one name in both.
+// The window's size, fullscreen and mute are not here: the host always opens fullscreen and takes volume 0 for mute
+#define AUTO3 "Automático|Auto=;Não|Off=0;Sim|On=1"
+#define APP3 "Do app|The app's=;Não|Off=0;Sim|On=1"   // unset: the app's setting for every game
 static const opt_t OPTS[] = {
-    {"window", "Janela", "Window", "960x540|960x540=960x540;1280x720|1280x720=1280x720;1600x900|1600x900=1600x900;1920x1080|1920x1080=1920x1080",
-     "O tamanho da janela do jogo (vale no próximo início).", "The game window's size (from the next start).", 1},
-    {"fullscreen", "Tela cheia", "Fullscreen", "Não|Off=0;Sim|On=1", "Tela cheia no Modo Jogo.", "Fullscreen in Game Mode.", 1},
-    {"volume", "Volume", "Volume", "0%|0%=0;10%|10%=10;20%|20%=20;30%|30%=30;40%|40%=40;50%|50%=50;60%|60%=60;70%|70%=70;80%|80%=80;90%|90%=90;100%|100%=100",
-     "O volume do jogo (o menu dentro do jogo muda de 10 em 10%).", "The game's volume (the in-game menu steps by 10%).", 1},
-    {"mute", "Sem som", "Mute", "Não|Off=0;Sim|On=1", "Silencia o jogo.", "Mutes the game.", 1},
-    {"hud", "Contador de FPS", "FPS counter", "Não|Off=0;Sim|On=1", "Mostra FPS e tempo de quadro no canto.", "Shows fps and frame time in the corner.", 1},
-    {"DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", "Padrão|Default=;Do jogo|Game's own=0;60 fps|60 fps=60;30 fps|30 fps=30",
-     "O limite de quadros por segundo (o perfil do jogo decide no padrão).", "The frame rate cap (the game's profile decides by default).", 0},
-    {"DM_VK_STRETCH", "Esticar a imagem", "Stretch picture", "Padrão|Default=;Não|Off=0;Sim|On=1", "Estica a imagem na tela inteira em vez de manter a proporção.", "Stretches the picture over the whole screen instead of keeping its shape.", 0},
-    {"DM_VK_PICTURE_SIZE", "Tamanho da imagem", "Picture size", "Padrão|Default=;100%|100%=100;90%|90%=90;80%|80%=80;70%|70%=70;60%|60%=60;50%|50%=50",
-     "A imagem menor, com bordas pretas.", "A smaller picture, with black borders.", 0},
-    {"DM_RES_SCALE", "Qualidade do upscaling", "Upscaling quality", "100%|100%=;75%|75%=0.75;50%|50%=0.5",
-     "O jogo desenha nessa fração da resolução e o upscaling amplia até a tela: menos ganha desempenho, 100% é a imagem inteira.",
-     "The game draws at that fraction of its resolution and the upscaler scales it up to the screen: lower gains speed, 100% is the whole picture.", 0},
-    {"DM_LANG", "Idioma do jogo", "Game language", "Padrão|Default=;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;English (US)|English (US)=en-US;English (UK)|English (UK)=en-GB;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Français (CA)|French (CA)=fr-CA;Deutsch|German=de;Italiano|Italian=it;Nederlands|Dutch=nl;Russo|Russian=ru;Japonês|Japanese=ja;Coreano|Korean=ko;Chinês simplificado|Chinese (Simplified)=zh-Hans;Chinês tradicional|Chinese (Traditional)=zh-Hant;Polski|Polish=pl;Tailandês|Thai=th",
-     "O idioma deste jogo. Padrão: o de Configurações › Aplicativo. Se o jogo não tiver, vale a alternativa de lá.", "This game's language. Default: Settings › App's. When the game lacks it, the alternative there applies.", 0},
-    {"DM_RUMBLE", "Vibração", "Rumble", "Padrão|Default=;Não|Off=0;Sim|On=1", "A vibração do controle neste jogo (Padrão: a de Configurações › Controles).", "The controller's rumble in this game (Default: Settings › Controls).", 0},
-    {"DM_RUMBLE_GAIN", "Intensidade da vibração", "Rumble strength", "Padrão|Default=;25%|25%=0.25;50%|50%=0.50;75%|75%=0.75;100%|100%=1.00;125%|125%=1.25;150%|150%=1.50;200%|200%=2.00",
-     "A força da vibração neste jogo.", "How strong the rumble is in this game.", 0},
-    {"DM_MOTION", "Movimento (giroscópio)", "Motion (gyro)", "Padrão|Default=;Não|Off=0;Quando houver|When there is one=1", "O giroscópio do controle neste jogo, quando ele tem um.", "The controller's gyro in this game, when it has one.", 0},
-    {"DM_MOTION_INVERT", "Inverter giroscópio", "Invert gyro", "Padrão|Default=;Não|Off=none;Horizontal|Horizontal=h;Vertical|Vertical=v;Os dois|Both=hv",
-     "Inverte o giro para os lados, para cima e para baixo, ou os dois, neste jogo.", "Inverts turning sideways, up and down, or both, in this game.", 0},
-    {"DM_PAD_MAP", "Mapeamento de botões", "Button mapping",
-     "Padrão|Default=;Xbox|Xbox=BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y;Nintendo|Nintendo=BUTTON_A=B",
-     "Os botões neste jogo (Padrão: o de Configurações › Controles, onde há o editor botão a botão).", "The buttons in this game (Default: Settings › Controls, which has the button-by-button editor).", 0},
-    {"DM_XBOX_LABELS", "Rótulos de botões do Xbox", "Xbox button labels", "Padrão|Default=;Não|Off=0;Sim|On=1", "Os ícones de botões do jogo com as letras do Xbox.", "The game's button prompts with Xbox letters.", 0},
-    {"DM_VK_PSO_ASYNC", "Pipelines em segundo plano", "Background pipelines", "Padrão|Default=;Não|Off=0;1|1=1;2|2=2;4|4=4",
-     "Compila pipelines novos fora do quadro: menos travadas, alguns desenhos atrasam.", "Builds new pipelines off the frame: fewer hitches, some draws come late.", 0},
-    {"DM_VK_INSTANCE", "Desenhos instanciados", "Instanced draws", "Padrão|Default=;Não|Off=0;Sim|On=1", "Junta desenhos repetidos (menos CPU).", "Joins repeated draws (less CPU).", 0},
-    {"DM_VK_CLASSIC_RP", "Render passes clássicos", "Classic render passes", "Padrão|Default=;Não|Off=0;Sim|On=1", "Outro caminho de passes de render (teste se houver problemas).", "Another render pass path (try it on trouble).", 0},
-    {"DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", "Padrão|Default=;Não|Off=0;Sim|On=1", "Desligar omite parte da vegetação (mais desempenho).", "Off leaves part of the vegetation out (faster).", 0},
-    {"DM_VK_TEX_SOFT", "Texturas leves", "Soft textures", "Padrão|Default=;Não|Off=0;Sim|On=1", "Texturas grandes sem o nível mais fino (menos memória).", "Large textures without their finest level (less memory).", 0},
-    {"DM_VK_TEX_SOFT_LEVELS", "Níveis das texturas leves", "Soft texture levels", "Padrão|Default=;1|1=1;2|2=2;3|3=3", "Quantos níveis as texturas leves deixam de fora.", "How many levels soft textures leave out.", 0},
-    {"DM_VK_IMG_LIMIT_MB", "Limite do cache de texturas", "Texture cache limit", "Padrão|Default=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096",
-     "Quanto de memória as texturas podem usar.", "How much memory the textures may use.", 0},
-    {"DM_VK_IMG_PSI", "Proteção de memória", "Memory pressure guard", "Padrão|Default=;Não|Off=0;Sim|On=1", "Libera texturas quando a memória aperta.", "Frees textures when memory runs short.", 0},
-    {"DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", "Padrão|Default=;Não|Off=0;Sim|On=1", "Guarda o código de shaders num arquivo na pasta do jogo em vez da RAM. Para quando falta memória.", "Keeps shader code in a file in the game's folder instead of RAM. For when memory runs short.", 0},
-    {"DM_NVN_GPU_TS", "Tempo da GPU", "GPU timing", "Padrão|Default=;Por segmento|Per segment=segment;Por envio|Per submission=submission", "Como o jogo mede o tempo da GPU.", "How the game measures GPU time.", 0},
-    {"DM_VK_MESH_PREPASS_SKIP", "Contorno do mesh prepass", "Mesh prepass workaround", "Padrão|Default=;Não|Off=0;Sim|On=1", "Contorno de um problema de alguns drivers.", "A workaround for some drivers.", 0},
-    {"VKDRIVER", "Driver Vulkan", "Vulkan driver", "", "O driver da GPU para este jogo (os que o sistema tem).", "The GPU driver for this game (the ones the system has).", 0},
-    {"DISABLE_GAMESCOPE_WSI", "Camada do Gamescope (Steam)", "Gamescope layer (Steam)", "Padrão|Default=;Desligada|Off=1",
-     "Pela Steam a imagem passa pela camada do Gamescope; desligada, pelo XWayland.", "From Steam the picture goes through Gamescope's layer; off, through XWayland.", 0},
+    // Picture
+    {"DM_OPMODE", "Resolução", "Resolution", "Automática|Auto=;720p|720p=0;1080p|1080p=1", "720p é o modo portátil do jogo; 1080p, o da TV.", "720p is the game's handheld mode; 1080p, its TV mode.", 0},
+    {"@up", "Ampliação", "Upscaling", "Suave|Smooth=;Pixel|Pixel=DM_VK_PRESENT_NEAREST;FSR|FSR=DM_VK_FSR;SGSR|SGSR=DM_VK_PRESENT_SGSR",
+     "Como a imagem cresce até a tela. FSR e SGSR refazem as bordas.", "How the picture grows to the screen. FSR and SGSR rebuild the edges.", 0},
+    {"DM_VK_FSR_SHARP", "Nitidez", "Sharpness", "Automática|Auto=;Forte|Strong=0;Média|Medium=0.5;Leve|Light=1;Mínima|Minimal=2", "O quanto o FSR realça as bordas.", "How much FSR sharpens the edges.", 0},
+    {"DM_RES_SCALE", "Qualidade", "Quality", "100%|100%=;75%|75%=0.75;50%|50%=0.5", "Menos qualidade dá mais velocidade.", "Less quality gives more speed.", 0},
+    {"DM_VK_STRETCH", "Bordas", "Borders", "Manter|Keep=;Esticar|Stretch=1", "Manter a proporção do jogo ou esticar até encher a tela.", "Keep the game's shape, or stretch it to fill the screen.", 0},
+    {"DM_VK_PICTURE_SIZE", "Tamanho da imagem", "Picture size", "100%|100%=;90%|90%=90;80%|80%=80;70%|70%=70;60%|60%=60;50%|50%=50",
+     "Uma imagem menor, no centro, com bordas pretas.", "A smaller picture, centred, with black borders.", 0},
+    {"DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", AUTO3, "Sem ela o jogo fica mais rápido.", "Without it the game runs faster.", 0},
+    // Performance
+    {"@@preset", "Perfil de uso", "Profile", "Equilíbrio|Balanced=0;Desempenho|Performance=1;Bateria|Battery=2",
+     "Muda várias opções de uma vez. Se você mexer nelas depois, ele vira Personalizado.", "Changes several options at once. Change one of them later and it becomes Custom.", 0},
+    {"DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", "Automático|Auto=;Do jogo|Game's own=0;30 fps|30 fps=30;60 fps|60 fps=60",
+     "Automático usa o que é melhor para este jogo.", "Auto uses what is best for this game.", 0},
+    {"hud", "FPS na tela", "FPS counter", "Desligado|Off=0;Mínimo|Minimal=1;Compacto|Compact=2;Detalhado|Detailed=3", "Mostra os quadros por segundo num canto da tela.", "Shows the frames per second in a corner of the screen.", 1},
+    {"DM_VK_PSO_ASYNC", "Shaders em 2º plano", "Background shaders", "Automático|Auto=;Não|Off=0;1|1=1;2|2=2;4|4=4",
+     "Menos travadas, mas algo pode aparecer com atraso.", "Fewer hitches, but some things may show up late.", 0},
+    {"DM_VK_TEX_SOFT", "Texturas leves", "Light textures", AUTO3, "Usa menos memória, com menos detalhe.", "Uses less memory, with less detail.", 0},
+    {"DM_VK_TEX_SOFT_LEVELS", "Redução das texturas", "Texture reduction", "Automática|Auto=;1|1=1;2|2=2;3|3=3", "Quanto maior, menos memória e menos detalhe.", "Higher uses less memory, with less detail.", 0},
+    {"DM_VK_IMG_LIMIT_MB", "Memória para texturas", "Texture memory", "Automática|Auto=;1 GB|1 GB=1024;2 GB|2 GB=2048;3 GB|3 GB=3072;4 GB|4 GB=4096", "O máximo que as texturas podem ocupar.", "The most the textures may take.", 0},
+    {"DM_MEM_FILEBACK", "Economia de RAM", "RAM saver", AUTO3, "Guarda os shaders em disco. Para jogos que fecham por falta de memória.", "Keeps the shaders on disk. For games that close when memory runs out.", 0},
+    {"DM_VK_IMG_PSI", "Proteção de memória", "Memory guard", AUTO3, "Solta texturas quando a memória aperta.", "Lets textures go when memory runs short.", 0},
+    // Controls
+    {"DM_PAD_MAP", "Mapear botões", "Button mapping",
+     "Do app|The app's=;Xbox|Xbox=BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y;Nintendo|Nintendo=BUTTON_A=B",
+     "Para escolher botão por botão, abra o menu dentro do jogo.", "To choose button by button, open the menu inside the game.", 0},
+    {"DM_BUTTON_ICONS", "Ícones dos botões", "Button icons", "Nintendo|Nintendo=;Xbox|Xbox=xbox;PlayStation|PlayStation=ps", "O desenho dos botões dentro do jogo.", "How the game draws its buttons.", 0},
+    {"DM_BUTTON_ICONS_COLOR", "Cor dos ícones", "Icon colour", "Branco|White=;Colorido|Colour=1", "Em alguns jogos os ícones continuam brancos.", "In some games the icons stay white.", 0},
+    {"DM_XBOX_LABELS", "Letras do Xbox", "Xbox letters", APP3, "Troca só as letras dos botões e mantém o desenho da Nintendo.", "Swaps the buttons' letters alone and keeps Nintendo's drawing.", 0},
+    {"DM_RUMBLE", "Vibração", "Rumble", APP3, "A vibração do controle neste jogo.", "The controller's rumble in this game.", 0},
+    {"DM_RUMBLE_GAIN", "Força da vibração", "Rumble strength", "Do app|The app's=;25%|25%=0.25;50%|50%=0.50;75%|75%=0.75;100%|100%=1.00;150%|150%=1.50;200%|200%=2.00",
+     "O quanto o controle vibra neste jogo.", "How strong the rumble is in this game.", 0},
+    {"DM_MOTION", "Giroscópio", "Gyro", APP3, "O movimento do controle, quando ele tem.", "The controller's motion, when it has it.", 0},
+    {"DM_MOTION_INVERT", "Inverter giroscópio", "Invert gyro", "Do app|The app's=;Não|Off=none;Horizontal|Horizontal=h;Vertical|Vertical=v;Os dois|Both=hv", "Troca o sentido do movimento.", "Turns the motion the other way.", 0},
+    // Game
+    {"DM_LANG", "Idioma do jogo", "Game language", "Do app|The app's=;Português (BR)|Portuguese (BR)=pt-BR;Português|Portuguese=pt;English (US)|English (US)=en-US;English (UK)|English (UK)=en-GB;Español (LA)|Spanish (LA)=es-419;Español|Spanish=es;Français|French=fr;Français (CA)|French (CA)=fr-CA;Deutsch|German=de;Italiano|Italian=it;Nederlands|Dutch=nl;Russo|Russian=ru;Japonês|Japanese=ja;Coreano|Korean=ko;Chinês simplificado|Chinese (Simplified)=zh-Hans;Chinês tradicional|Chinese (Traditional)=zh-Hant;Polski|Polish=pl;Tailandês|Thai=th",
+     "Se o jogo não tiver o idioma, vale a alternativa das Configurações do app.", "When the game lacks the language, the app's Settings give the alternative.", 0},
+    {"volume", "Volume", "Volume", "0%|0%=0;10%|10%=10;20%|20%=20;30%|30%=30;40%|40%=40;50%|50%=50;60%|60%=60;70%|70%=70;80%|80%=80;90%|90%=90;100%|100%=100", "O volume deste jogo.", "This game's volume.", 1},
+    // Advanced
+    {"VKDRIVER", "Driver de vídeo", "Video driver", "", "O driver da GPU, só neste jogo.", "The GPU driver, for this game only.", 0},
+    {"DISABLE_GAMESCOPE_WSI", "Camada da Steam", "Steam layer", "Automática|Auto=;Desligada|Off=1", "Desligue se a imagem travar ou piscar pela Steam.", "Turn it off if the picture freezes or flickers from Steam.", 0},
+    {"DM_VK_INSTANCE", "Desenhos agrupados", "Grouped draws", AUTO3, "Junta desenhos repetidos para aliviar o processador.", "Joins repeated draws to ease the processor.", 0},
+    {"DM_VK_CLASSIC_RP", "Render clássico", "Classic render", AUTO3, "Outro caminho de desenho, para testar.", "Another drawing path, to try.", 0},
+    {"DM_VK_MESH_PREPASS_SKIP", "Correção de malhas", "Mesh fix", AUTO3, "Para objetos que somem em alguns drivers.", "For objects that vanish on some drivers.", 0},
+    {"DM_NVN_GPU_TS", "Medição da GPU", "GPU timing", "Automática|Auto=;Por segmento|Per segment=segment;Por envio|Per submission=submission", "Como o jogo mede o tempo da GPU.", "How the game measures GPU time.", 0},
 };
 #define NOPTS ((int)(sizeof OPTS / sizeof *OPTS))
 // the Vulkan drivers this system has: the Pocknix Turnip builds (and any icd.json under ~/.local/share/peanuts/drivers)
@@ -1899,33 +1906,42 @@ static char gp_ini[1300], gp_env[1300];
 static opt_t gs_dyn[NDYN]; static char gs_str[NDYN][4][360]; static int gs_ndyn;
 static const opt_t *gs_rows[sizeof OPTS / sizeof *OPTS + NDYN]; static int gs_n;   // the rows of the tab shown
 static const opt_t *gs_all[sizeof OPTS / sizeof *OPTS + NDYN]; static int gs_nall;   // every row of this game
-// The page's tabs, as the in-game menu's (LT / RT): Performance, Display, Controls, Game (the profile's own), General
-enum { GC_PERF, GC_DISPLAY, GC_CONTROLS, GC_GAME, GC_GENERAL, GC_N };
-static int gs_cat = GC_PERF;
+// The page's subjects (LT / RT): Picture, Performance, Controls, Game (its language, volume and own options), Advanced
+enum { GC_DISPLAY, GC_PERF, GC_CONTROLS, GC_GAME, GC_ADV, GC_N };
+static int gs_cat = GC_DISPLAY;
 static const char *gc_name(int c) {
-    static const char *pt[GC_N] = {"Desempenho", "Tela", "Controles", "Jogo", "Geral"}, *en[GC_N] = {"Performance", "Display", "Controls", "Game", "General"};
+    static const char *pt[GC_N] = {"Imagem", "Desempenho", "Controles", "Jogo", "Avançado"}, *en[GC_N] = {"Picture", "Performance", "Controls", "Game", "Advanced"};
     return ui_lang ? en[c] : pt[c];
 }
 static int gs_is_dyn(const opt_t *o);
 static int gc_of(const opt_t *o) {
-    static const char *const perf[] = {"hud", "DM_FPS_TARGET", "DM_VK_PSO_ASYNC", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_MESH_PREPASS_SKIP", "DM_NVN_GPU_TS",
-        "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", "DM_VK_IMG_LIMIT_MB", "DM_VK_IMG_PSI", "DM_MEM_FILEBACK", NULL};
-    static const char *const disp[] = {"window", "fullscreen", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_VK_PICTURE_SIZE", "VKDRIVER", "DISABLE_GAMESCOPE_WSI", NULL};
-    static const char *const ctl[] = {"DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_MOTION", "DM_MOTION_INVERT", "DM_PAD_MAP", "DM_XBOX_LABELS", NULL};
-    static const char *const game[] = {"DM_VK_VEGETATION", "DM_VK_PICTURE_ASPECT", NULL};
-    if (gs_is_dyn(o) && strcmp(o->key, "DM_FPS_TARGET")) return GC_GAME;
+    static const char *const perf[] = {"@@preset", "DM_FPS_TARGET", "hud", "DM_VK_PSO_ASYNC", "DM_VK_TEX_SOFT", "DM_VK_TEX_SOFT_LEVELS", "DM_VK_IMG_LIMIT_MB", "DM_MEM_FILEBACK", "DM_VK_IMG_PSI", NULL};
+    static const char *const disp[] = {"DM_OPMODE", "@up", "DM_VK_FSR_SHARP", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_VK_PICTURE_SIZE", "DM_VK_PICTURE_ASPECT", "DM_VK_VEGETATION", NULL};
+    static const char *const ctl[] = {"DM_PAD_MAP", "DM_BUTTON_ICONS", "DM_BUTTON_ICONS_COLOR", "DM_XBOX_LABELS", "DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_MOTION", "DM_MOTION_INVERT", NULL};
+    static const char *const adv[] = {"VKDRIVER", "DISABLE_GAMESCOPE_WSI", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_MESH_PREPASS_SKIP", "DM_NVN_GPU_TS", NULL};
     for (int i = 0; perf[i]; i++) if (!strcmp(o->key, perf[i])) return GC_PERF;
     for (int i = 0; disp[i]; i++) if (!strcmp(o->key, disp[i])) return GC_DISPLAY;
     for (int i = 0; ctl[i]; i++) if (!strcmp(o->key, ctl[i])) return GC_CONTROLS;
-    for (int i = 0; game[i]; i++) if (!strcmp(o->key, game[i])) return GC_GAME;
-    return GC_GENERAL;   // volume, mute, the game's language
+    for (int i = 0; adv[i]; i++) if (!strcmp(o->key, adv[i])) return GC_ADV;
+    return GC_GAME;   // the language, the volume, the profile's own options
 }
-static void gs_filter(void) {   // the shown tab's rows, in page order
+static const char *opt_value(const opt_t *o);
+static const char *gs_env(const char *k);
+static int gs_shown(const opt_t *o) {   // an option that means nothing with the others as they are is not listed
+    const char *v;
+    if (!strcmp(o->key, "DM_VK_FSR_SHARP")) return (v = gs_env("DM_VK_FSR")) && !strcmp(v, "1");
+    if (!strcmp(o->key, "DM_VK_TEX_SOFT_LEVELS")) return (v = gs_env("DM_VK_TEX_SOFT")) && !strcmp(v, "1");
+    if (!strcmp(o->key, "DM_BUTTON_ICONS_COLOR")) return (v = gs_env("DM_BUTTON_ICONS")) && *v;
+    if (!strcmp(o->key, "DM_XBOX_LABELS")) return !((v = gs_env("DM_BUTTON_ICONS")) && *v);   // the icons' drawing brings its own letters (hle_fs.c labels_on)
+    if (!strcmp(o->key, "DM_RUMBLE_GAIN")) return !((v = gs_env("DM_RUMBLE")) && !strcmp(v, "0"));
+    if (!strcmp(o->key, "DM_MOTION_INVERT")) return !((v = gs_env("DM_MOTION")) && !strcmp(v, "0"));
+    return 1;
+}
+static void gs_filter(void) {   // the open subject's rows, in page order
     gs_n = 0;
-    for (int c = 0; c < GC_N; c++) if (c == gs_cat) for (int i = 0; i < gs_nall; i++) if (gc_of(gs_all[i]) == c) gs_rows[gs_n++] = gs_all[i];
+    for (int i = 0; i < gs_nall; i++) if (gc_of(gs_all[i]) == gs_cat && gs_shown(gs_all[i])) gs_rows[gs_n++] = gs_all[i];
 }
-static int gc_count(int c) { int n = 0; for (int i = 0; i < gs_nall; i++) if (gc_of(gs_all[i]) == c) n++; return n; }
-static struct { char name[64], members[600]; } gs_grp[8]; static int gs_ngrp;
+static struct { char name[64], members[600]; } gs_grp[9]; static int gs_ngrp;   // the profile's, then "up", the upscaler's
 static const opt_t *gs_add(const char *key, const char *label, const char *choices, const char *help) {
     if (gs_ndyn >= NDYN) return NULL;
     int k = gs_ndyn++;
@@ -1963,7 +1979,7 @@ static void gs_build(const game_t *g) {
         const opt_t *o = &OPTS[i];
         if (!strcmp(o->key, "DM_VK_VEGETATION") && !veg) continue;   // only a game whose profile cuts vegetation
         if (!strcmp(o->key, "DM_FPS_TARGET") && modes[0]) {   // the game's own frame rate modes
-            char ch[360]; size_t n = (size_t)snprintf(ch, sizeof ch, "Padrão|Default=;Do jogo|Game's own=0");
+            char ch[360]; size_t n = (size_t)snprintf(ch, sizeof ch, "Automático|Auto=;Do jogo|Game's own=0");
             int v[8], nv = 0; char m[64]; snprintf(m, sizeof m, "%s", modes);
             for (char *sv = NULL, *t = strtok_r(m, ",", &sv); t && nv < 8; t = strtok_r(NULL, ",", &sv)) v[nv++] = atoi(t);
             for (int j = nv - 1; j >= 0; j--) if (v[j] > 0) n += (size_t)snprintf(ch + n, n < sizeof ch ? sizeof ch - n : 0, ";%d fps|%d fps=%d", v[j], v[j], v[j]);
@@ -1987,11 +2003,12 @@ static void gs_build(const game_t *g) {
     }
     for (int j = 0; j < nop; j++) if (!op[j].group[0]) { const opt_t *d = gs_add(op[j].env, op[j].label, "Não|Off=;Sim|On=1", op[j].desc); if (d) gs_all[gs_nall++] = d; }
     if (aspect) {
-        const opt_t *d = gs_add("DM_VK_PICTURE_ASPECT", "Proporção da imagem", "Original (16:9)|As shipped (16:9)=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3",
-                                "O jogo desenha na proporção escolhida (o perfil tem esse ajuste). Numa tela 16:9 as outras ficam com bordas.");
-        if (d) { gs_dyn[d - gs_dyn].en = "Aspect ratio"; gs_dyn[d - gs_dyn].help_en = "The game draws at the chosen shape (its profile has the patch). On a 16:9 screen the others get borders."; gs_all[gs_nall++] = d; }
+        const opt_t *d = gs_add("DM_VK_PICTURE_ASPECT", "Formato da imagem", "Original|Original=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3",
+                                "Desenha o jogo em outro formato. Numa tela 16:9, os outros ficam com bordas.");
+        if (d) { gs_dyn[d - gs_dyn].en = "Picture shape"; gs_dyn[d - gs_dyn].help_en = "Draws the game in another shape. On a 16:9 screen the others get borders."; gs_all[gs_nall++] = d; }
     }
     (void)first_dyn;
+    snprintf(gs_grp[gs_ngrp].name, sizeof gs_grp[0].name, "up"); snprintf(gs_grp[gs_ngrp].members, sizeof gs_grp[0].members, "DM_VK_PRESENT_NEAREST,DM_VK_FSR,DM_VK_PRESENT_SGSR"); gs_ngrp++;
     gs_filter();
 }
 static void gs_load(const game_t *g) {
@@ -2000,8 +2017,13 @@ static void gs_load(const game_t *g) {
     snprintf(gp_ini, sizeof gp_ini, "%s/settings.ini", g->save);
     snprintf(gp_env, sizeof gp_env, "%s/game.env", g->dir);
     n_ini = kv_load(gp_ini, g_ini, 40); n_env = kv_load(gp_env, g_env, 60);
+    gs_filter();
 }
+static const char *gs_env(const char *k) { return kv_get(g_env, n_env, k); }
+static int preset_now(void);
+static void preset_apply(int p);
 static const char *opt_value(const opt_t *o) {
+    if (!strcmp(o->key, "@@preset")) { static const char *const v[4] = {"0", "1", "2", "3"}; return v[preset_now() & 3]; }   // 3: custom, none of its choices
     if (o->ini) return kv_get(g_ini, n_ini, o->key);
     if (o->key[0] == '@') {   // a group: the member that is on
         for (int g = 0; g < gs_ngrp; g++) if (!strcmp(gs_grp[g].name, o->key + 1)) {
@@ -2014,6 +2036,7 @@ static const char *opt_value(const opt_t *o) {
     return kv_get(g_env, n_env, o->key);
 }
 static void opt_set(const opt_t *o, const char *v) {
+    if (!strcmp(o->key, "@@preset")) { preset_apply(v && *v ? atoi(v) : 0); return; }
     if (o->ini) { n_ini = kv_set(g_ini, n_ini, 40, o->key, v); kv_save(gp_ini, g_ini, n_ini, 0, NULL); return; }
     const char *val = v && v[0] ? v : NULL;
     if (o->key[0] == '@') {   // a group: its members off, the one chosen on
@@ -2030,7 +2053,7 @@ static void opt_set(const opt_t *o, const char *v) {
 static int opt_index(const opt_t *o) {   // the current choice
     const char *cur = opt_value(o); char lb[200], v[600];
     for (int i = 0; opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0; i++) if ((!cur && !v[0]) || (cur && !strcmp(cur, v))) return i;
-    return cur ? -1 : 0;
+    return cur && strcmp(cur, "0") ? -1 : 0;
 }
 
 // ------------------------------------------------------------------ jobs: copy / move a game folder, back up / restore saves
@@ -2092,7 +2115,8 @@ static game_t *gpage(void) { return cur_game >= 0 && cur_game < ngames ? &games[
 // the page: Play, then a row of five (Settings, Steam, Saves, Copy, More); More holds Move, the update / rebuild and Remove
 enum { GA_PLAY, GA_SET, GA_MODS, GA_STEAM, GA_SAVES, GA_COPY, GA_MORE, GA_N };
 static int more_open, more_sel;
-static int gs_mode;   // the game settings: 0 the essentials and the presets, 1 Advanced (every option, in tabs)
+static int gs_pane, gs_ch;   // the game settings: the focus on the list (0) or on the open option's choices (1), and the choice under it
+static int opt_custom(const opt_t *o, int ci) { return ci < 0 && (!strcmp(o->key, "@@preset") || !strcmp(o->key, "DM_PAD_MAP")); }
 static int dest_for;   // 1 copy, 2 move
 static void do_remove(void) {
     game_t *g = gpage(); if (!g || !g->dir[0]) return;
@@ -2124,7 +2148,7 @@ static void do_rebuild(void) {
     if (queue_add(found)) { if (busy) say(L("Entrou na fila de instalação", "Joined the install queue")); go(SCR_INSTALL); }
 }
 // ---------- game settings
-// ---------- game settings, the essentials: a preset (Balanced / Performance / Battery), the options most people change, then Advanced
+// The profiles of use: a set of options at once
 static const char *const PRE_KEYS[] = {"DM_FPS_TARGET", "DM_VK_PSO_ASYNC", "DM_VK_INSTANCE", "DM_VK_TEX_SOFT", "DM_VK_VEGETATION"};
 #define NPREK ((int)(sizeof PRE_KEYS / sizeof *PRE_KEYS))
 static const char *const PRE_VAL[3][NPREK] = {
@@ -2148,188 +2172,157 @@ static void preset_apply(int p) {
     }
     kv_save(gp_env, g_env, n_env, 1, "# Peanuts Native: this game's options (the builder's game page writes them; run.sh exports them)\n");
 }
-static const char *const ESS_KEYS[] = {"DM_FPS_TARGET", "hud", "fullscreen", "volume", "DM_LANG", "DM_RUMBLE", "DM_VK_PICTURE_ASPECT"};
-static const opt_t *ess_rows[8]; static int ness;
-static void ess_build(void) {
-    ness = 0;
-    for (int k = 0; k < (int)(sizeof ESS_KEYS / sizeof *ESS_KEYS); k++) for (int i = 0; i < gs_nall; i++) if (!strcmp(gs_all[i]->key, ESS_KEYS[k])) { ess_rows[ness++] = gs_all[i]; break; }
+// The page: on the left the subjects (an icon each, LT / RT), the open one's name, large, and its options; on the right the option under the focus, what it does
+// and its choices. A goes to the choices and picks one, B comes back; ‹ › changes the value from the list. Every height comes from the text size chosen
+static void opt_label(const opt_t *o, char *lb, size_t n) {
+    char v[600]; int ci = opt_index(o);
+    if (opt_custom(o, ci)) snprintf(lb, n, "%s", L("Personalizado", "Custom"));
+    else if (ci < 0) snprintf(lb, n, "%s", opt_value(o) ? opt_value(o) : ""); else opt_choice(o, ci, lb, n, v, sizeof v);
 }
-static int pre_focus;   // the preset shown selected while the preset row has the focus
-static void tap_preset(int p) { gs_sel = 0; pre_focus = p; }
-static void scr_gameset_ess(const game_t *g) {
-    ess_build();
-    int n = 1 + ness + 1;   // the presets, the options, Advanced
-    if (gs_sel >= n) gs_sel = n - 1; if (gs_sel < 0) gs_sel = 0;
-    int x = 70, w = DW - 140, y = 140;
-    // the presets
-    int cur = preset_now();
-    text(x, y, F_SMALL, L("Perfil de uso", "Profile"), U_DIM, 0);
-    if (cur == 3) chip(x + text_w(F_SMALL, L("Perfil de uso", "Profile")) + 20, y - 2, L("PERSONALIZADO", "CUSTOM"), U_CARD2, U_WARN);
-    static const char *pn_pt[3] = {"Equilíbrio", "Desempenho", "Bateria"}, *pn_en[3] = {"Balanced", "Performance", "Battery"};
-    static const char *pd_pt[3] = {"O que o perfil do jogo escolheu", "Menos travadas, texturas mais leves", "30 fps, menos calor e mais bateria"};
-    static const char *pd_en[3] = {"What the game's profile chose", "Fewer hitches, lighter textures", "30 fps, less heat, more battery"};
-    int cw = (w - 2 * 24) / 3, ch = 150, cy = y + 44;
-    if (gs_sel != 0) pre_focus = cur < 3 ? cur : 0;
-    for (int p = 0; p < 3; p++) {
-        int cx = x + p * (cw + 24), foc = gs_sel == 0 && pre_focus == p, act = cur == p;
-        hit_fn(cx, cy, cw, ch, tap_preset, p, HP_A);
-        rrect(cx, cy, cw, ch, 22, foc ? U_SEL : U_CARD);
-        if (act) rframe(cx, cy, cw, ch, 22, 3, U_OK);
-        SDL_Color ic = p == 0 ? U_ACC : p == 1 ? U_WARN : U_OK;
-        if (p == 0) { fill(cx + 34, cy + 40, 36, 5, ic); fill(cx + 50, cy + 30, 5, 26, ic); fill(cx + 34, cy + 56, 36, 5, ic); }
-        else if (p == 1) { sdl.SetRenderDrawColor(ren, ic.r, ic.g, ic.b, 255); for (int t = 0; t < 6; t++) { sdl.RenderDrawLine(ren, cx + 56 + t, cy + 24, cx + 40 + t, cy + 48); sdl.RenderDrawLine(ren, cx + 40 + t, cy + 48, cx + 60 + t, cy + 48); sdl.RenderDrawLine(ren, cx + 60 + t, cy + 48, cx + 44 + t, cy + 72); } }
-        else { rframe(cx + 32, cy + 34, 40, 24, 5, 3, ic); fill(cx + 72, cy + 41, 5, 10, ic); fill(cx + 37, cy + 39, 18, 14, ic); }
-        text(cx + 100, cy + 30, F_ROW, ui_lang ? pn_en[p] : pn_pt[p], U_TEXT, cw - 120);
-        text(cx + 100, cy + 76, F_SMALL, ui_lang ? pd_en[p] : pd_pt[p], foc ? U_TEXT : U_DIM, cw - 120);
-        if (act) check_mark(cx + cw - 54, cy + ch - 54, 32);
-    }
-    // the essential options
-    int ry0 = cy + ch + 64, rh = 66;
-    text(x, ry0 - 34, F_SMALL, L("Essencial", "Essentials"), U_DIM, 0);
-    int vis = (DH - 200 - ry0) / rh; if (vis < 3) vis = 3;
-    int top = gs_sel - 1 - vis + 1; if (top < 0) top = 0;
-    for (int i = top; i < ness + 1 && i < top + vis; i++) {
-        int ry = ry0 + (i - top) * rh, on = gs_sel == i + 1;
-        rrect(x, ry, w, rh - 10, 16, on ? U_SEL : U_CARD);
-        hit_sel(x, ry, w, rh - 10, &gs_sel, i + 1, i == ness ? HP_A : HP_RIGHT, i == ness ? 0 : HF_LR);
-        if (i == ness) {   // Advanced
-            text(x + 30, ry + 12, F_ROW, L("Avançado", "Advanced"), U_TEXT, 0);
-            text_right(x + w - 40, ry + 14, F_SMALL, L("Todas as opções, por categoria  ›", "Every option, by category  ›"), U_DIM);
-            continue;
-        }
-        const opt_t *o = ess_rows[i];
-        text(x + 30, ry + 12, F_ROW, ui_lang ? o->en : o->pt, U_TEXT, w / 2);
-        int ci = opt_index(o); char lb[200] = "", v[600];
-        if (ci < 0) snprintf(lb, sizeof lb, "%s", opt_value(o)); else opt_choice(o, ci, lb, sizeof lb, v, sizeof v);
-        int lw = text_w(F_ROW, lb);
-        text(x + w - 80 - lw, ry + 12, F_ROW, lb, ci > 0 ? U_ACC : U_DIM, 0);
-        if (on) { text(x + w - 120 - lw, ry + 12, F_ROW, "‹", U_DIM, 0); text(x + w - 56, ry + 12, F_ROW, "›", U_DIM, 0); }
-    }
-    {   // what the focused row does
-        const char *hp = gs_sel == 0 ? L("Um perfil muda várias opções de uma vez. Mudar uma opção depois o torna Personalizado.", "A profile changes several options at once. Changing one afterwards makes it Custom.")
-                       : gs_sel == ness + 1 ? L("Desempenho, Tela, Controles, as opções próprias do jogo e o resto.", "Performance, Display, Controls, the game's own options and the rest.")
-                       : (ui_lang ? ess_rows[gs_sel - 1]->help_en : ess_rows[gs_sel - 1]->help_pt);
-        rrect(x, DH - 170, w, 70, 18, U_BG2);
-        text(x + 30, DH - 152, F_SMALL, hp, U_DIM, w - 60);
-    }
-    (void)g;
-    if (gs_sel == 0) { const char *h[] = {"‹ ›", L("Escolher perfil", "Pick a profile"), "A", L("Aplicar", "Apply"), "B", L("Voltar", "Back"), ""}; hints(h); }
-    else if (gs_sel == ness + 1) { const char *h[] = {"A", L("Abrir", "Open"), "B", L("Voltar", "Back"), ""}; hints(h); }
-    else { const char *h[] = {"‹ ›", L("Mudar", "Change"), "X", L("Padrão", "Default"), "B", L("Voltar", "Back"), ""}; hints(h); }
-}
-static void opt_cycle(const opt_t *o, int dir);
-static void opt_reset(const opt_t *o);
-static void gameset_ess_handle(void) {
-    ess_build();
-    int n = 1 + ness + 1;
-    if (edge_up() && gs_sel > 0) gs_sel--;
-    if (edge_down() && gs_sel < n - 1) gs_sel++;
-    if (press_b()) { go(SCR_GAME); return; }
-    if (gs_sel == 0) {
-        if (edge_left() && pre_focus > 0) pre_focus--;
-        if (edge_right() && pre_focus < 2) pre_focus++;
-        if (press_a()) { preset_apply(pre_focus); static const char *pt[3] = {"Equilíbrio", "Desempenho", "Bateria"}, *en[3] = {"Balanced", "Performance", "Battery"}; char m[120]; snprintf(m, sizeof m, "%s: %s", L("Perfil aplicado", "Profile applied"), ui_lang ? en[pre_focus] : pt[pre_focus]); say_ok(m); cache_clear(); }
-        return;
-    }
-    if (gs_sel == ness + 1) { if (press_a() || edge_right()) { gs_mode = 1; gs_sel = 0; gs_filter(); cache_clear(); } return; }
-    const opt_t *o = ess_rows[gs_sel - 1];
-    if (press_x()) { opt_reset(o); cache_clear(); return; }
-    int dir = edge_right() || press_a() ? 1 : edge_left() ? -1 : 0;
-    if (dir) opt_cycle(o, dir);
-}
-static void tap_gscat(int c) { if (gs_cat != c) { gs_cat = c; gs_filter(); gs_sel = 0; cache_clear(); } }
-static void scr_gameset(void) {
-    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
-    fill(0, 0, DW, DH, U_BG);
-    vgrad(0, 0, DW, 120, U_HEAD, U_BG);
-    draw_cover(g->tid, g->dir, g->name, 70, 26, 70, 70, 255);
-    char t[256]; pretty_name(g->name, t, sizeof t);
-    text(166, 26, F_BIG, t, U_TEXT, DW - 400);
-    text(166, 72, F_SMALL, gs_mode ? L("Configurações deste jogo  ›  Avançado", "This game's settings  ›  Advanced") : L("Configurações deste jogo", "This game's settings"), U_DIM, 0);
-    if (!gs_mode) { scr_gameset_ess(g); return; }
-    {   // the tabs (LT / RT); the Game tab counts the profile's own options
-        int tx = 70, ty = 124;
-        glyph(tx, ty + 14, "LT"); tx += 60;
-        for (int c = 0; c < GC_N; c++) {
-            char nm[80]; int k = gc_count(c);
-            if (c == GC_GAME) snprintf(nm, sizeof nm, "%s (%d)", gc_name(c), k); else snprintf(nm, sizeof nm, "%s", gc_name(c));
-            int tw = text_w(F_SMALL, nm) + 36;
-            hit_fn(tx, ty - 8, tw, 56, tap_gscat, c, 0);
-            if (c == gs_cat) { rrect(tx, ty, tw, 40, 20, U_SEL); text(tx + 18, ty + 6, F_SMALL, nm, U_TEXT, 0); }
-            else text(tx + 18, ty + 6, F_SMALL, nm, c == GC_GAME && k ? U_WARN : U_DIM, 0);
-            tx += tw + 8;
-        }
-        glyph(tx + 6, ty + 14, "RT");
-    }
-    if (gs_sel >= gs_n) gs_sel = gs_n - 1; if (gs_sel < 0) gs_sel = 0;
-    int x = 70, y = 190, w = DW - 140, rh = 72, vis = 9, top = gs_sel - vis + 1; if (top < 0) top = 0;
-    if (!gs_n) {   // the Game tab of a game whose profile brings nothing
-        rrect(x, y, w, 160, 20, U_CARD);
-        text(x + 30, y + 30, F_ROW, L("Este jogo não tem opções próprias", "This game has no options of its own"), U_TEXT, w - 60);
-        text(x + 30, y + 86, F_SMALL, L("O perfil dele não traz opções, proporção da imagem nem vegetação.", "Its profile brings no options, aspect ratio or vegetation."), U_DIM, w - 60);
-    }
-    for (int i = top; i < gs_n && i < top + vis; i++) {
-        const opt_t *o = gs_rows[i]; int ry = y + (i - top) * rh, on = i == gs_sel;
-        if (i > 0 && (!strcmp(o->key, "DM_VK_PSO_ASYNC") || !strcmp(o->key, "DM_VK_TEX_SOFT") || !strcmp(o->key, "VKDRIVER") || !strcmp(o->key, "DM_PAD_MAP") || !strcmp(o->key, "DM_MOTION")
-                      || (gs_is_dyn(o) && !gs_is_dyn(gs_rows[i - 1])))) fill(x, ry - 4, w, 1, U_LINE);   // the tab's groups: frame rate / graphics / memory, picture / system, rumble / motion / buttons
-        rrect(x, ry + 2, w, rh - 10, 16, on ? U_SEL : U_CARD);
-        hit_sel(x, ry + 2, w, rh - 10, &gs_sel, i, HP_RIGHT, HF_LR);   // a tap: the next value; the row's ends: ‹ ›
-        if (gs_is_dyn(o) && strcmp(o->key, "DM_FPS_TARGET")) rrect(x + 10, ry + 20, 6, rh - 46, 3, U_WARN);   // this game's own option (its profile)
-        text(x + 30, ry + 16, F_ROW, ui_lang ? o->en : o->pt, U_TEXT, w / 2);
-        int ci = opt_index(o); char lb[200] = "", v[600];
-        if (ci < 0) snprintf(lb, sizeof lb, "%s", opt_value(o)); else opt_choice(o, ci, lb, sizeof lb, v, sizeof v);
-        int lw = text_w(F_ROW, lb);
-        text(x + w - 80 - lw, ry + 16, F_ROW, lb, ci > 0 ? U_ACC : U_DIM, 0);
-        if (on) { text(x + w - 120 - lw, ry + 16, F_ROW, "‹", U_DIM, 0); text(x + w - 56, ry + 16, F_ROW, "›", U_DIM, 0); }
-    }
-    if (gs_n > vis) { int th = vis * rh - 10, bh = th * vis / gs_n, by = y + (th - bh) * top / (gs_n - vis); rrect(x + w + 12, y, 6, th, 3, U_CARD); rrect(x + w + 12, by, 6, bh, 3, U_DIM); }
-    if (gs_n) {
-        const opt_t *o = gs_rows[gs_sel];
-        rrect(x, DH - 190, w, 84, 18, U_BG2);
-        text(x + 30, DH - 172, F_SMALL, ui_lang ? o->help_en : o->help_pt, U_DIM, w - 60);
-    }
-    const char *h[] = {"‹ ›", L("Mudar", "Change"), "LT RT", L("Categoria", "Category"), "X", L("Padrão", "Default"), "B", L("Voltar", "Back"), ""}; hints(h);
-}
+static void opt_pick(const opt_t *o, int i) { char lb[200], v[600]; if (opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0) opt_set(o, v[0] ? v : (o->ini ? "0" : NULL)); }
 static void opt_reset(const opt_t *o) {
-    if (o->ini) { const char *def = !strcmp(o->key, "window") ? WINDOWS[def_window] : !strcmp(o->key, "fullscreen") ? (def_fullscreen ? "1" : "0")
-                                   : !strcmp(o->key, "volume") ? "80" : !strcmp(o->key, "hud") ? (def_hud ? "1" : "0") : "0"; opt_set(o, def); }
+    if (o->ini) opt_set(o, !strcmp(o->key, "volume") ? "80" : !strcmp(o->key, "hud") ? (def_hud ? "1" : "0") : "0");
     else opt_set(o, NULL);
 }
 static void opt_cycle(const opt_t *o, int dir) {
     int n = 0; char lb[200], v[600];
     while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
     if (!n) return;
-    int i = opt_index(o); if (i < 0) i = 0;
-    i = (i + dir + n) % n;
-    opt_choice(o, i, lb, sizeof lb, v, sizeof v);
-    opt_set(o, v[0] ? v : (o->ini ? "0" : NULL));
+    int i = opt_index(o); if (i < 0) i = dir > 0 ? n - 1 : 0;   // a value of its own: the first or the last choice next
+    opt_pick(o, (i + dir + n) % n);
     cache_clear();
 }
+static void gs_keep(const opt_t *o) {   // after a change: the rows it brings or takes away, the focus on the same option
+    gs_filter();
+    for (int i = 0; i < gs_n; i++) if (gs_rows[i] == o) gs_sel = i;
+    if (gs_sel >= gs_n) gs_sel = gs_n ? gs_n - 1 : 0;
+    cache_clear();
+}
+static void gs_subject(int c) { gs_cat = (c + GC_N) % GC_N; gs_sel = 0; gs_pane = 0; gs_filter(); cache_clear(); }
+static void tap_gsrow(int i) { gs_sel = i; gs_pane = 0; }
+static void tap_gsch(int i) { if (gs_sel < gs_n) { const opt_t *o = gs_rows[gs_sel]; gs_ch = i; opt_pick(o, i); gs_keep(o); } }
+static void gc_line(int x0, int y0, int x1, int y1, int t, SDL_Color c) {   // a thick line, as squares along it
+    int n = abs(x1 - x0) > abs(y1 - y0) ? abs(x1 - x0) : abs(y1 - y0); if (!n) n = 1;
+    for (int i = 0; i <= n; i++) fill(x0 + (x1 - x0) * i / n - t / 2, y0 + (y1 - y0) * i / n - t / 2, t, t, c);
+}
+static void gc_icon(int k, int cx, int cy, int s, SDL_Color c, SDL_Color bg) {   // the in-game menu's drawings (menu_linux.c tab_icon), about 2s wide
+    int t = s / 5 > 2 ? s / 5 : 2;
+    switch (k) {
+        case GC_DISPLAY:
+            rrect(cx - s, cy - s * 3 / 4, 2 * s, s * 3 / 2, s / 3, c); rrect(cx - s + t, cy - s * 3 / 4 + t, 2 * s - 2 * t, s * 3 / 2 - 2 * t, s / 5, bg);
+            for (int y = 0; y < s * 7 / 10; y++) fill(cx - s / 4 - y * 8 / 10, cy - s / 10 + y, y * 16 / 10 + 1, 1, c);
+            circle(cx + s / 2, cy - s / 4, s / 5 > 2 ? s / 5 : 2, c); break;
+        case GC_PERF:
+            for (int a = 0; a <= 180; a += 3) { double r = a * 3.14159265 / 180; fill(cx + (int)(s * cos(r)) - t / 2, cy + s / 3 - (int)(s * sin(r)) - t / 2, t, t, c); }
+            gc_line(cx, cy + s / 3, cx + s * 6 / 10, cy - s * 3 / 10, t, c); circle(cx, cy + s / 3, t, c); break;
+        case GC_CONTROLS:
+            rrect(cx - s * 12 / 10, cy - s * 7 / 10, s * 24 / 10, s * 14 / 10, s * 7 / 10, c); rrect(cx - s * 12 / 10 + t, cy - s * 7 / 10 + t, s * 24 / 10 - 2 * t, s * 14 / 10 - 2 * t, s * 7 / 10 - t, bg);
+            fill(cx - s * 8 / 10, cy - t / 2, s * 6 / 10, t, c); fill(cx - s / 2 - t / 2, cy - s * 3 / 10, t, s * 6 / 10, c);
+            circle(cx + s * 4 / 10, cy + s / 6, s / 6 > 2 ? s / 6 : 2, c); circle(cx + s * 7 / 10, cy - s / 6, s / 6 > 2 ? s / 6 : 2, c); break;
+        case GC_GAME:   // a cartridge
+            rrect(cx - s * 8 / 10, cy - s, s * 16 / 10, 2 * s, s / 4, c); rrect(cx - s * 8 / 10 + t, cy - s + t, s * 16 / 10 - 2 * t, 2 * s - 2 * t, s / 6, bg);
+            fill(cx - s * 4 / 10, cy - s / 3, s * 8 / 10, t, c); fill(cx - s * 4 / 10, cy + s / 6, s * 8 / 10, t, c); break;
+        default:   // sliders
+            for (int i = 0; i < 3; i++) { int y = cy - s * 7 / 10 + i * s * 7 / 10, kx = cx + (i == 1 ? s / 3 : -s / 3); fill(cx - s, y - t / 2, 2 * s, t, c); circle(kx, y, t + 2, bg); circle(kx, y, t, c); }
+    }
+}
+static int gs_changed(int c) {   // how many of a subject's options are not at their default (the volume and the counter always have a value)
+    int n = 0; for (int i = 0; i < gs_nall; i++) { const opt_t *o = gs_all[i]; if (gc_of(o) == c && !o->ini && gs_shown(o) && opt_index(o) != 0) n++; } return n;
+}
+static void scr_gameset(void) {
+    game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
+    gs_filter();
+    if (gs_sel >= gs_n) gs_sel = gs_n - 1; if (gs_sel < 0) gs_sel = 0;
+    const int foot = DH - 84, X = 60, W = 1000, PX = 1110, PW = DW - PX;
+    fill(0, 0, DW, DH, U_BG);
+    fill(PX, 0, PW, foot, U_BG2);
+    // the subjects
+    int th = 76, gap = 14, tw = (W - (GC_N - 1) * gap) / GC_N, ty = 36;
+    for (int c = 0; c < GC_N; c++) {
+        int tx = X + c * (tw + gap), on = c == gs_cat; SDL_Color bg = on ? U_SELFILL : U_CARD;
+        rrect(tx, ty, tw, th, 16, bg);
+        gc_icon(c, tx + tw / 2, ty + th / 2, 20, on ? U_TEXT : U_DIM, bg);
+        if (!on && gs_changed(c)) circle(tx + tw - 20, ty + 20, 5, U_ACC);   // something set in there
+        hit_fn(tx, ty, tw, th, gs_subject, c, 0);
+    }
+    int y = ty + th + 26, hT = lh(F_TITLE);
+    gc_icon(gs_cat, X + 34, y + hT / 2, 28, U_ACC, U_BG);
+    textt(X + 88, y, F_TITLE, gc_name(gs_cat), U_TEXT, 0);
+    y += hT + 22;
+    // its options
+    int rh = lh(F_ROW) + 26, rg = 10, vis = (foot - 20 - y + rg) / (rh + rg), top = 0;
+    if (gs_n > vis) { top = gs_sel - vis / 2; if (top > gs_n - vis) top = gs_n - vis; if (top < 0) top = 0; }
+    for (int i = top; i < gs_n && i < top + vis; i++) {
+        const opt_t *o = gs_rows[i]; int ry = y + (i - top) * (rh + rg), on = i == gs_sel, ty1 = text_mid(ry, rh, F_ROW);
+        rrect(X, ry, W, rh, 14, on ? (gs_pane ? U_CARD2 : U_SELFILL) : U_CARD);
+        if (on && gs_pane) rframe(X, ry, W, rh, 14, 3, U_ACC);
+        char lb[200] = ""; opt_label(o, lb, sizeof lb);
+        int def = o->ini || opt_index(o) == 0, ar = on && !gs_pane, nw = textt(X + 28, ty1, F_ROW, ui_lang ? o->en : o->pt, U_TEXT, W * 62 / 100);
+        int mv = W - 28 - nw - 40 - 28 - (ar ? 84 : 0), lw = text_w(F_ROW, lb); if (lw > mv) lw = mv;
+        int vx = X + W - 28 - (ar ? 36 : 0) - lw;
+        hit_fn(X, ry, W, rh, tap_gsrow, i, 0);
+        textt(vx, ty1, F_ROW, lb, def ? (on && !gs_pane ? U_TEXT : U_DIM) : on && !gs_pane ? U_TEXT : U_ACC, mv);
+        if (ar) {
+            textt(vx - 36, ty1, F_ROW, "‹", U_TEXT, 0); textt(X + W - 42, ty1, F_ROW, "›", U_TEXT, 0);
+            hit_pad(vx - 60, ry, 60, rh, HP_LEFT); hit_pad(X + W - 70, ry, 70, rh, HP_RIGHT);
+        }
+    }
+    if (gs_n > vis) { int h = vis * (rh + rg) - rg, bh = h * vis / gs_n, by = y + (h - bh) * top / (gs_n - vis); rrect(X + W + 14, y, 6, h, 3, U_CARD); rrect(X + W + 14, by, 6, bh, 3, U_FAINT); }
+    // the option under the focus: whose game this is, what it does, its choices
+    int x = PX + 40, w = PW - 90, py = 36;
+    draw_cover(g->tid, g->dir, g->name, x, py, 76, 76, 255);
+    char nm[256]; pretty_name(g->name, nm, sizeof nm);
+    { int h2 = lh(F_ROW) + lh(F_TINY), yy = py + (76 - h2) / 2; textt(x + 98, yy, F_ROW, nm, U_TEXT, w - 98); textt(x + 98, yy + lh(F_ROW), F_TINY, L("Configurações deste jogo", "This game's settings"), U_DIM, w - 98); }
+    py += 76 + 26; fill(x, py, w, 1, U_LINE); py += 26;
+    if (gs_n) {
+        const opt_t *o = gs_rows[gs_sel];
+        const char *on = ui_lang ? o->en : o->pt; int hf = text_w(F_TITLE, on) <= w ? F_TITLE : F_BIG;   // a name too long for one large line: the next size, in two
+        py += text_wrap(x, py + font_shift[hf], hf, on, U_TEXT, w, lh(hf), 2) + 8;
+        const char *hp = ui_lang ? o->help_en : o->help_pt;
+        if (hp && *hp) py += text_wrap(x, py + font_shift[F_SMALL], F_SMALL, hp, U_DIM, w, lh(F_SMALL), 5);
+        py += 22;
+        static const char *pd_pt[3] = {"O que o perfil do jogo escolheu", "Menos travadas, texturas mais leves", "30 fps, menos calor e mais bateria"};
+        static const char *pd_en[3] = {"What the game's profile chose", "Fewer hitches, lighter textures", "30 fps, less heat, more battery"};
+        int pre = !strcmp(o->key, "@@preset"), ci = opt_index(o), n = 0; char lb[200], v[600];
+        while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
+        if (!gs_pane) gs_ch = ci < 0 ? 0 : ci;
+        int ch = lh(F_ROW) + (pre ? lh(F_TINY) : 0) + 24, cg = 8, cv = (foot - 24 - py + cg) / (ch + cg), ct = 0; if (cv < 1) cv = 1;
+        if (n > cv) { ct = gs_ch - cv / 2; if (ct > n - cv) ct = n - cv; if (ct < 0) ct = 0; }
+        for (int i = ct; i < n && i < ct + cv; i++) {
+            int cy = py + (i - ct) * (ch + cg), on = i == ci, foc = gs_pane && i == gs_ch; opt_choice(o, i, lb, sizeof lb, v, sizeof v);
+            SDL_Color bg = on ? U_SELFILL : U_CARD;
+            rrect(x, cy, w, ch, 14, bg); if (foc) rframe(x, cy, w, ch, 14, 4, U_ACC);
+            circle(x + 36, cy + ch / 2, 14, on ? U_TEXT : U_DIM); circle(x + 36, cy + ch / 2, 11, bg); if (on) circle(x + 36, cy + ch / 2, 7, U_TEXT);
+            int yy = cy + (ch - lh(F_ROW) - (pre ? lh(F_TINY) : 0)) / 2;
+            textt(x + 70, yy, F_ROW, lb, U_TEXT, w - 90);
+            if (pre) textt(x + 70, yy + lh(F_ROW), F_TINY, ui_lang ? pd_en[i] : pd_pt[i], on ? U_TEXT : U_DIM, w - 90);
+            hit_fn(x, cy, w, ch, tap_gsch, i, 0);
+        }
+        if (n > cv) { int h = cv * (ch + cg) - cg, bh = h * cv / n, by = py + (h - bh) * ct / (n - cv); rrect(x + w + 16, py, 6, h, 3, U_CARD); rrect(x + w + 16, by, 6, bh, 3, U_FAINT); }
+    }
+    if (gs_pane) { const char *h[] = {"A", L("Escolher", "Choose"), "B", L("Voltar à lista", "Back to the list"), ""}; hints(h); }
+    else { const char *h[] = {"A", L("Ver opções", "See the choices"), "LT RT", L("Assunto", "Subject"), "X", L("Restaurar", "Reset"), "B", L("Voltar", "Back"), ""}; hints(h); }
+}
 static void gameset_handle(void) {
-    if (!gs_mode) { gameset_ess_handle(); return; }
+    if (press_lt() || press_lb()) { gs_subject(gs_cat - 1); return; }
+    if (press_rt() || press_rb()) { gs_subject(gs_cat + 1); return; }
+    if (gs_sel >= gs_n) { if (press_b()) go(SCR_GAME); return; }
+    const opt_t *o = gs_rows[gs_sel];
+    if (gs_pane) {
+        int n = 0; char lb[200], v[600]; while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
+        if (edge_up() && gs_ch > 0) gs_ch--;
+        if (edge_down() && gs_ch < n - 1) gs_ch++;
+        if (press_a()) { opt_pick(o, gs_ch); gs_keep(o); gs_pane = 0; return; }
+        if (press_b() || edge_left()) gs_pane = 0;
+        return;
+    }
     if (edge_up() && gs_sel > 0) gs_sel--;
     if (edge_down() && gs_sel < gs_n - 1) gs_sel++;
-    if (press_b()) { gs_mode = 0; gs_sel = 0; cache_clear(); return; }
-    if (press_lt()) { gs_cat = (gs_cat + GC_N - 1) % GC_N; gs_filter(); gs_sel = 0; cache_clear(); return; }
-    if (press_rt()) { gs_cat = (gs_cat + 1) % GC_N; gs_filter(); gs_sel = 0; cache_clear(); return; }
-    if (gs_sel >= gs_n) return;
-    const opt_t *o = gs_rows[gs_sel];
-    int dir = edge_right() || press_a() ? 1 : edge_left() ? -1 : 0;
-    if (press_x()) {
-        if (o->ini) { const char *def = !strcmp(o->key, "window") ? WINDOWS[def_window] : !strcmp(o->key, "fullscreen") ? (def_fullscreen ? "1" : "0")
-                                       : !strcmp(o->key, "volume") ? "80" : !strcmp(o->key, "hud") ? (def_hud ? "1" : "0") : "0"; opt_set(o, def); }
-        else opt_set(o, NULL);
-        cache_clear(); return;
-    }
-    if (!dir) return;
-    int n = 0; char lb[200], v[600];
-    while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
-    if (!n) return;
-    int i = opt_index(o); if (i < 0) i = 0;
-    i = (i + dir + n) % n;
-    opt_choice(o, i, lb, sizeof lb, v, sizeof v);
-    opt_set(o, v[0] ? v : (o->ini ? "0" : NULL));
-    cache_clear();
+    if (press_b()) { go(SCR_GAME); return; }
+    if (press_x()) { opt_reset(o); gs_keep(o); return; }
+    if (press_a()) { gs_pane = 1; gs_ch = opt_index(o) < 0 ? 0 : opt_index(o); return; }
+    int dir = edge_right() ? 1 : edge_left() ? -1 : 0;
+    if (dir) { opt_cycle(o, dir); gs_keep(o); }
 }
 // ---------- saves
 static char bk_dir[1300]; static char bk_name[64][80]; static int nbk;
@@ -4156,6 +4149,7 @@ static void mc_up(arow_t *r) {   // X: a mod that is on, one place up
 }
 static void row_opt(const char *key) {
     for (int i = 0; i < gs_nall; i++) if (!strcmp(gs_all[i]->key, key)) {
+        if (!gs_shown(gs_all[i])) return;
         const opt_t *o = gs_all[i]; int ci = opt_index(o); char lb[200] = "", v[600];
         if (ci < 0) snprintf(lb, sizeof lb, "%s", opt_value(o) ? opt_value(o) : ""); else opt_choice(o, ci, lb, sizeof lb, v, sizeof v);
         arow_t *r = row_add(RW_OPT, AC_NONE, ui_lang ? o->en : o->pt, lb, ci > 0 ? U_ACC : U_DIM, ui_lang ? o->help_en : o->help_pt); r->o = o;
@@ -4204,7 +4198,7 @@ static void area_rows(int a) {
             row_add(RW_HEAD, 0, L("Velocidade", "Speed"), "", U_DIM, "");
             row_opt("DM_FPS_TARGET"); row_opt("hud");
             row_add(RW_HEAD, 0, L("Imagem", "Picture"), "", U_DIM, "");
-            row_opt("fullscreen"); row_opt("window"); row_opt("DM_VK_PICTURE_ASPECT"); row_opt("DM_VK_STRETCH"); row_opt("DM_VK_PICTURE_SIZE");
+            row_opt("DM_OPMODE"); row_opt("@up"); row_opt("DM_VK_FSR_SHARP"); row_opt("DM_RES_SCALE"); row_opt("DM_VK_STRETCH"); row_opt("DM_VK_PICTURE_SIZE"); row_opt("DM_VK_PICTURE_ASPECT");
             row_add(RW_HEAD, 0, L("Driver", "Driver"), "", U_DIM, ""); row_opt("VKDRIVER");
             break;
         }
@@ -4213,10 +4207,10 @@ static void area_rows(int a) {
             for (int i = 0; i < gs_nall; i++) if (gs_is_dyn(gs_all[i]) && strcmp(gs_all[i]->key, "DM_FPS_TARGET") && strcmp(gs_all[i]->key, "DM_VK_PICTURE_ASPECT")) row_opt(gs_all[i]->key);
             if (narow == n0) row_add(RW_INFO, 0, L("Este jogo não tem opções próprias", "This game has no options of its own"), "", U_DIM, "");
             row_add(RW_HEAD, 0, L("Idioma e som", "Language and sound"), "", U_DIM, "");
-            row_opt("DM_LANG"); row_opt("volume"); row_opt("mute");
+            row_opt("DM_LANG"); row_opt("volume");
             break;
         }
-        case AR_CONTROLS: row_opt("DM_RUMBLE"); row_opt("DM_RUMBLE_GAIN"); row_opt("DM_PAD_MAP"); row_opt("DM_XBOX_LABELS"); row_opt("DM_MOTION"); row_opt("DM_MOTION_INVERT"); break;
+        case AR_CONTROLS: row_opt("DM_RUMBLE"); row_opt("DM_RUMBLE_GAIN"); row_opt("DM_PAD_MAP"); row_opt("DM_BUTTON_ICONS"); row_opt("DM_BUTTON_ICONS_COLOR"); row_opt("DM_XBOX_LABELS"); row_opt("DM_MOTION"); row_opt("DM_MOTION_INVERT"); break;
         case AR_SAVES: {
             static uint32_t last; if (sdl.GetTicks() - last > 1500) { last = sdl.GetTicks(); saves_scan(g); }
             row_add(RW_ACT, AC_COPYNOW, L("Fazer cópia agora", "Back up now"), "", U_TEXT, L("Guarda o save como está agora.", "Keeps the save as it is now."));
@@ -4838,7 +4832,7 @@ static void r_game_handle(void) {
     if (!press_a()) return;
     switch (game_sel) {
         case GA_PLAY: cache_clear(); play_game(g); break;
-        case GA_SET: gs_load(g); gs_sel = 0; gs_mode = 0; go(SCR_GAMESET); break;
+        case GA_SET: gs_load(g); gs_sel = 0; gs_pane = 0; gs_cat = GC_DISPLAY; gs_filter(); go(SCR_GAMESET); break;
         case GA_MODS: gs_load(g); mc_sel = 0; go(SCR_MODS); break;
         case GA_STEAM: { char err[300] = ""; int r = steam_add(g, err, sizeof err); (r ? say_ok : say_err)(r ? (r == 2 ? L("Atalho adicionado: reinicie a Steam para ver", "Shortcut added: restart Steam to see it") : L("Atalho atualizado", "Shortcut updated")) : err); break; }
         case GA_SAVES: saves_sel = 0; go(SCR_SAVES); break;
