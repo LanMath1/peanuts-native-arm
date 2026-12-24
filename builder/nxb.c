@@ -425,11 +425,11 @@ static int ctl_rumble = 1, ctl_rumble_gain = 100, ctl_motion = 1, ctl_inv_h, ctl
 // DM_LANG and DM_LANG_FALLBACK; the host picks among the game's own languages, hle_oe.c dm_lang; a game's page or in-game menu can choose its own)
 static char game_lang[12], game_lang2[12] = "en-US";
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
-static int ui_style, lib_view_r;   // Settings › App › Interface: 0 Peanuts Linux, 1 Peanuts Android; the Linux library's view (0 carousel, 1 grid, 2 list)
-static int set_ui = 1;    // Settings: its own layout (1 the list and a panel with the row picked; 0 the classic rows with their words)
-static int inst_ui = 1;   // Settings: the install page's right side while a queue runs (1 the new one: the game installing now, its steps, what comes next and what is done; 0 the classic one)
+static int lib_view_r;   // the library's view: 0 carousel, 1 grid, 2 list
+static int ui_detail;    // Settings › App › Detail on screen: 0 less (the essentials), 1 more (mods, saves, versions...)
 static int ui_theme, lib_order, auto_saves = 1;   // Settings: the theme (ui.c THEMES); the library order (0 name, 1 last played, 2 most played, 3 last installed); a copy of the save after each run
-static int ui_lang, lib_view, wizard_done;   // ui.c: 0 Portuguese / 1 English; 0 carousel, 1 grid, 2 list; the first-run wizard finished
+static int ui_lang, wizard_done;   // ui.c: 0 Portuguese / 1 English; the first-run wizard finished
+#define L(pt, en) (ui_lang ? (en) : (pt))
 
 // Fedora / armadaOS, Debian / Ubuntu, then Arch / Pocknix layouts
 #include "ui_font.h"
@@ -466,9 +466,9 @@ static void fonts_open(void) {
     }
 }
 static const int F_TITLE = 0, F_BIG = 1, F_ROW = 2, F_SMALL = 3, F_TINY = 4;
-static const SDL_Color C_BG = {13, 15, 19, 255}, C_PANEL = {22, 26, 33, 250}, C_HEAD = {28, 34, 48, 255},
-    C_SEL = {43, 58, 85, 255}, C_TEXT = {230, 236, 242, 255}, C_DIM = {152, 160, 174, 255},
-    C_ACCENT = {90, 160, 255, 255}, C_BAD = {224, 90, 90, 255}, C_GOOD = {76, 195, 138, 255},
+static const SDL_Color C_PANEL = {22, 26, 33, 250},
+    C_DIM = {152, 160, 174, 255},
+    C_BAD = {224, 90, 90, 255}, C_GOOD = {76, 195, 138, 255},
     C_LINE = {60, 68, 84, 255};
 
 typedef struct { char key[320]; SDL_Texture *t; int w, h; } tex_t;
@@ -1080,16 +1080,13 @@ static void load_config(void) {
         else if (!strcmp(line, "lang")) ui_lang = !strcmp(v, "en");
         else if (!strcmp(line, "game_lang")) snprintf(game_lang, sizeof game_lang, "%s", v);
         else if (!strcmp(line, "game_lang2")) snprintf(game_lang2, sizeof game_lang2, "%s", v);
-        else if (!strcmp(line, "view")) { lib_view = atoi(v); if (lib_view < 0 || lib_view > 4) lib_view = 0; }
         else if (!strcmp(line, "wizard")) wizard_done = atoi(v) != 0;
         else if (!strcmp(line, "theme")) ui_theme = atoi(v);
-        else if (!strcmp(line, "style")) ui_style = atoi(v) != 0;
         else if (!strcmp(line, "rview")) { lib_view_r = atoi(v); if (lib_view_r < 0 || lib_view_r > 2) lib_view_r = 0; }
         else if (!strcmp(line, "order")) { lib_order = atoi(v); if (lib_order < 0 || lib_order > 3) lib_order = 0; }
         else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale >= 0 && ui_scale <= 2) ui_scale = ui_scale == 0 ? 90 : ui_scale == 2 ? 115 : 100; if (ui_scale < 80 || ui_scale > 150) ui_scale = 100; }
         else if (!strcmp(line, "auto_saves")) auto_saves = atoi(v) != 0;
-        else if (!strcmp(line, "inst_ui")) inst_ui = atoi(v) != 0;
-        else if (!strcmp(line, "set_ui")) set_ui = atoi(v) != 0;
+        else if (!strcmp(line, "detail")) ui_detail = atoi(v) != 0;
         else if (!strcmp(line, "rumble")) ctl_rumble = atoi(v) != 0;
         else if (!strcmp(line, "rumble_gain")) { ctl_rumble_gain = atoi(v); if (ctl_rumble_gain < 25) ctl_rumble_gain = 25; if (ctl_rumble_gain > 200) ctl_rumble_gain = 200; }
         else if (!strcmp(line, "motion")) ctl_motion = atoi(v) != 0;
@@ -1139,10 +1136,10 @@ static void save_config(void) {
     if (g_shot) return;
     FILE *f = fopen(g_config, "w");
     if (!f) return;
-    fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nview=%d\nwizard=%d\n",
+    fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%d\nhud=%d\nlang=%s\nwizard=%d\n",
             keys_path, builds_dir, games_dir, addons_dir, host_path, WINDOWS[def_window], def_fullscreen, def_volume, def_hud,
-            ui_lang ? "en" : "pt", lib_view, wizard_done);
-    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nstyle=%d\nrview=%d\ninst_ui=%d\nset_ui=%d\n", lib_order, ui_scale, auto_saves, ui_theme, ui_style, lib_view_r, inst_ui, set_ui);
+            ui_lang ? "en" : "pt", wizard_done);
+    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nrview=%d\ndetail=%d\n", lib_order, ui_scale, auto_saves, ui_theme, lib_view_r, ui_detail);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\nxbox_labels=%d\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_xbox, ctl_padmap);
     fprintf(f, "game_lang=%s\ngame_lang2=%s\n", game_lang, game_lang2);
@@ -2075,16 +2072,16 @@ static int dlc_build_start(void) {   // pn_dlc.py beside build_host.sh (the AppI
     return 1;
 }
 static int build_start(void) {
-    if (!tools_ok()) { snprintf(msg, sizeof msg, "Ferramentas nao instaladas: Settings > Ferramentas de build (A)"); msg_until = sdl.GetTicks() + 7000; return 0; }
+    if (!tools_ok()) { snprintf(msg, sizeof msg, "%s", L("Faltam as ferramentas de build: Configurações › Console", "The build tools are missing: Settings › Console")); msg_until = sdl.GetTicks() + 7000; return 0; }
     if (g_dlc_job) {   // a new DLC only (queue_prepare)
         if (!is_file(build_keys)) { snprintf(msg, sizeof msg, "prod.keys nao encontrado"); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset(); prog_start(sdl.GetTicks());
-        if (dlc_build_start() != 1) { bld.active = 0; snprintf(msg, sizeof msg, "Nao consegui importar a DLC"); msg_until = sdl.GetTicks() + 5000; return 0; }
+        if (dlc_build_start() != 1) { bld.active = 0; snprintf(msg, sizeof msg, "%s", L("Não consegui importar a DLC", "The DLC could not be imported")); msg_until = sdl.GetTicks() + 5000; return 0; }
         return 1;
     }
-    if (!py_modules_ok()) { snprintf(msg, sizeof msg, "Ferramentas incompletas (o Python delas nao abre): reinstale em Settings > Ferramentas de build"); msg_until = sdl.GetTicks() + 9000; return 0; }
+    if (!py_modules_ok()) { snprintf(msg, sizeof msg, "%s", L("Ferramentas incompletas: instale de novo em Configurações › Console", "The tools are incomplete: install them again in Settings › Console")); msg_until = sdl.GetTicks() + 9000; return 0; }
     if (bld.host_only) {   // the game is built: only its own host is missing
-        if (!bld.final[0]) { snprintf(msg, sizeof msg, "Pasta do jogo nao encontrada"); msg_until = sdl.GetTicks() + 4000; return 0; }
+        if (!bld.final[0]) { snprintf(msg, sizeof msg, "%s", L("A pasta do jogo não foi encontrada", "The game's folder was not found")); msg_until = sdl.GetTicks() + 4000; return 0; }
         bld_reset();
         bld.phase = 1;
         prog_start(sdl.GetTicks());
@@ -2097,7 +2094,7 @@ static int build_start(void) {
         }
         return 1;
     }
-    if (!is_file(base_file)) { snprintf(msg, sizeof msg, "Escolha o jogo base (.nsp)"); msg_until = sdl.GetTicks() + 4000; return 0; }
+    if (!is_file(base_file)) { snprintf(msg, sizeof msg, "%s", L("O arquivo do jogo base não foi encontrado", "The base game's file was not found")); msg_until = sdl.GetTicks() + 4000; return 0; }
     if (!is_file(build_keys)) { snprintf(msg, sizeof msg, "prod.keys nao encontrado"); msg_until = sdl.GetTicks() + 4000; return 0; }
     mkdir_p(builds_dir);
     bld_reset();   // before bld.inc is set: the reset zeroes the whole struct
@@ -2299,14 +2296,15 @@ static int queue_prepare(int i) {
 static int queue_start(void) {
     int i = queue_next();
     if (i < 0) {
-        snprintf(msg, sizeof msg, "Marque ao menos um jogo na lista (A)");
+        snprintf(msg, sizeof msg, "%s", L("Escolha ao menos um jogo", "Pick at least one game"));
         msg_until = sdl.GetTicks() + 4000;
         return 0;
     }
     if (!queue_prepare(i)) return 0;
     qactive = 1; qdone = 0;
     qtotal = queue_left();
-    return build_start();
+    if (build_start()) return 1;
+    qactive = 0; qtotal = 0; return 0;   // it did not start (msg says why): no queue runs
 }
 static void queue_advance(void) {
     if (!qactive) return;
@@ -2315,11 +2313,11 @@ static void queue_advance(void) {
         qactive = 0;
         qpaused = 0;
         qtotal = 0;
-        snprintf(msg, sizeof msg, "Fila concluida");
+        snprintf(msg, sizeof msg, "%s", L("Fila concluída", "Queue finished"));
         msg_until = sdl.GetTicks() + 5000;
         return;
     }
-    build_start();
+    if (!build_start()) { qactive = 0; qpaused = 0; qtotal = 0; }
 }
 // The queue stops after each game; the next one only starts when the player asks (A on "Retomar fila").
 static void queue_resume(void) {
@@ -2329,11 +2327,11 @@ static void queue_resume(void) {
     if (i < 0 || !queue_prepare(i)) {
         qactive = 0;
         qtotal = 0;
-        snprintf(msg, sizeof msg, "Fila concluida");
+        snprintf(msg, sizeof msg, "%s", L("Fila concluída", "Queue finished"));
         msg_until = sdl.GetTicks() + 5000;
         return;
     }
-    build_start();
+    if (!build_start()) { qactive = 0; qtotal = 0; }
 }
 // Games that are already built but still have no host of their own get it on their own: the profile is what the
 // host is compiled from, so this is the per-game integration, done as soon as the list is detected.
@@ -2351,7 +2349,7 @@ static void auto_host_queue(void) {
     }
     if (!n || !is_file(build_keys)) return;
     fprintf(stderr, "nxb: auto: host de %d jogo(s)\n", n);
-    snprintf(msg, sizeof msg, "Compilando o host de %d jogo(s) automaticamente", n);
+    snprintf(msg, sizeof msg, L("Atualizando o host de %d jogo(s)", "Updating the host of %d game(s)"), n);
     msg_until = sdl.GetTicks() + 6000;
     queue_start();
 }
@@ -2463,7 +2461,7 @@ static void build_pump(void) {
             qactive = 0;
             qpaused = 0;
             qtotal = 0;
-            snprintf(msg, sizeof msg, "Fila concluida");
+            snprintf(msg, sizeof msg, "%s", L("Fila concluída", "Queue finished"));
             msg_until = sdl.GetTicks() + 5000;
         }
         if (!bld.canceled) tab = TAB_LOG;
@@ -2476,7 +2474,7 @@ static void build_pump(void) {
 // Steam app id) and back to ours when it closes, so the builder is still there after the player quits.
 static void save_auto(const game_t *g);   // ui.c: the save copy after a run (Settings › Games)
 static int play_game(game_t *g) {
-    if (!g->playable) { snprintf(msg, sizeof msg, "Pack ausente para este .nup"); msg_until = sdl.GetTicks() + 4000; return 0; }
+    if (!g->playable) { snprintf(msg, sizeof msg, "%s", L("Este jogo está incompleto: instale de novo", "This game is incomplete: install it again")); msg_until = sdl.GetTicks() + 4000; return 0; }
     ensure_game_settings(g);
     // A game folder with its own host starts through its run.sh: the same start as a Steam shortcut to it, or as
     // the folder copied to another console. The old layouts (no folder, or no host of its own yet) start as before.
@@ -2516,7 +2514,7 @@ static int play_game(game_t *g) {
     }
     if (p < 0) {
         if (sdl.ShowWindow) sdl.ShowWindow(win);
-        snprintf(msg, sizeof msg, "Nao foi possivel iniciar o jogo");
+        snprintf(msg, sizeof msg, "%s", L("Não foi possível abrir o jogo", "The game could not be started"));
         msg_until = sdl.GetTicks() + 4000;
         return 0;
     }
@@ -2539,7 +2537,7 @@ static int play_game(game_t *g) {
         status_start();
         return 1;
     }
-    snprintf(msg, sizeof msg, "Jogo encerrado");
+    snprintf(msg, sizeof msg, "%s", L("Jogo encerrado", "Game closed"));
     msg_until = sdl.GetTicks() + 3000;
     return 1;
 }
@@ -2550,24 +2548,6 @@ static int sel[TAB_N];
 static void run_installer_ui(void);   // defined with the installer (needs the window)
 
 
-static void draw_footer(const char *hint) {
-    int y = DH - 64;
-    fill(0, y - 12, DW, 2, C_LINE);
-    text(70, y, F_SMALL, hint, C_DIM, DW - 560);
-    const char *ai = getenv("APPIMAGE");
-    const char *nm = ai ? strrchr(ai, '/') : NULL;
-    nm = nm ? nm + 1 : (ai && *ai ? ai : "dev");
-    char v[320];
-    snprintf(v, sizeof v, "nxb %s · %s", NXB_VERSION, nm);
-    text_right(DW - 70, y, F_TINY, v, C_DIM);
-}
-static void draw_msg(void) {
-    if (sdl.GetTicks() < msg_until && msg[0]) {
-        int w = text_w(F_SMALL, msg) + 60;
-        fill((DW - w) / 2, DH - 150, w, 50, C_HEAD);
-        text_center(DW / 2, DH - 140, F_SMALL, msg, C_TEXT);
-    }
-}
 static void draw_log_box(int x, int y, int w, int h, int maxlines) {
     fill(x, y, w, h, C_PANEL);
     frame(x, y, w, h, C_LINE);
@@ -2589,16 +2569,13 @@ static void draw_log_box(int x, int y, int w, int h, int maxlines) {
 
 
 // ------------------------------------------------------------------ input
-static int dest_active;
-static void dest_open(void);
-static void dest_handle(void);
-static void screen_dest(void);
 
 
 
-// ------------------------------------------------------------------ destination menu
-// "Onde salvar os jogos": the two places that matter (the user's home, a mounted SD card), plus the browser.
-static int dest_active, dest_sel, dest_n;
+
+// ------------------------------------------------------------------ where the games are installed
+// The places Settings lists (ui.c S_DEST): the user's home, a mounted SD card, the folder in use when it is neither, and the file browser
+static int dest_n;
 static char dest_path[6][1024];
 static char dest_label[6][200];
 
@@ -2611,13 +2588,11 @@ static void dest_add(const char *path, const char *label) {
     snprintf(dest_label[dest_n], sizeof dest_label[0], "%s", label);
     dest_n++;
 }
-static void dest_open(void) {
-    dest_n = 0; dest_sel = 0;
-    const char *home = g_home;
+static void dest_scan(void) {
+    dest_n = 0;
     char p[1024], l[200];
-    snprintf(p, sizeof p, "%s/peanuts-games", home);
-    snprintf(l, sizeof l, "Home  (%s)", home);
-    dest_add(p, l);
+    snprintf(p, sizeof p, "%s/peanuts-games", g_home);
+    dest_add(p, "Home");
     // mounted SD cards and other removable media, from /proc/mounts (read-only ones are skipped)
     FILE *f = fopen("/proc/mounts", "r");
     if (f) {
@@ -2629,36 +2604,30 @@ static void dest_open(void) {
             if (!strcmp(mnt, "/run/media") || !strcmp(mnt, "/media") || !strcmp(mnt, "/mnt")) continue;
             if (!strcmp(opts, "ro") || !strncmp(opts, "ro,", 3)) continue;
             snprintf(p, sizeof p, "%s/peanuts-games", mnt);
-            snprintf(l, sizeof l, "SD card  (%s)", mnt);
-            dest_add(p, l);
+            snprintf(l, sizeof l, "%s", ui_lang ? "SD card" : "Cartão SD");
+            if (dest_n < 4) dest_add(p, l);
         }
         fclose(f);
     }
-    dest_add("", "Outra pasta...");
-    dest_active = 1;
-    cache_clear();
+    int in = 0; for (int i = 0; i < dest_n; i++) if (!strcmp(dest_path[i], builds_dir)) in = 1;
+    if (!in) dest_add(builds_dir, ui_lang ? "The folder in use" : "Pasta em uso");
+    dest_add("", ui_lang ? "Another folder…" : "Outra pasta…");
 }
-static void dest_choose(void) {
-    if (dest_sel < 0 || dest_sel >= dest_n) return;
-    if (!dest_path[dest_sel][0]) { dest_active = 0; pick_start(PICK_BUILDS); return; }
+static void dest_choose(int k) {
+    if (k < 0 || k >= dest_n) return;
+    if (!dest_path[k][0]) { dest_n = 0; pick_start(PICK_BUILDS); return; }
+    if (!strcmp(dest_path[k], builds_dir)) return;
     char old[1024]; snprintf(old, sizeof old, "%s", builds_dir);
-    snprintf(builds_dir, sizeof builds_dir, "%s", dest_path[dest_sel]);
+    snprintf(builds_dir, sizeof builds_dir, "%s", dest_path[k]);
     mkdir_p(builds_dir);
     migrate_saves(old, builds_dir);   // the games built in the old layout keep their progress
     save_config();
     scan_library();
     detect_games();
-    dest_active = 0;
-    snprintf(msg, sizeof msg, "Jogos em %s", builds_dir);
+    snprintf(msg, sizeof msg, ui_lang ? "Games in %s" : "Jogos em %s", builds_dir);
     msg_until = sdl.GetTicks() + 5000;
     fprintf(stderr, "nxb: destino %s\n", builds_dir);
-    cache_clear();
-}
-static void dest_handle(void) {
-    if (press_b() || press_start()) { dest_active = 0; cache_clear(); return; }
-    if (edge_up()) dest_sel = (dest_sel + dest_n - 1) % dest_n;
-    if (edge_down()) dest_sel = (dest_sel + 1) % dest_n;
-    if (press_a()) dest_choose();
+    dest_n = 0; cache_clear();
 }
 
 static int copy_file(const char *src, const char *dst) {
@@ -2705,24 +2674,6 @@ static void migrate_saves(const char *from, const char *to) {
     closedir(d);
     fprintf(stderr, "nxb: saves migrados de %s\n", from);
 }
-
-static void screen_dest(void) {
-    fill(0, 0, DW, DH, C_BG);
-    text(70, 40, F_TITLE, "Onde salvar os jogos", C_TEXT, 0);
-    char cur[1200]; snprintf(cur, sizeof cur, "agora: %s", builds_dir);
-    text(70, 118, F_SMALL, cur, C_DIM, DW - 140);
-    int x = 90, y = 190, w = DW - 180, rh = 96;
-    for (int i = 0; i < dest_n; i++) {
-        int ry = y + i * rh;
-        if (i == dest_sel) fill(x, ry - 6, w, rh - 4, C_SEL);
-        text(x + 34, ry + 4, F_ROW, dest_label[i], dest_path[i][0] ? C_TEXT : C_DIM, w - 80);
-        if (dest_path[i][0]) text(x + 34, ry + 44, F_SMALL, dest_path[i], C_DIM, w - 80);
-    }
-    draw_footer("A escolher    B / START cancelar");
-    draw_msg();
-}
-
-
 
 // ------------------------------------------------------------------ the interface (ui.c) and its images (stb, from the repo: build.sh)
 #define STB_IMAGE_IMPLEMENTATION
@@ -2775,23 +2726,39 @@ static int shot_save(const char *path) {
     free(px);
     return ok;
 }
+// NXB_KEYS (tests): the pad's buttons pressed by itself, one after another ("down a lt start"), "wait=<ms>", "shot=<file.bmp>" for the screen as it is, and "quit"
+static int keys_script(pads_t *p) {   // 1 when it asks to quit
+    static char b[4000]; static char *sv; static uint32_t next; static int on;
+    if (!on) { const char *k = getenv("NXB_KEYS"); if (!k) { on = -1; return 0; } snprintf(b, sizeof b, "%s", k); sv = b; on = 1; next = sdl.GetTicks() + 400; }
+    if (on < 0 || sdl.GetTicks() < next) return 0;
+    char *t = strsep(&sv, " \n"); if (!t) { on = -1; return 0; }
+    next = sdl.GetTicks() + 90;   // the turns between two leave every button up
+    if (!strncmp(t, "wait=", 5)) next = sdl.GetTicks() + (uint32_t)atoi(t + 5);
+    else if (!strncmp(t, "shot=", 5)) { fprintf(stderr, "nxb: shot %s: %s\n", t + 5, shot_save(t + 5) ? "ok" : "failed"); }
+    else if (!strcmp(t, "quit")) return 1;
+    else {
+        struct { const char *n; int *v; } m[] = {{"up", &p->up}, {"down", &p->down}, {"left", &p->left}, {"right", &p->right}, {"a", &p->a}, {"b", &p->b}, {"x", &p->x}, {"y", &p->y},
+            {"lb", &p->lb}, {"rb", &p->rb}, {"lt", &p->lt}, {"rt", &p->rt}, {"start", &p->start}, {"sel", &p->sel}};
+        for (size_t i = 0; i < sizeof m / sizeof *m; i++) if (!strcmp(t, m[i].n)) *m[i].v = 1;
+    }
+    return 0;
+}
 static void shot_setup(const char *name) {
-    // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, game, gameset, saves, copy, settings, wizard0..5, confirm
+    // the new screens: lib0 / lib1 / lib2 (carousel, grid, list), install, install_busy, game, gameset, settings, wizard0..5, confirm
     if (getenv("NXB_LANG")) ui_lang = !strcmp(getenv("NXB_LANG"), "en");
     if (getenv("NXB_SCALE")) { ui_scale = atoi(getenv("NXB_SCALE")); fonts_open(); cache_clear(); }
-    if (getenv("NXB_STYLE")) { ui_style = atoi(getenv("NXB_STYLE")) != 0; if (!getenv("NXB_THEME")) { ui_theme = ui_style ? 7 : 0; theme_apply(); } }
     if (getenv("NXB_THEME")) { ui_theme = atoi(getenv("NXB_THEME")); theme_apply(); }
     if (getenv("NXB_TOAST")) { const char *t = getenv("NXB_TOAST"); say_k(t[0] - '0', t + 2); }   // "kind:text"
-    if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; game_sel = lib_sel; }
+    if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; }
+    if (getenv("NXB_DETAIL")) ui_detail = atoi(getenv("NXB_DETAIL")) != 0;
     if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.1.3"); upd.app_size = 491904; upd.got = 200000; upd.tools_size = 461943515; }   // --shot settings: the update row's states
     if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
-    if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view = name[3] - '0'; if (getenv("NXB_FILTER")) home_filter = atoi(getenv("NXB_FILTER")); if (getenv("NXB_HSEL")) home_sel = atoi(getenv("NXB_HSEL")); if (getenv("NXB_TOOL")) { home_focus = 1; home_tool = atoi(getenv("NXB_TOOL")); } if (getenv("NXB_STEAMALL")) steam_all(); return; }
-    if (!strcmp(name, "install")) {   // NXB_IFILTER 0..3 (supported, not supported, updates, uninstall), NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
+    if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view_r = (name[3] - '0') % 3; return; }   // NXB_SEL: the game
+    if (!strcmp(name, "install")) {   // NXB_IFILTER 0..4 (to install, not supported, updates, uninstall, the queue), NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
         scr = SCR_INSTALL;
-        if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % 4;
+        if (getenv("NXB_IFILTER")) inst_filter = atoi(getenv("NXB_IFILTER")) % INST_NF;
         if (getenv("NXB_IFOCUS")) inst_focus = atoi(getenv("NXB_IFOCUS"));
         if (getenv("NXB_IPANEL")) inst_panel = atoi(getenv("NXB_IPANEL"));
-        if (getenv("NXB_INSTUI")) inst_ui = atoi(getenv("NXB_INSTUI"));
         if (getenv("NXB_ISEL")) inst_sel = atoi(getenv("NXB_ISEL"));
         if (getenv("NXB_UNASK")) { static int r[MAXG]; int n = un_rows(r); if (n) un_ask(r[inst_sel < n ? inst_sel : 0]); if (getenv("NXB_CSEL")) confirm_sel = atoi(getenv("NXB_CSEL")); }   // Uninstall: the question
         if (getenv("NXB_IQ")) { char q[200]; snprintf(q, sizeof q, "%s", getenv("NXB_IQ")); for (char *sv = NULL, *t = strtok_r(q, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) queue_mark(atoi(t), 1); }
@@ -2802,27 +2769,18 @@ static void shot_setup(const char *name) {
         queue_mark(1, 1); queue_mark(3, 1); queue_mark(2, 1);
         snprintf(qapp, sizeof qapp, "%s", det[1].app);
         prog_start(sdl.GetTicks()); prog_seg(SEG_SHADERS, 0.4, "traduzindo os shaders  ·  11200 / 27984"); prog.eta_sec = 1500;
-        if (getenv("NXB_INSTUI")) inst_ui = atoi(getenv("NXB_INSTUI"));
         if (getenv("NXB_ISEL")) inst_sel = atoi(getenv("NXB_ISEL"));
-        shot_done_demo();
+        inst_filter = getenv("NXB_IFILTER") ? atoi(getenv("NXB_IFILTER")) % INST_NF : IF_QUEUE;
         return;
     }
-    if (!strcmp(name, "game") && ngames) {   // NXB_GAME: the game; NXB_AREA: the area open; NXB_ROW: its row; NXB_PLAY: the focus on Play
-        game_open(getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0, getenv("NXB_AREA") ? atoi(getenv("NXB_AREA")) : -1);
-        if (getenv("NXB_TILE")) gp_tile = atoi(getenv("NXB_TILE")); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); gp_play = getenv("NXB_PLAY") != NULL; return;
+    if (!strcmp(name, "game") && ngames) {   // NXB_GAME: the game; NXB_SUB 0..5: the subject (the game, settings, mods, saves, Steam, files); NXB_ROW: its row; NXB_PANE: the focus on the panel's choices
+        game_open(getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0, getenv("NXB_SUB") ? atoi(getenv("NXB_SUB")) % GP_N : 0);
+        if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); gp_pane = getenv("NXB_PANE") != NULL; return;
     }
-    if (!strcmp(name, "mods") && ngames) { game_open(getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0, -1); scr = SCR_MODS; if (getenv("NXB_ROW")) mc_sel = atoi(getenv("NXB_ROW")); return; }
-    if (!strcmp(name, "builds")) { scr = SCR_INSTALL; if (getenv("NXB_BTAB")) bp_tab = atoi(getenv("NXB_BTAB")); if (getenv("NXB_SEL")) bp_sel = atoi(getenv("NXB_SEL"));
-        if (getenv("NXB_BUSY") && ndet >= 4) { qactive = 1; bld.active = 1; queue_mark(1, 1); queue_mark(3, 1); queue_mark(2, 1); snprintf(qapp, sizeof qapp, "%s", det[1].app);
-            prog_start(sdl.GetTicks()); prog_seg(SEG_SHADERS, 0.4, "traduzindo os shaders  ·  11200 / 27984"); prog.eta_sec = 1500; }
-        return; }
     if (!strcmp(name, "fail") && ndet) { scr = SCR_INSTALL; fail_open = 1; snprintf(fail_app, sizeof fail_app, "%s", det[0].app); pretty_name(det[0].name, fail_name, sizeof fail_name);
                                          snprintf(fail_err, sizeof fail_err, "%s", getenv("NXB_ERR") ? getenv("NXB_ERR") : "[RED] main build 0123456789abcdef is none of the profile's builds"); return; }
-    if (!strcmp(name, "det")) { int k = getenv("NXB_DET") ? atoi(getenv("NXB_DET")) : 0; if (k < ndet) det_open(k); if (getenv("NXB_ROW")) gp_row = atoi(getenv("NXB_ROW")); return; }
     if (!strcmp(name, "gameset") && ngames) { cur_game = getenv("NXB_GAME") ? atoi(getenv("NXB_GAME")) : 0; gs_pane = getenv("NXB_GSPANE") != NULL; if (getenv("NXB_GSCAT")) gs_cat = atoi(getenv("NXB_GSCAT")) % GC_N; gs_load(&games[cur_game]); scr = SCR_GAMESET; return; }
-    if (!strcmp(name, "saves") && ngames) { cur_game = 0; scr = SCR_SAVES; return; }
-    if (!strcmp(name, "copy") && ngames) { cur_game = 0; dest_for = 1; scr = SCR_DEST; return; }
-    if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; if (getenv("NXB_SETUI")) set_ui = atoi(getenv("NXB_SETUI")); if (getenv("NXB_SSEL")) set_sel = atoi(getenv("NXB_SSEL")); return; }
+    if (!strcmp(name, "settings")) { scr = SCR_SETTINGS; if (getenv("NXB_SSEL")) set_sel = atoi(getenv("NXB_SSEL")); set_pane = getenv("NXB_SPANE") != NULL; return; }
     if (!strcmp(name, "padmap")) {   // NXB_PADMAP: a spec to show; NXB_PMSEL: the row; NXB_PMPOP=auto|seq|one, NXB_PMSTEP: the small window and its step
         pm_parse(getenv("NXB_PADMAP") ? getenv("NXB_PADMAP") : ctl_padmap, pm_cur); pm_sel = getenv("NXB_PMSEL") ? atoi(getenv("NXB_PMSEL")) : 0; scr = SCR_PADMAP;
         const char *pp = getenv("NXB_PMPOP");
@@ -2867,7 +2825,6 @@ static void shot_setup(const char *name) {
         else snprintf(bld.err, sizeof bld.err, "[RED] no base game among the inputs");
     }
     else if (!strcmp(name, "picker")) { pick_start(getenv("NXB_PKMODE") ? atoi(getenv("NXB_PKMODE")) : PICK_GAMES); if (getenv("NXB_PKF")) { pk_focus = atoi(getenv("NXB_PKF")); pk_places(); pk_place = 1; } if (getenv("NXB_PKSEL")) pick_sel = atoi(getenv("NXB_PKSEL")); }
-    else if (!strcmp(name, "dest")) { tab = TAB_BUILD; sel[TAB_BUILD] = 3; dest_open(); }
     else if (!strcmp(name, "play_queue") || !strcmp(name, "play_paused")) {
         tab = TAB_PLAY; sel[TAB_PLAY] = 0;
         snprintf(games_dir, sizeof games_dir, "%s", g_src);
@@ -3247,11 +3204,11 @@ static void run_installer_ui(void) {
         sdl.Delay(50);
     }
     if (tools_ok()) {
-        snprintf(msg, sizeof msg, "Ferramentas instaladas em %s", g_app);
+        snprintf(msg, sizeof msg, "%s", L("Ferramentas instaladas", "Tools installed"));
         msg_until = sdl.GetTicks() + 6000;
         fprintf(stderr, "nxb: ferramentas instaladas em %s\n", g_app);
     } else {
-        snprintf(msg, sizeof msg, "Ferramentas nao instaladas (log em %s)", inst.logpath[0] ? inst.logpath : g_app);
+        snprintf(msg, sizeof msg, L("As ferramentas não foram instaladas (log em %s)", "The tools were not installed (log in %s)"), inst.logpath[0] ? inst.logpath : g_app);
         msg_until = sdl.GetTicks() + 8000;
         fprintf(stderr, "nxb: ferramentas nao instaladas (log %s)\n", inst.logpath[0] ? inst.logpath : g_app);
     }
@@ -3561,6 +3518,7 @@ int main(int argc, char **argv) {
         upd_pump();
         keys_merge(&cur);   // the keyboard works in the screens and in the picker alike
         touch_merge(&cur);  // and the touchscreen: what a tap pressed, a drag's steps
+        if (keys_script(&cur)) running = 0;
         // The screen blanked while installing (Select, ui.c): anything on the pad or the keyboard lights it again, and that press does nothing else
         if (ui_blank && !bld.active && !qactive) { ui_blank = 0; cache_clear(); fprintf(stderr, "nxb: screen on: the install queue ended\n"); }   // the queue is done (or failed): light the screen to show it
         // Only a press that starts after everything was let go lights it: the Select that blanked it is still down for a few frames
@@ -3570,7 +3528,6 @@ int main(int argc, char **argv) {
             else if (any_input()) { ui_blank = 0; prev = cur; cache_clear(); fprintf(stderr, "nxb: screen on\n"); }
         }
         else if (bld.active && press_sel()) { ui_blank = 1; blank_armed = 0; fprintf(stderr, "nxb: screen off while installing\n"); }
-        else if (dest_active) { dest_handle(); }
         else if (pick_active) { pick_ui_handle(); }
         else ui_handle();
         now = sdl.GetTicks();

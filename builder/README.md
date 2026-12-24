@@ -97,8 +97,8 @@ Se a instalação falhar, o app **não abre o builder em silêncio**: mostra o m
 `peanuts-tools.tar.zst` ao lado do AppImage ou num SD) ou **B** continuar sem as ferramentas. O download
 tenta `curl`, depois `wget`, depois `python3`.
 
-O rodapé mostra **`nxb 0.1.2 · <nome do AppImage>`**, e **Settings → Ferramentas de build** mostra
-`OK`/`ausentes` com **A** para instalar/reinstalar.
+O rodapé mostra **`nxb 0.1.2 · <nome do AppImage>`**, e **Configurações → Console** mostra as ferramentas de build
+(`OK` ou `Faltam`), com **A** para instalar de novo.
 
 O **completo** é o mesmo app com o pacote embutido (`NXB_TOOLS_PKG` aponta para dentro do AppImage), então
 funciona sem rede e sem nenhum arquivo ao lado — é a versão portátil para levar no SD.
@@ -156,5 +156,9 @@ Pastas feitas por um nxb antigo são convertidas no primeiro Play, ou com `./nxb
   - `NXB_DRY=1 ./nxb --build-test <base.nsp> [update.nsp ...]` — um build em dry-run.
   - `./nxb --queue-test <pasta dos jogos> [pasta de updates]` — detecção + fila inteira em dry-run.
   - `./nxb --finish-test <pasta .incoming>` — exercita a montagem da pasta final.
-  - `SDL_RENDER_DRIVER=software ./nxb --shot <aba> /tmp/x.bmp` (`play`, `build`, `settings`, `log`,
-    `log_fail`, `picker`).
+  - `SDL_RENDER_DRIVER=software ./nxb --shot <tela> /tmp/x.bmp`: `lib0` a `lib2` (carrossel, grade, lista), `install`,
+    `install_busy`, `game`, `gameset`, `settings`, `padmap`, `picker`, `wizard0` a `wizard6`, `confirm`, `fail`, `notes`. As
+    variáveis `NXB_GAME`, `NXB_SUB`, `NXB_ROW`, `NXB_IFILTER`, `NXB_CAT`, `NXB_SSEL`, `NXB_DETAIL`, `NXB_SCALE`, `NXB_THEME` e
+    `NXB_LANG` escolhem o que aparece (`shot_setup` em `nxb.c`).
+  - `NXB_KEYS="x wait=200 rt a shot=/tmp/x.bmp quit" ./nxb` aperta os botões sozinho, um por vez, e grava a tela quando pedido.
+    Com `SDL_VIDEODRIVER=dummy NXB_WINDOWED=1` roda até sem monitor.

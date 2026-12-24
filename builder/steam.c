@@ -65,19 +65,22 @@ static unsigned char *read_all(const char *path, size_t *n) {
     fclose(f); *n = p ? (size_t)sz : 0; return p;
 }
 static void steam_exe_of(const game_t *g, char *out, size_t n) { snprintf(out, n, "\"%s/run.sh\"", g->dir); }
+// whether Steam has the game's shortcut: the list of its shortcuts' programs is read again every three seconds, or after a change here (steam_dirty)
+static int steam_dirty;
 static int steam_has(const game_t *g) {
-    static char last_dir[700]; static int last_has; static uint32_t last_t;
-    if (!strcmp(last_dir, g->dir) && sdl.GetTicks() - last_t < 3000) return last_has;
-    snprintf(last_dir, sizeof last_dir, "%s", g->dir); last_t = sdl.GetTicks(); last_has = 0;
-    char cfg[1400]; if (!steam_user_dir(cfg, sizeof cfg)) return 0;
-    char path[1500]; snprintf(path, sizeof path, "%s/shortcuts.vdf", cfg);
-    size_t n; unsigned char *p = read_all(path, &n); if (!p) return 0;
+    static char (*exes)[1200]; static int nexe; static uint32_t at;
+    if (!at || steam_dirty || sdl.GetTicks() - at > 3000) {
+        at = sdl.GetTicks() | 1; steam_dirty = 0; nexe = 0;
+        if (!exes) exes = malloc(256 * sizeof *exes);
+        char cfg[1400], path[1500]; size_t n = 0; unsigned char *p = NULL; static vdf_ent ents[256]; int ne = 0;
+        if (exes && steam_user_dir(cfg, sizeof cfg)) { snprintf(path, sizeof path, "%s/shortcuts.vdf", cfg); p = read_all(path, &n); }
+        if (p && n > 11 && p[0] == 0 && !memcmp(p + 1, "shortcuts", 10) && vdf_map(p, n, 11, 1, ents, &ne, 256))
+            for (int i = 0; i < ne; i++) snprintf(exes[nexe++], sizeof *exes, "%s", ents[i].exe);
+        free(p);
+    }
     char exe[1300]; steam_exe_of(g, exe, sizeof exe);
-    vdf_ent ents[256]; int ne = 0;
-    if (n > 11 && p[0] == 0 && !memcmp(p + 1, "shortcuts", 10) && vdf_map(p, n, 11, 1, ents, &ne, 256))
-        for (int i = 0; i < ne; i++) if (!strcmp(ents[i].exe, exe)) last_has = 1;
-    free(p);
-    return last_has;
+    for (int i = 0; i < nexe; i++) if (!strncmp(exes[i], exe, sizeof *exes - 1)) return 1;
+    return 0;
 }
 // art: the cover over a darkened, enlarged copy of itself, W x H, written as PNG
 static int art_compose(const char *cover, int W, int H, int icon_pct, const char *out) {
@@ -111,6 +114,7 @@ static int vdf_load(char *path, size_t pn, unsigned char **p, size_t *n, vdf_ent
 static int vdf_write(const char *path, const unsigned char *d, size_t n, char *err, size_t en) {
     char bak[1600]; snprintf(bak, sizeof bak, "%s.peanuts-bak", path);
     if (is_file(path)) copy_file(path, bak);   // the file as it was, once per change
+    steam_dirty = 1;
     char tmp[1600]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb"); int ok = f && fwrite(d, 1, n, f) == n; if (f && fclose(f)) ok = 0;
     if (!ok || rename(tmp, path)) { unlink(tmp); snprintf(err, en, "%s", L("Não consegui gravar o shortcuts.vdf da Steam", "Could not write Steam's shortcuts.vdf")); return 0; }
