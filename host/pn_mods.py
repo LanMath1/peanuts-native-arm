@@ -209,7 +209,8 @@ def cmd_shaders(game):
     for m in enabled(game, tid):
         if not m.romfs: continue
         d = m.dir / 'pn-shaders' / f'v-{ch}'
-        if (d / 'dmsh_vk.lib').is_file() or (d / 'none').is_file() or (d / 'failed').is_file(): continue
+        if (d / 'dmsh_vk.lib').is_file() or (d / 'none').is_file(): continue
+        (d / 'failed').unlink(missing_ok=True)   # asked for again by hand (a full disk, a stopped build): tried again
         todo.append(m)
     if not todo: say('mods: every mod\'s shaders are ready'); return 0
     env = dict(os.environ, DM_GAME=tid, J=str(os.cpu_count() or 4), PYTHONUNBUFFERED='1', PYTHONUTF8='1', DMSH_VK_ZSTD_LEVEL='3', **translator_env())
@@ -220,7 +221,7 @@ def cmd_shaders(game):
         work = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'peanuts/mod-shaders' / tid
         rc = run([PY, REPO / 'engine/peanuts/mods/mod_shaders.py', m.romfs, lib if lib.is_file() else '-', d], dict(env, PN_MOD_SHADERS_WORK=str(work)))
         if rc:
-            (d / f'v-{ch}').mkdir(parents=True, exist_ok=True); (d / f'v-{ch}' / 'failed').write_text(f'{rc}\n')   # not asked again at this version
+            (d / f'v-{ch}').mkdir(parents=True, exist_ok=True); (d / f'v-{ch}' / 'failed').write_text(f'{rc}\n')   # the Mods page says so
             say(f'[RED] {m.name}: its shaders failed ({rc}): its own models are not drawn'); bad += 1
         else:
             say(f'{m.name}: ' + ('its own shaders are ready' if (d / f'v-{ch}' / 'dmsh_vk.lib').is_file() else 'no shader the game lacks'))
