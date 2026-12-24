@@ -11,9 +11,9 @@ Versão 0.2.8, sobre o igawa6/peanuts-native `29e2dba5` (branch `dev`, depois da
 - DLC e versões novas de um jogo entram na pasta que já existe, com save, ajustes, mods e atalho da Steam.
 - Atalhos de cada jogo na Steam, sem reiniciar (na próxima versão): o app pede à Steam aberta pela porta que o Pocknix e o ArmadaOS já deixam aberta.
 - Reiniciar pelo menu do jogo passa pelo `run.sh`.
-- Na próxima versão, testado no Odin 2 em cópias dos jogos: filtro de tela (cinco tipos, na hora), data e hora que o jogo vê, sensibilidade do giroscópio
-  (com um sensor virtual), save importado de uma pasta do Eden (Breath of the Wild mostra "Continuar") e o motivo de um jogo ter fechado sozinho
-  (queda, arquivo estragado, driver que não abre). Do Ryujinx, só com saves de teste no computador.
+- Na próxima versão, testado no Odin 2 e no Odin 3 em cópias dos jogos: filtro de tela (cinco tipos, na hora), data e hora que o jogo vê (Breath of the
+  Wild salva com a data escolhida), sensibilidade do giroscópio, save importado de pastas no formato do Eden (Breath of the Wild, Mario Kart 8 Deluxe com o
+  save do console) e do Ryujinx (Luigi's Mansion 3), e o motivo de um jogo ter fechado sozinho (queda, arquivo estragado, driver que não abre).
 
 ## Pendências conhecidas
 

@@ -201,7 +201,10 @@ static void rend_fill(const game_t *g, int rc) {
 }
 static void run_ended(const game_t *g, int rc) { if (g->dir[0] && run_bad(rc)) { rend_fill(g, rc); rend.on = rend.kind != EN_NONE; msg_until = 0; } }
 static void rend_draw(void) {
-    int bw3 = 3, w = 1240, tw = w - 210, cw = 20; char t[340]; snprintf(t, sizeof t, L("%s fechou sozinho", "%s closed by itself"), rend.name);
+    const char *lab[3] = {rend.lab, L("Ver o log", "See the log"), L("Fechar", "Close")};
+    int bw = 0; for (int i = 0; i < 3; i++) { int n = text_w(F_ROW, lab[i]) + 40 + 50; if (n > bw) bw = n; }   // the widest button's words: with large text the window grows with them
+    int cw = 20, w = 3 * bw + 2 * cw + 100; if (w < 1240) w = 1240; if (w > DW - 120) w = DW - 120; bw = (w - 100 - 2 * cw) / 3;
+    int tw = w - 210; char t[340]; snprintf(t, sizeof t, L("%s fechou sozinho", "%s closed by itself"), rend.name);
     int n1 = wrap_count(F_ROW, t, tw, 2), n2 = wrap_count(F_SMALL, rend.what, tw, 2), n3 = wrap_count(F_SMALL, rend.help, tw, 3);
     int h = 46 + n1 * lh(F_ROW) + 14 + (n2 + n3) * lh(F_SMALL) + 10 + 34 + kit_bh() + 46, x = (DW - w) / 2, y = (DH - h) / 2;
     fill(0, 0, DW, DH, (SDL_Color){0, 0, 0, 170});
@@ -212,8 +215,7 @@ static void rend_draw(void) {
     cy += text_wrap(tx, cy + font_shift[F_ROW], F_ROW, t, U_TEXT, tw, lh(F_ROW), 2) + 14;
     cy += text_wrap(tx, cy + font_shift[F_SMALL], F_SMALL, rend.what, U_TEXT, tw, lh(F_SMALL), 2) + 10;
     text_wrap(tx, cy + font_shift[F_SMALL], F_SMALL, rend.help, U_DIM, tw, lh(F_SMALL), 3);
-    int bw = (w - 100 - 2 * cw) / bw3, by = y + h - 46 - kit_bh(); static const char *const key[3] = {"A", "X", "B"}; static const int hp[3] = {HP_A, HP_X, HP_B};
-    const char *lab[3] = {rend.lab, L("Ver o log", "See the log"), L("Fechar", "Close")};
+    int by = y + h - 46 - kit_bh(); static const char *const key[3] = {"A", "X", "B"}; static const int hp[3] = {HP_A, HP_X, HP_B};
     for (int i = 0; i < 3; i++) { int bx = x + 50 + i * (bw + cw); hit_pad(bx, by, bw, kit_bh(), hp[i]); kit_button(bx, by, bw, i ? KB_PLAIN : KB_MAIN, 0, key[i], lab[i]); }
     const char *hh[] = {"A", rend.lab, "X", L("Ver o log", "See the log"), "B", L("Fechar", "Close"), ""}; hints(hh);
 }
