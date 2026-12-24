@@ -1455,7 +1455,8 @@ static void kv_save(const char *path, kv_t *kv, int n, int quote, const char *he
 
 // The game page's options. "" = the default (unset). The host's own (settings.ini) first, then the Android app's per-game Game settings
 // (peanuts-docs/reference/advanced_settings.tsv, tiers friendly and advanced) as environment switches, then the Linux ones
-typedef struct { const char *key, *pt, *en, *choices, *help_pt, *help_en; int ini; } opt_t;
+#include "profile_own.h"
+typedef struct { const char *key, *pt, *en, *choices, *help_pt, *help_en; int ini; const char *prof; } opt_t;   // prof: a row of "This game" (gs_build): the value that means the same as the profile's, which is the "" choice
 // choices: "label_pt|label_en=value;..." ("" value = the default)
 // The names and the subjects are the in-game menu's too (engine/host/plat/menu_linux.c: TAB_DISPLAY_BASE ...): the same option has one name in both.
 // The window's size, fullscreen and mute are not here: the host always opens fullscreen and takes volume 0 for mute
@@ -1562,15 +1563,16 @@ static char gp_ini[1300], gp_env[1300];
 // The page's rows: OPTS, then this game's own options from its profile (<pack>/game.tsv, the rows the in-game menu's Game tab and the Android app
 // show): option rows (a switch each), option_group rows (one choice among their members: key "@<group>"), the aspect ratio (aspect_plan rows);
 // the vegetation only for a profile with mesh_vegetation_cut rows, and the frame rate cap with the profile's fps_modes
-#define NDYN 40
+#define NDYN 56
 static opt_t gs_dyn[NDYN]; static char gs_str[NDYN][4][360]; static int gs_ndyn;
-static const opt_t *gs_rows[sizeof OPTS / sizeof *OPTS + NDYN]; static int gs_n;   // the rows of the tab shown
+static const opt_t *gs_rows[sizeof OPTS / sizeof *OPTS + NDYN + 1]; static int gs_n;   // the rows of the tab shown
 static const opt_t *gs_all[sizeof OPTS / sizeof *OPTS + NDYN]; static int gs_nall;   // every row of this game
-// The page's subjects (LT / RT): Picture, Performance, Controls, Game (its language, volume and own options), Advanced
-enum { GC_DISPLAY, GC_PERF, GC_CONTROLS, GC_GAME, GC_ADV, GC_N };
+// The page's subjects (LT / RT): This game (what its profile sets up: its own options, the frame rate, the picture's shape; only in a game whose profile has any),
+// Picture, Performance, Controls, Game (its language and volume), Advanced
+enum { GC_OWN, GC_DISPLAY, GC_PERF, GC_CONTROLS, GC_GAME, GC_ADV, GC_N };
 static int gs_cat = GC_DISPLAY;
 static const char *gc_name(int c) {
-    static const char *pt[GC_N] = {"Imagem", "Desempenho", "Controles", "Jogo", "Avançado"}, *en[GC_N] = {"Picture", "Performance", "Controls", "Game", "Advanced"};
+    static const char *pt[GC_N] = {"Deste jogo", "Imagem", "Desempenho", "Controles", "Jogo", "Avançado"}, *en[GC_N] = {"This game", "Picture", "Performance", "Controls", "Game", "Advanced"};
     return ui_lang ? en[c] : pt[c];
 }
 static int gc_of(const opt_t *o) {
@@ -1578,11 +1580,12 @@ static int gc_of(const opt_t *o) {
     static const char *const disp[] = {"DM_OPMODE", "@up", "DM_VK_FSR_SHARP", "DM_RES_SCALE", "DM_VK_STRETCH", "DM_VK_PICTURE_SIZE", "DM_VK_PICTURE_ASPECT", "DM_VK_VEGETATION", NULL};
     static const char *const ctl[] = {"DM_PAD_MAP", "@@icons", "DM_BUTTON_ICONS_COLOR", "DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_MOTION", "DM_MOTION_INVERT", NULL};
     static const char *const adv[] = {"VKDRIVER", "DISABLE_GAMESCOPE_WSI", "DM_VK_IMG_LIMIT_MB", "DM_MEM_FILEBACK", "DM_VK_IMG_PSI", "DM_VK_INSTANCE", "DM_VK_CLASSIC_RP", "DM_VK_MESH_PREPASS_SKIP", "DM_NVN_GPU_TS", NULL};
+    if (o->prof) return GC_OWN;
     for (int i = 0; perf[i]; i++) if (!strcmp(o->key, perf[i])) return GC_PERF;
     for (int i = 0; disp[i]; i++) if (!strcmp(o->key, disp[i])) return GC_DISPLAY;
     for (int i = 0; ctl[i]; i++) if (!strcmp(o->key, ctl[i])) return GC_CONTROLS;
     for (int i = 0; adv[i]; i++) if (!strcmp(o->key, adv[i])) return GC_ADV;
-    return GC_GAME;   // the language, the volume, the profile's own options
+    return GC_GAME;   // the language, the volume, the menu's size
 }
 static const char *opt_value(const opt_t *o);
 static const char *gs_env(const char *k);
@@ -1595,9 +1598,13 @@ static int gs_shown(const opt_t *o) {   // an option that means nothing with the
     if (!strcmp(o->key, "DM_MOTION_INVERT")) return !((v = gs_env("DM_MOTION")) && !strcmp(v, "0"));
     return 1;
 }
+static int gs_has(int c) { if (c != GC_OWN) return 1; for (int i = 0; i < gs_nall; i++) if (gs_all[i]->prof) return 1; return 0; }   // a subject this game has
+static const opt_t OWN_ALL = {"@@profile", "Usar tudo do perfil", "Use the profile for all", "", "Deixa todas as opções desta tela como o perfil do jogo recomenda.", "Sets every option on this screen the way the game's profile recommends.", 0, ""};   // the last row of This game
 static void gs_filter(void) {   // the open subject's rows, in page order
     gs_n = 0;
+    if (!gs_has(gs_cat)) gs_cat = GC_DISPLAY;
     for (int i = 0; i < gs_nall; i++) if (gc_of(gs_all[i]) == gs_cat && gs_shown(gs_all[i])) gs_rows[gs_n++] = gs_all[i];
+    if (gs_cat == GC_OWN) gs_rows[gs_n++] = &OWN_ALL;
 }
 static struct { char name[64], members[600]; } gs_grp[9]; static int gs_ngrp;   // the profile's, then "up", the upscaler's
 static const opt_t *gs_add(const char *key, const char *label, const char *choices, const char *help) {
@@ -1605,16 +1612,27 @@ static const opt_t *gs_add(const char *key, const char *label, const char *choic
     int k = gs_ndyn++;
     snprintf(gs_str[k][0], sizeof gs_str[0][0], "%s", key); snprintf(gs_str[k][1], sizeof gs_str[0][1], "%s", label);
     snprintf(gs_str[k][2], sizeof gs_str[0][2], "%s", choices); snprintf(gs_str[k][3], sizeof gs_str[0][3], "%s", help);
-    gs_dyn[k] = (opt_t){gs_str[k][0], gs_str[k][1], gs_str[k][1], gs_str[k][2], gs_str[k][3], gs_str[k][3], 0};
+    gs_dyn[k] = (opt_t){gs_str[k][0], gs_str[k][1], gs_str[k][1], gs_str[k][2], gs_str[k][3], gs_str[k][3], 0, NULL};
     return &gs_dyn[k];
 }
+static char gs_estr[NDYN][2][360], gs_same[NDYN][16];   // the English name and help of a row of This game, and its prof
+static void gs_own(const char *key, const char *pt, const char *en, const char *choices, const char *hpt, const char *hen, const char *same) {   // a row of This game
+    const opt_t *d = gs_add(key, pt, choices, hpt); if (!d) return;
+    int k = (int)(d - gs_dyn);
+    snprintf(gs_estr[k][0], sizeof gs_estr[0][0], "%s", en); snprintf(gs_estr[k][1], sizeof gs_estr[0][1], "%s", hen); snprintf(gs_same[k], sizeof gs_same[0], "%s", same);
+    gs_dyn[k].en = gs_estr[k][0]; gs_dyn[k].help_en = gs_estr[k][1]; gs_dyn[k].prof = gs_same[k];
+    gs_all[gs_nall++] = d;
+}
+#define ASPECTS "Original|Original=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3"
+#define ASPECT_PT "Desenha o jogo em outro formato. Numa tela 16:9, os outros ficam com bordas."
+#define ASPECT_EN "Draws the game in another shape. On a 16:9 screen the others get borders."
 static void gs_build(const game_t *g) {
     gs_ndyn = 0; gs_nall = 0; gs_ngrp = 0;
     char path[1400]; snprintf(path, sizeof path, "%s/game.tsv", g->pack);
     FILE *f = g->pack[0] ? fopen(path, "r") : NULL;
     static struct { char env[96], label[200], desc[360], group[64]; } op[32]; int nop = 0;
     static struct { char name[64], label[200], desc[360]; } gr[8]; int ngr = 0;
-    int aspect = 0, veg = 0; char modes[64] = "", line[2048];
+    int aspect = 0, veg = 0; char line[2048]; own_t own; memset(&own, 0, sizeof own);
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         char *c[12]; int k = 0; for (char *sv = NULL, *t = strtok_r(line, "\t", &sv); t && k < 12; t = strtok_r(NULL, "\t", &sv)) c[k++] = t;
@@ -1629,15 +1647,15 @@ static void gs_build(const game_t *g) {
             snprintf(gr[ngr].name, sizeof gr[0].name, "%s", c[1]); snprintf(gr[ngr].label, sizeof gr[0].label, "%s", c[2]); snprintf(gr[ngr].desc, sizeof gr[0].desc, "%s", k > 3 ? c[3] : ""); ngr++;
         } else if (!strcmp(c[0], "aspect_plan")) aspect = 1;
         else if (!strcmp(c[0], "mesh_vegetation_cut")) veg = 1;
-        else if (!strcmp(c[0], "fps_modes") && k >= 2) snprintf(modes, sizeof modes, "%s", c[1]);
+        else own_row(&own, c, k);
     }
     if (f) fclose(f);
     for (int i = 0; i < NOPTS; i++) {
         const opt_t *o = &OPTS[i];
         if (!strcmp(o->key, "DM_VK_VEGETATION") && !veg) continue;   // only a game whose profile cuts vegetation
-        if (!strcmp(o->key, "DM_FPS_TARGET") && modes[0]) {   // the game's own frame rate modes
+        if (!strcmp(o->key, "DM_FPS_TARGET") && own.modes[0]) {   // the game's own frame rate modes
             char ch[360]; size_t n = (size_t)snprintf(ch, sizeof ch, "Automático|Auto=;Do jogo|Game's own=0");
-            int v[8], nv = 0; char m[64]; snprintf(m, sizeof m, "%s", modes);
+            int v[8], nv = 0; char m[64]; snprintf(m, sizeof m, "%s", own.modes);
             for (char *sv = NULL, *t = strtok_r(m, ",", &sv); t && nv < 8; t = strtok_r(NULL, ",", &sv)) v[nv++] = atoi(t);
             for (int j = nv - 1; j >= 0; j--) if (v[j] > 0) n += (size_t)snprintf(ch + n, n < sizeof ch ? sizeof ch - n : 0, ";%d fps|%d fps=%d", v[j], v[j], v[j]);
             const opt_t *d = gs_add(o->key, o->pt, ch, o->help_pt);
@@ -1646,25 +1664,28 @@ static void gs_build(const game_t *g) {
         }
         gs_all[gs_nall++] = o;
     }
-    int first_dyn = gs_ndyn;
+    if (aspect) {
+        const opt_t *d = gs_add("DM_VK_PICTURE_ASPECT", "Formato da imagem", ASPECTS, ASPECT_PT);
+        if (d) { gs_dyn[d - gs_dyn].en = "Picture shape"; gs_dyn[d - gs_dyn].help_en = ASPECT_EN; gs_all[gs_nall++] = d; }
+    }
+    // This game: its own options (only here), then what the profile chooses of the other subjects' (there too, with the same value)
     for (int i = 0; i < ngr && gs_ngrp < 8; i++) {   // a group: one choice among its members
         char ch[360] = "Nenhum|None=", key[80]; size_t n = strlen(ch), mo = 0;
         snprintf(gs_grp[gs_ngrp].name, sizeof gs_grp[0].name, "%s", gr[i].name); gs_grp[gs_ngrp].members[0] = 0;
         for (int j = 0; j < nop; j++) if (!strcmp(op[j].group, gr[i].name)) {
-            n += (size_t)snprintf(ch + n, n < sizeof ch ? sizeof ch - n : 0, ";%s|%s=%s", op[j].label, op[j].label, op[j].env);
+            n += (size_t)snprintf(ch + n, n < sizeof ch ? sizeof ch - n : 0, ";%s|%s=%s", own_pt(op[j].label), op[j].label, op[j].env);
             mo += (size_t)snprintf(gs_grp[gs_ngrp].members + mo, mo < sizeof gs_grp[0].members ? sizeof gs_grp[0].members - mo : 0, "%s%s", mo ? "," : "", op[j].env);
         }
         gs_ngrp++;
         snprintf(key, sizeof key, "@%s", gr[i].name);
-        const opt_t *d = gs_add(key, gr[i].label, ch, gr[i].desc); if (d) gs_all[gs_nall++] = d;
+        gs_own(key, own_pt(gr[i].label), gr[i].label, ch, own_pt_help(gr[i].label, gr[i].desc), gr[i].desc, "");
     }
-    for (int j = 0; j < nop; j++) if (!op[j].group[0]) { const opt_t *d = gs_add(op[j].env, op[j].label, "Não|Off=;Sim|On=1", op[j].desc); if (d) gs_all[gs_nall++] = d; }
-    if (aspect) {
-        const opt_t *d = gs_add("DM_VK_PICTURE_ASPECT", "Formato da imagem", "Original|Original=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3",
-                                "Desenha o jogo em outro formato. Numa tela 16:9, os outros ficam com bordas.");
-        if (d) { gs_dyn[d - gs_dyn].en = "Picture shape"; gs_dyn[d - gs_dyn].help_en = "Draws the game in another shape. On a 16:9 screen the others get borders."; gs_all[gs_nall++] = d; }
-    }
-    (void)first_dyn;
+    for (int j = 0; j < nop; j++) if (!op[j].group[0]) gs_own(op[j].env, own_pt(op[j].label), op[j].label, "Não|Off=;Sim|On=1", own_pt_help(op[j].label, op[j].desc), op[j].desc, "0");
+    char fc[200], same[16];
+    if (own_fps_choices(&own, fc, sizeof fc, same, sizeof same)) gs_own("DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", fc, "Mais quadros deixam o jogo mais liso e gastam mais bateria.", "More frames make the game smoother and use more battery.", same);
+    if (own.handheld) gs_own("DM_OPMODE", "Resolução", "Resolution", "720p|720p=;1080p|1080p=1", "720p é o modo portátil do jogo; 1080p, o da TV.", "720p is the game's handheld mode; 1080p, its TV mode.", "0");
+    if (aspect) gs_own("DM_VK_PICTURE_ASPECT", "Formato da imagem", "Picture shape", ASPECTS, ASPECT_PT, ASPECT_EN, "");
+    if (veg) gs_own("DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", "Não|Off=0;Sim|On=", "Sem ela o jogo fica mais rápido.", "Without it the game runs faster.", "1");
     snprintf(gs_grp[gs_ngrp].name, sizeof gs_grp[0].name, "up"); snprintf(gs_grp[gs_ngrp].members, sizeof gs_grp[0].members, "DM_VK_PRESENT_NEAREST,DM_VK_FSR,DM_VK_PRESENT_SGSR"); gs_ngrp++;
     gs_filter();
 }
@@ -1680,6 +1701,7 @@ static const char *gs_env(const char *k) { return kv_get(g_env, n_env, k); }
 static int def_of(const opt_t *o) { for (int k = 0; k < NDEF; k++) if (!strcmp(o->key, DEF_KEY[k])) return k; return -1; }   // its place in Settings › Games, -1: it has none there
 static int preset_now(void);
 static void preset_apply(int p);
+static const char *def_for(const char *pack, int k);
 static const char *opt_value(const opt_t *o) {
     if (!strcmp(o->key, "@@preset")) { static const char *const v[4] = {"0", "1", "2", "3"}; return v[preset_now() & 3]; }   // 3: custom, none of its choices
     if (o->ini) { const char *v = kv_get(g_ini, n_ini, o->key); int k = def_of(o); return v ? v : k >= 0 ? DEF_FACT[k] : NULL; }
@@ -1701,6 +1723,7 @@ static void opt_set(const opt_t *o, const char *v) {
     if (!strcmp(o->key, "@@preset")) { preset_apply(v && *v ? atoi(v) : 0); return; }
     if (o->ini) { n_ini = kv_set(g_ini, n_ini, 40, o->key, v); kv_save(gp_ini, g_ini, n_ini, 0, NULL); return; }
     const char *val = v && v[0] ? v : NULL;
+    if (o->prof && !val) { int k = def_of(o); if (k >= 0 && o->prof[0] && !strcmp(def_for(gs_pack, k), o->prof)) val = o->prof; }   // the games' default says the same: the game goes on following it
     if (!strcmp(o->key, "@@icons")) {
         int own = val && (!strcmp(val, "xbox") || !strcmp(val, "ps"));
         n_env = kv_set(g_env, n_env, 60, "DM_BUTTON_ICONS", !val ? NULL : own ? val : ""); n_env = kv_set(g_env, n_env, 60, "DM_XBOX_LABELS", !val || own ? NULL : !strcmp(val, "letters") ? "1" : "0");
@@ -1718,8 +1741,9 @@ static void opt_set(const opt_t *o, const char *v) {
 }
 static int opt_index(const opt_t *o) {   // the current choice
     const char *cur = opt_value(o); char lb[200], v[600];
+    if (o->prof && cur && !strcmp(cur, o->prof)) cur = NULL;   // the profile's value, written out
     for (int i = 0; opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0; i++) if ((!cur && !v[0]) || (cur && !strcmp(cur, v))) return i;
-    return cur && strcmp(cur, "0") ? -1 : 0;
+    return cur && (o->prof || strcmp(cur, "0")) ? -1 : 0;
 }
 
 #include "defaults.c"
@@ -1848,14 +1872,15 @@ static void preset_apply(int p) {
 static void opt_label(const opt_t *o, char *lb, size_t n) {
     char v[600]; int ci = opt_index(o);
     if (opt_custom(o, ci)) snprintf(lb, n, "%s", L("Personalizado", "Custom"));
+    else if (ci < 0 && !strcmp(o->key, "DM_FPS_TARGET")) { int f = atoi(opt_value(o)); if (f > 0) snprintf(lb, n, "%d fps", f); else snprintf(lb, n, "%s", L("Do jogo", "Game's own")); }
     else if (ci < 0) snprintf(lb, n, "%s", opt_value(o) ? opt_value(o) : ""); else opt_choice(o, ci, lb, n, v, sizeof v);
 }
-static void opt_pick(const opt_t *o, int i) { char lb[200], v[600]; if (opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0) opt_set(o, v[0] ? v : (o->ini ? "0" : NULL)); }
-static const char *opt_def(const opt_t *o) { int k = def_of(o); return k >= 0 ? def_for(gs_pack, k) : !strcmp(o->key, "@@preset") ? "0" : ""; }   // what this game has when the player chooses nothing in it
+static void opt_pick(const opt_t *o, int i) { char lb[200], v[600]; if (o->prof && i == opt_index(o)) return; if (opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0) opt_set(o, v[0] ? v : (o->ini ? "0" : NULL)); }
+static const char *opt_def(const opt_t *o) { if (o->prof) return ""; int k = def_of(o); return k >= 0 ? def_for(gs_pack, k) : !strcmp(o->key, "@@preset") ? "0" : ""; }   // what this game has when the player chooses nothing in it
 static int opt_def_index(const opt_t *o) { char lb[200], v[600]; const char *d = opt_def(o); for (int i = 0; opt_choice(o, i, lb, sizeof lb, v, sizeof v) == 0; i++) if (!strcmp(v, d)) return i; return 0; }
 static int opt_is_def(const opt_t *o) { return opt_index(o) == opt_def_index(o); }
-static int opt_of_app(const opt_t *o) { return def_of(o) >= 0 || (gc_of(o) == GC_CONTROLS && strcmp(o->key, "DM_BUTTON_ICONS_COLOR")); }   // the app has a value of its own for it: another here is this game's alone
-static void opt_reset(const opt_t *o) { const char *d = opt_def(o); game_t *g = gpage(); opt_set(o, d[0] ? d : NULL); if (g && def_of(o) >= 0) defs_note(g, def_of(o)); }
+static int opt_of_app(const opt_t *o) { return !o->prof && (def_of(o) >= 0 || (gc_of(o) == GC_CONTROLS && strcmp(o->key, "DM_BUTTON_ICONS_COLOR"))); }   // the app has a value of its own for it: another here is this game's alone
+static void opt_reset(const opt_t *o) { const char *d = opt_def(o); game_t *g = gpage(); opt_set(o, d[0] ? d : NULL); if (g && !o->prof && def_of(o) >= 0) defs_note(g, def_of(o)); }
 static void opt_cycle(const opt_t *o, int dir) {
     int n = 0; char lb[200], v[600];
     while (opt_choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
@@ -1870,12 +1895,23 @@ static void gs_keep(const opt_t *o) {   // after a change: the rows it brings or
     if (gs_sel >= gs_n) gs_sel = gs_n ? gs_n - 1 : 0;
     cache_clear();
 }
-static void gs_subject(int c) { gs_cat = (c + GC_N) % GC_N; gs_sel = 0; gs_pane = 0; gs_filter(); cache_clear(); }
+static int own_diff(void) { int n = 0; for (int i = 0; i < gs_nall; i++) if (gs_all[i]->prof && !opt_is_def(gs_all[i])) n++; return n; }   // how many are not the profile's
+static void own_use_all(void) { for (int i = 0; i < gs_nall; i++) if (gs_all[i]->prof && !opt_is_def(gs_all[i])) opt_reset(gs_all[i]); cache_clear(); }
+static void gs_subject(int c) { int d = c < gs_cat ? -1 : 1; do { gs_cat = (c + GC_N) % GC_N; c += d; } while (!gs_has(gs_cat)); gs_sel = 0; gs_pane = 0; gs_filter(); cache_clear(); }
 static void tap_gsrow(int i) { gs_sel = i; gs_pane = 0; }
 static void tap_gsch(int i) { if (gs_sel < gs_n) { const opt_t *o = gs_rows[gs_sel]; gs_ch = i; opt_pick(o, i); gs_keep(o); } }
 static void gc_icon(int k, int cx, int cy, int s, SDL_Color c, SDL_Color bg) {   // the in-game menu's drawings (menu_linux.c tab_icon), about 2s wide
     int t = s / 5 > 2 ? s / 5 : 2;
     switch (k) {
+        case GC_OWN: {   // a star
+            int px[10], py[10]; for (int i = 0; i < 10; i++) { double a = -1.5707963 + i * 0.6283185, r = i & 1 ? s * 0.46 : s * 1.1; px[i] = cx + (int)lround(r * cos(a)); py[i] = cy + (int)lround(r * sin(a)) + s / 12; }
+            for (int y = cy - 2 * s; y <= cy + 2 * s; y++) {   // filled, by rows
+                int x[10], n = 0;
+                for (int i = 0; i < 10; i++) { int j = (i + 1) % 10; if ((py[i] <= y && py[j] > y) || (py[j] <= y && py[i] > y)) x[n++] = px[i] + (y - py[i]) * (px[j] - px[i]) / (py[j] - py[i]); }
+                for (int i = 1; i < n; i++) for (int j = i; j > 0 && x[j - 1] > x[j]; j--) { int t2 = x[j]; x[j] = x[j - 1]; x[j - 1] = t2; }
+                for (int i = 0; i + 1 < n; i += 2) fill(x[i], y, x[i + 1] - x[i] + 1, 1, c);
+            }
+            break; }
         case GC_DISPLAY:
             rrect(cx - s, cy - s * 3 / 4, 2 * s, s * 3 / 2, s / 3, c); rrect(cx - s + t, cy - s * 3 / 4 + t, 2 * s - 2 * t, s * 3 / 2 - 2 * t, s / 5, bg);
             for (int y = 0; y < s * 7 / 10; y++) fill(cx - s / 4 - y * 8 / 10, cy - s / 10 + y, y * 16 / 10 + 1, 1, c);
@@ -1897,23 +1933,35 @@ static void gc_icon(int k, int cx, int cy, int s, SDL_Color c, SDL_Color bg) {  
 static int gs_changed(int c) {   // how many of a subject's options are not at their default
     int n = 0; for (int i = 0; i < gs_nall; i++) { const opt_t *o = gs_all[i]; if (gc_of(o) == c && gs_shown(o) && !opt_is_def(o)) n++; } return n;
 }
+// a game whose profile sets nothing up has no This game: its strip starts at Picture
+static void gc_icon2(int k, int cx, int cy, int s, SDL_Color c, SDL_Color bg) { gc_icon(k + 1, cx, cy, s, c, bg); }
+static void gs_subject2(int k) { gs_subject(k + 1); }
+static void gs_all_profile(void) { if (own_diff()) { own_use_all(); say_ok(L("Tudo igual ao perfil do jogo", "Everything as the game's profile has it")); } }
+static void tap_ownall(int i) { (void)i; gs_all_profile(); }
 static void scr_gameset(void) {
     game_t *g = gpage(); if (!g) { go(SCR_LIB); return; }
     gs_filter();
     if (gs_sel >= gs_n) gs_sel = gs_n - 1; if (gs_sel < 0) gs_sel = 0;
     fill(0, 0, DW, DH, U_BG); kit_panel(0);
     int mark[GC_N]; for (int c = 0; c < GC_N; c++) mark[c] = gs_changed(c) ? KM_SET : 0;
-    int y = kit_strip(36, GC_N, gs_cat, gc_icon, gs_subject, mark), foot = kit_foot();
+    int f0 = !gs_has(GC_OWN), y = kit_strip(36, GC_N - f0, gs_cat - f0, f0 ? gc_icon2 : gc_icon, f0 ? gs_subject2 : gs_subject, mark + f0), foot = kit_foot();
     y = kit_title(y, gc_icon, gs_cat, gc_name(gs_cat), "");
     // its options
     int rh = kit_rh(), vis = (foot - 20 - y + KG) / (rh + KG), top = kit_first(gs_sel, gs_n, vis);
     for (int i = top; i < gs_n && i < top + vis; i++) {
         const opt_t *o = gs_rows[i]; int ry = y + (i - top) * (rh + KG); char lb[200] = ""; opt_label(o, lb, sizeof lb);
-        hit_fn(KX, ry, KW, rh, tap_gsrow, i, 0);
+        if (o != &OWN_ALL) hit_fn(KX, ry, KW, rh, tap_gsrow, i, 0);
+        if (o == &OWN_ALL) {   // the last one, an action, a little apart: how many differ
+            if (gs_n < vis) ry += 18;
+            hit_fn(KX, ry, KW, rh, tap_gsrow, i, 0);
+            int d = own_diff(); if (d) snprintf(lb, sizeof lb, d == 1 ? L("%d diferente", "%d differs") : L("%d diferentes", "%d differ"), d); else snprintf(lb, sizeof lb, "%s", L("Já está igual", "Already the same"));
+            kit_row(KX, KW, ry, rh, i == gs_sel, 28, ui_lang ? o->en : o->pt, U_TEXT, lb, d ? U_ACC : U_DIM, KR_SMALL); continue;
+        }
         int own = !opt_is_def(o), st = i == gs_sel ? (gs_pane ? 2 : 1) : 0; const char *nm = ui_lang ? o->en : o->pt;
         kit_row(KX, KW, ry, rh, st, 28, nm, U_TEXT, lb, own ? U_ACC : U_DIM, KR_ARROWS);
-        if (own && opt_of_app(o)) {   // the app says something else: a tag beside the name, where there is room for it
-            const char *t = L("só neste jogo", "this game only"); int tw = text_w(F_TINY, t) + 24, th = lh(F_TINY) + 4, tx = KX + 28 + text_w(F_ROW, nm) + 18, end = KX + KW - 28 - text_w(F_ROW, lb) - (st == 1 ? 72 : 0) - 24;
+        if (own && (o->prof || opt_of_app(o))) {   // the app (in This game, the profile) says something else: a tag beside the name, where there is room for it
+            char t[240]; if (o->prof) { char pl[200], v[600]; opt_choice(o, opt_def_index(o), pl, sizeof pl, v, sizeof v); snprintf(t, sizeof t, L("perfil: %s", "profile: %s"), pl); } else snprintf(t, sizeof t, "%s", L("só neste jogo", "this game only"));
+            int tw = text_w(F_TINY, t) + 24, th = lh(F_TINY) + 4, tx = KX + 28 + text_w(F_ROW, nm) + 18, end = KX + KW - 28 - text_w(F_ROW, lb) - (st == 1 ? 72 : 0) - 24;
             if (tx + tw <= end) { kit_box(tx, ry + (rh - th) / 2, tw, th, th / 2, 2, st == 1 ? U_TEXT : U_ACC, st == 1 ? U_SELFILL : st ? U_CARD2 : U_CARD); textt(tx + 12, ry + (rh - lh(F_TINY)) / 2, F_TINY, t, st == 1 ? U_TEXT : U_ACC, 0); }
             else if (tx + 14 <= end) circle(tx + 5, ry + rh / 2, 5, st == 1 ? U_TEXT : U_ACC);
         }
@@ -1921,7 +1969,17 @@ static void scr_gameset(void) {
     kit_scroll(KX + KW + 14, y, vis * (rh + KG) - KG, top, vis, gs_n);
     // the option under the focus: whose game this is, what it does, its choices
     int x = KPX + 40, w = DW - KPX - 90, py = 36; py += kit_whose(x, py, w, g, L("Ajustes deste jogo", "This game's settings"));
-    if (gs_n) {
+    if (gs_n && gs_rows[gs_sel] == &OWN_ALL) {   // what it would change, and its button
+        py += kit_head(x, py, w, ui_lang ? OWN_ALL.en : OWN_ALL.pt, ui_lang ? OWN_ALL.help_en : OWN_ALL.help_pt, 5);
+        int by = foot - 26 - kit_bh(), d = own_diff();
+        for (int i = 0; i < gs_nall && py + lh(F_SMALL) + 8 <= by; i++) {
+            const opt_t *o = gs_all[i]; if (!o->prof || opt_is_def(o)) continue;
+            char a[200], b[200], v[600], t[420]; opt_label(o, a, sizeof a); opt_choice(o, opt_def_index(o), b, sizeof b, v, sizeof v); snprintf(t, sizeof t, "%s › %s", a, b);
+            py += kit_fact(x, py, w, ui_lang ? o->en : o->pt, t, U_ACC);
+        }
+        if (d) { kit_button(x, by, w, KB_MAIN, 0, "A", L("Usar o perfil", "Use the profile")); hit_fn(x, by, w, kit_bh(), tap_ownall, 0, 0); }
+        else textt(x, by + (kit_bh() - lh(F_SMALL)) / 2, F_SMALL, L("Igual ao perfil do jogo.", "Same as the game's profile."), U_FAINT, w);
+    } else if (gs_n) {
         const opt_t *o = gs_rows[gs_sel];
         py += kit_head(x, py, w, ui_lang ? o->en : o->pt, ui_lang ? o->help_en : o->help_pt, 5);
         static const char *pd_pt[3] = {"O que o perfil do jogo escolheu", "Menos travadas, texturas mais leves", "30 fps, menos calor e mais bateria"};
@@ -1931,22 +1989,24 @@ static void scr_gameset(void) {
         if (!gs_pane) gs_ch = ci < 0 ? 0 : ci;
         int di = opt_def_index(o), app = opt_of_app(o), by = foot - 26 - kit_bh();   // at the foot: X, back to the default
         if (ci != di) {
-            char b[260]; opt_choice(o, di, lb, sizeof lb, v, sizeof v); snprintf(b, sizeof b, "%s (%s)", L("Voltar ao padrão", "Back to the default"), lb);
-            if (text_w(F_ROW, b) > w - 100) snprintf(b, sizeof b, L("Padrão: %s", "Default: %s"), lb);
+            char b[260]; opt_choice(o, di, lb, sizeof lb, v, sizeof v); snprintf(b, sizeof b, "%s (%s)", o->prof ? L("Voltar ao perfil", "Back to the profile") : L("Voltar ao padrão", "Back to the default"), lb);
+            if (text_w(F_ROW, b) > w - 100) snprintf(b, sizeof b, o->prof ? L("Perfil: %s", "Profile: %s") : L("Padrão: %s", "Default: %s"), lb);
             hit_pad(x, by, w, kit_bh(), HP_X); kit_button(x, by, w, KB_PLAIN, 0, "X", b);
-        } else if (app) textt(x, by + (kit_bh() - lh(F_SMALL)) / 2, F_SMALL, def_of(o) >= 0 ? L("Igual ao padrão dos jogos.", "Same as the games' default.") : L("Segue Configurações › Controles.", "Follows Settings › Controls."), U_FAINT, w);
+        } else if (o->prof) textt(x, by + (kit_bh() - lh(F_SMALL)) / 2, F_SMALL, L("Igual ao perfil do jogo.", "Same as the game's profile."), U_FAINT, w);
+        else if (app) textt(x, by + (kit_bh() - lh(F_SMALL)) / 2, F_SMALL, def_of(o) >= 0 ? L("Igual ao padrão dos jogos.", "Same as the games' default.") : L("Segue Configurações › Controles.", "Follows Settings › Controls."), U_FAINT, w);
         int ch = kit_ch(pre), cg = 8, cv = (by - 18 - py + cg) / (ch + cg); if (cv < 1) cv = 1;
         int ct = kit_first(gs_ch, n, cv);
         for (int i = ct; i < n && i < ct + cv; i++) {
             int cy = py + (i - ct) * (ch + cg); opt_choice(o, i, lb, sizeof lb, v, sizeof v);
             kit_choice(x, cy, w, ch, i == ci, gs_pane && i == gs_ch, lb, pre && i < 3 ? (ui_lang ? pd_en[i] : pd_pt[i]) : NULL);
-            if (app && i == di) kit_tag(x, cy, w, ch, lb, L("padrão", "default"), i == ci);
+            if ((app || o->prof) && i == di) kit_tag(x, cy, w, ch, lb, o->prof ? L("do perfil", "profile's") : L("padrão", "default"), i == ci);
             hit_fn(x, cy, w, ch, tap_gsch, i, 0);
         }
         kit_scroll(x + w + 16, py, cv * (ch + cg) - cg, ct, cv, n);
     }
     if (gs_pane) { const char *h[] = {"A", L("Escolher", "Choose"), "B", L("Voltar à lista", "Back to the list"), ""}; hints(h); }
-    else if (gs_n && !opt_is_def(gs_rows[gs_sel])) { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "X", L("Padrão", "Default"), "B", L("Voltar", "Back"), ""}; hints(h); }
+    else if (gs_n && gs_rows[gs_sel] == &OWN_ALL) { const char *h[] = {own_diff() ? "A" : "B", own_diff() ? L("Usar o perfil", "Use the profile") : L("Voltar", "Back"), own_diff() ? "B" : "", L("Voltar", "Back"), ""}; hints(h); }
+    else if (gs_n && !opt_is_def(gs_rows[gs_sel])) { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "X", gs_rows[gs_sel]->prof ? L("Perfil", "Profile") : L("Padrão", "Default"), "B", L("Voltar", "Back"), ""}; hints(h); }
     else { const char *h[] = {"A", L("Ver opções", "See the choices"), "‹ ›", L("Mudar", "Change"), "B", L("Voltar", "Back"), ""}; hints(h); }
 }
 static void gameset_handle(void) {
@@ -1965,7 +2025,8 @@ static void gameset_handle(void) {
     if (edge_up() && gs_sel > 0) gs_sel--;
     if (edge_down() && gs_sel < gs_n - 1) gs_sel++;
     if (press_b()) { gsum_reset(); go(SCR_GAME); return; }
-    if (press_x()) { opt_reset(o); gs_keep(o); return; }
+    if (o == &OWN_ALL) { if (press_a() || press_x()) { gs_all_profile(); gs_keep(o); } return; }
+    if (press_x()) { if (!o->prof || !opt_is_def(o)) opt_reset(o); gs_keep(o); return; }
     if (press_a()) { gs_pane = 1; gs_ch = opt_index(o) < 0 ? 0 : opt_index(o); return; }
     int dir = edge_right() ? 1 : edge_left() ? -1 : 0;
     if (dir) { opt_cycle(o, dir); gs_keep(o); }
@@ -3804,9 +3865,9 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             for (int k = GP_SET; k < GP_N; k++) { gp_line(g, k, 0, v, sizeof v, &c); r = row_add(RW_ACT, AC_GO, gp_name(k), v, c, ""); r->arg = k; }
             break;
         case GP_SET: {
-            static const char *hp[GC_N] = {"Resolução, ampliação e bordas.", "Limite de FPS, perfil de uso e texturas.", "Botões, vibração e giroscópio.", "Idioma, volume e as opções deste jogo.", "Driver, memória e correções, para quando algo der errado."};
-            static const char *he[GC_N] = {"Resolution, upscaling and borders.", "Frame rate cap, profile and textures.", "Buttons, rumble and gyro.", "Language, volume and this game's options.", "Driver, memory and fixes, for when something goes wrong."};
-            for (int k = 0; k < GC_N; k++) { int m = gs_changed(k); if (m) snprintf(v, sizeof v, m == 1 ? L("%d mudada", "%d changed") : L("%d mudadas", "%d changed"), m); else snprintf(v, sizeof v, "%s", L("Padrão", "Default"));
+            static const char *hp[GC_N] = {"O que o perfil do jogo recomenda, e o que está diferente dele.", "Resolução, ampliação e bordas.", "Limite de FPS, perfil de uso e texturas.", "Botões, vibração e giroscópio.", "Idioma, volume e tamanho do menu.", "Driver, memória e correções, para quando algo der errado."};
+            static const char *he[GC_N] = {"What the game's profile recommends, and what differs from it.", "Resolution, upscaling and borders.", "Frame rate cap, profile and textures.", "Buttons, rumble and gyro.", "Language, volume and the menu's size.", "Driver, memory and fixes, for when something goes wrong."};
+            for (int k = 0; k < GC_N; k++) { if (!gs_has(k)) continue; int m = gs_changed(k); if (k == GC_OWN) { if (m) snprintf(v, sizeof v, m == 1 ? L("%d diferente", "%d differs") : L("%d diferentes", "%d differ"), m); else snprintf(v, sizeof v, "%s", L("Igual ao perfil", "As the profile")); } else if (m) snprintf(v, sizeof v, m == 1 ? L("%d mudada", "%d changed") : L("%d mudadas", "%d changed"), m); else snprintf(v, sizeof v, "%s", L("Padrão", "Default"));
                 r = row_add(RW_ACT, AC_GS, gc_name(k), v, m ? U_ACC : U_DIM, ui_lang ? he[k] : hp[k]); r->arg = k; }
             break; }
         case GP_MODS: mc_rows(g); break;

@@ -6,6 +6,8 @@ B=$(cd "$(dirname "$0")" && pwd)
 . "$B/../host/paths.sh"
 ROOT=$(pn_root "$B/build.sh")
 STB="$ROOT/peanuts-native/third_party/stb"
+H="$ROOT/peanuts-native/engine/host/plat/profile_own.h"   # the same file as the in-game menu's
+[ ! -f "$H" ] || cmp -s "$H" "$B/profile_own.h" || echo "nxb: WARNING: builder/profile_own.h differs from the host's ($H)"
 [ -f "$STB/stb_image.h" ] || { echo "nxb: no stb_image.h in $STB"; exit 1; }
 ZIG=$(pn_zig "$ROOT/peanuts-port" || true)
 cd "$B"

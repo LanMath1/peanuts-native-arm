@@ -2486,10 +2486,10 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/engine/host/plat/menu_linux.c b/engine/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..0eedec89
+index 00000000..7f02ea75
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.c
-@@ -0,0 +1,1996 @@
+@@ -0,0 +1,2067 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -2521,6 +2521,9 @@ index 00000000..0eedec89
 +#ifndef DM_GAME_NAME
 +#define DM_GAME_NAME "Peanuts Native"
 +#endif
++#ifndef DM_GAME_FPS_LIMIT
++#define DM_GAME_FPS_LIMIT 0
++#endif
 +#ifndef DM_GAME_FPS_TARGET
 +#define DM_GAME_FPS_TARGET 0
 +#endif
@@ -2533,6 +2536,8 @@ index 00000000..0eedec89
 +extern int nxhost_fps(float *out, int n);
 +void dm_gfx_ctl_env(const char *key, const char *val);
 +void dm_fps_target_set(int t, const char *src);
++void nxhost_fps_limit_set(int fps);
++static int g_fps_modes;   // the profile has frame rate modes and no FPSLocker rows (game_rows_load)
 +int64_t nxhost_prewarm_progress(void);   // vka_pso.c: total << 32 | done of the startup step (<= 0: none running)
 +void nxhost_prewarm_skip(void);          // vka_pso.c: Play anyway
 +
@@ -2666,7 +2671,7 @@ index 00000000..0eedec89
 +static const char *env_now(const char *k) { return kv_get(g_env, g_nenv, k); }   // the option's value in game.env now (NULL: the default)
 +
 +// ---------------------------------------------------------------- the options
-+// PEANUTS-LINUX: the panel of 2026-12 (six tabs with icons: Quick, Picture, Performance, Controls, Game, Advanced). The game is always fullscreen; its
++// PEANUTS-LINUX: the panel of 2026-12 (tabs with icons: Quick, This game, Picture, Performance, Controls, More). The game is always fullscreen; its
 +// picture size is the console mode (DM_OPMODE: handheld 720p, TV 1080p), scaled to the screen by the present's upscaler (DM_VK_FSR / _PRESENT_SGSR /
 +// _PRESENT_NEAREST, live). An option that only matters with another on carries show(): hidden, it is skipped by the focus and not drawn
 +enum { K_HEAD, K_INI, K_ENV, K_INFO, K_ACT, K_CHEAT, K_TILES, K_PERF };   // K_CHEAT: a cheat of the loaded file (id: its index, hle_cheats.c); K_TILES: Quick's four buttons; K_PERF: its card
@@ -2748,7 +2753,7 @@ index 00000000..0eedec89
 +        if (dm_game_has_lang(L3[i][0]) && o < sizeof b - 80) o += (size_t)snprintf(b + o, sizeof b - o, ";%s|%s=%s", L3[i][1], L3[i][2], L3[i][0]);
 +    return b;
 +}
-+// More's fixed rows, after the game's own (game_rows_load puts both in g_game_rows)
++// More's fixed rows, after the game's language (game_rows_load puts both in g_game_rows)
 +static const mopt TAB_MORE_BASE[] = {
 +    HEAD("Sistema", "System"),
 +    {K_INI, "menu_scale", "Tamanho do menu", "Menu size", "", "O painel, as letras e os ícones juntos.", "The panel, its letters and its icons together.", 1, 0},
@@ -2767,13 +2772,17 @@ index 00000000..0eedec89
 +    {K_ENV, "DM_NVN_GPU_TS", "Medição da GPU", "GPU timing", "Automática|Auto=;Por segmento|Per segment=segment;Por envio|Per submission=submission", "Como o jogo mede o tempo da GPU.", "How the game measures GPU time.", 0, 0},
 +    {-1},
 +};
-+// ---- More: the game's language, then this game's own options, from its profile (<pack>/game.tsv; DM_PACK_DIR, plat_linux.c), built at start
-+// (game_rows_load): option rows (a switch each; live or next start as the row says), option_group rows (one choice among their members). The picture's
-+// rows of the profile (aspect_plan, mesh_vegetation_cut) go to the Picture tab, after its own (g_disp_rows)
++// ---- This game, the second tab, only in a game whose profile sets something up (<pack>/game.tsv; DM_PACK_DIR, plat_linux.c), built at start (game_rows_load):
++// its own options, then the frame rate cap, the console mode and the picture's rows as the profile chooses them (they are in their own tabs too, with the same
++// value; here the profile's value is the "" choice, by its name). The own options are option rows (a switch each; live or next start as the
++// row says) and option_group rows (one choice among their members). The profile's picture rows (aspect_plan, mesh_vegetation_cut) go to the Picture tab too (g_disp_rows)
++#include "profile_own.h"   // the same file as the builder's: the names in Portuguese, the profile's frame rate
 +#define NGR 60
 +static mopt g_game_rows[NGR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL}};
 +static mopt g_disp_rows[NGR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL}};
-+static char g_gr_str[2][NGR][4][1024];   // per table, per row: key, label, choices, help
++static mopt g_own_rows[NGR + 1] = {{-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL}};
++static char g_own_same[NGR][16];   // per row of This game: the value that means the same as the profile's, written out ("" for none)
++static char g_gr_str[3][NGR][4][1024];   // per table, per row: key, label, choices, help
 +static struct { char name[64], members[600]; } g_grp[8]; static int g_ngrp;
 +// ---- the Quick tab, first: four buttons (back to the game, a screenshot, restart, quit), the frame rate card, the volume, the FPS counter and the cheats
 +// (live). Made again each time the menu opens (quick_build): the cheats are the host's loaded file (hle_cheats.c), toggled at once
@@ -2825,12 +2834,14 @@ index 00000000..0eedec89
 +    snprintf(g_shot_msg, sizeof g_shot_msg, "%s", strrchr(path, '/') + 1);
 +    LOG("menu: screenshot -> %s", path);
 +}
-+enum { T_QUICK, T_DISPLAY, T_PERF, T_CONTROLS, T_MORE, T_N };
-+static const mopt *const TABS[T_N] = {g_quick_rows, g_disp_rows, TAB_PERF, TAB_CONTROLS, g_game_rows};
++enum { T_QUICK, T_OWN, T_DISPLAY, T_PERF, T_CONTROLS, T_MORE, T_N };
++static const mopt *const TABS[T_N] = {g_quick_rows, g_own_rows, g_disp_rows, TAB_PERF, TAB_CONTROLS, g_game_rows};
 +static const char *tab_name(int t) {
-+    static const char *pt[T_N] = {"Início", "Imagem", "Desempenho", "Controles", "Mais"}, *en[T_N] = {"Home", "Picture", "Performance", "Controls", "More"};
++    static const char *pt[T_N] = {"Início", "Deste jogo", "Imagem", "Desempenho", "Controles", "Mais"}, *en[T_N] = {"Home", "This game", "Picture", "Performance", "Controls", "More"};
 +    return g_en ? en[t] : pt[t];
 +}
++static int tab_on(int t) { return t != T_OWN || g_own_rows[0].kind >= 0; }
++static const char *own_same(const mopt *o) { return o >= g_own_rows && o < g_own_rows + NGR ? g_own_same[o - g_own_rows] : NULL; }   // NULL: not a row of This game
 +static int tab_len(int t) { int n = 0; while (TABS[t][n].kind >= 0) n++; return n; }
 +static int is_slider(const mopt *o) { return !strcmp(o->key, "volume") || !strcmp(o->key, "menu_scale"); }   // of the K_INI rows
 +static int visible(const mopt *o) { return !o->show || o->show(); }
@@ -2938,9 +2949,15 @@ index 00000000..0eedec89
 +}
 +static int choice_index(const mopt *o) {
 +    char cur[512], lb[200], v[512]; value_of(o, cur, sizeof cur);
++    const char *sm = own_same(o); if (sm && *sm && !strcmp(cur, sm)) cur[0] = 0;   // the profile's value, written out
 +    for (int i = 0; choice(o, i, lb, sizeof lb, v, sizeof v) == 0; i++) if (!strcmp(cur, v)) return i;
 +    return -1;
 +}
++static int own_index(const mopt *o, char *lb, size_t n) {   // the profile's choice of a row of This game, and its name
++    char v[512]; for (int i = 0; choice(o, i, lb, n, v, sizeof v) == 0; i++) if (!v[0]) return i;
++    lb[0] = 0; return -1;
++}
++static int own_differs(const mopt *o) { char lb[200]; return own_same(o) && o->kind == K_ENV && choice_index(o) != own_index(o, lb, sizeof lb); }
 +static int g_run_w, g_run_h;   // the window this run started with
 +// a next-start option whose value differs from what this run read
 +// The frame rate cap of a game with reviewed FPSLocker rows (Kirby and the Forgotten Land, Luigi's Mansion 3) is set at its start (plat_linux.c fps_env: the
@@ -2959,7 +2976,7 @@ index 00000000..0eedec89
 +    return strcmp(a ? a : "", b ? b : "") != 0;
 +}
 +static int any_pending(void) {
-+    for (int t = 0; t < T_N; t++) for (int i = 0; TABS[t][i].kind >= 0; i++) if (pending(&TABS[t][i])) return 1;
++    for (int t = 0; t < T_N; t++) for (int i = 0; TABS[t][i].kind >= 0; i++) if (pending(&TABS[t][i])) return 1;   // a row that is in two tabs answers the same in both
 +    return 0;
 +}
 +
@@ -3440,6 +3457,8 @@ index 00000000..0eedec89
 +}
 +static void env_apply(const mopt *o, const char *v) {
 +    const char *val = v && *v ? v : NULL;
++    const char *sm = own_same(o);
++    if (sm && *sm && !val) { const char *b = kv_get(g_env0, g_nenv0, o->key); if (b && !strcmp(b, sm)) val = sm; }   // the run started with the profile's value written out: that again, so nothing waits for a restart
 +    if (!strcmp(o->key, "@up")) {   // the upscaler: one of the present's switches on, the others off, from the next frame (vka_ctl.c)
 +        static const char *const up[3] = {"DM_VK_PRESENT_NEAREST", "DM_VK_FSR", "DM_VK_PRESENT_SGSR"};
 +        for (int i = 0; i < 3; i++) {
@@ -3481,6 +3500,12 @@ index 00000000..0eedec89
 +            int t = val ? atoi(val) : DM_GAME_FPS_TARGET;
 +            if (val) setenv(o->key, val, 1); else unsetenv(o->key);
 +            dm_fps_target_set(t, "the in-game menu");
++            // a game with frame rate modes alone holds its presents at the cap chosen (plat_linux.c fps_env, DM_FPS_LIMIT): it follows the change too (Bayonetta 3 has
++            // nothing else that does, and Link's Awakening started at 30 stayed there)
++            if (g_fps_modes) {
++                int l = val && atoi(val) > 0 ? atoi(val) : DM_GAME_FPS_LIMIT; char b[16]; snprintf(b, sizeof b, "%d", l);
++                nxhost_fps_limit_set(l); setenv("DM_FPS_LIMIT", b, 1);   // the counter shows the cap from there
++            }
 +        } else if (!strncmp(o->key, "DM_VK_", 6) && o->live) dm_gfx_ctl_env(o->key, val ? val : "");   // at the next frame (vka_ctl.c)
 +        else env_apply_next(o->key, val);   // back to the app's value, for a setting that has one there
 +    }
@@ -3581,6 +3606,15 @@ index 00000000..0eedec89
 +static void tab_icon(int t, int cx, int cy, int s, col_t c, col_t bg) {
 +    int lw = s / 5 > 2 ? s / 5 : 2;
 +    switch (t) {
++        case T_OWN: {   // a star: its ten points, filled by rows
++            int px[10], py[10]; for (int i = 0; i < 10; i++) { double a = -M_PI / 2 + i * M_PI / 5, r = i & 1 ? s * 0.46 : s * 1.1; px[i] = cx + (int)lround(r * cos(a)); py[i] = cy + (int)lround(r * sin(a)) + s / 12; }
++            for (int y = cy - 2 * s; y <= cy + 2 * s; y++) {
++                int x[10], n = 0;
++                for (int i = 0; i < 10; i++) { int j = (i + 1) % 10; if ((py[i] <= y && py[j] > y) || (py[j] <= y && py[i] > y)) x[n++] = px[i] + (y - py[i]) * (px[j] - px[i]) / (py[j] - py[i]); }
++                for (int i = 1; i < n; i++) for (int j = i; j > 0 && x[j - 1] > x[j]; j--) { int k = x[j]; x[j] = x[j - 1]; x[j - 1] = k; }
++                for (int i = 0; i + 1 < n; i += 2) rect(x[i], y, x[i + 1] - x[i] + 1, 1, c);
++            }
++            break; }
 +        case T_QUICK:   // a house
 +            tri(cx - s, cy, cx, cy - s, cx + s, cy, c); rrect(cx - s * 7 / 10, cy - s / 10, s * 14 / 10, s, s / 6, c); rect(cx - s * 2 / 10, cy + s * 3 / 10, s * 4 / 10, s * 6 / 10, bg); break;
 +        case T_DISPLAY:   // a picture: a frame, a hill and the sun
@@ -3695,12 +3729,18 @@ index 00000000..0eedec89
 +    if (focused) draw_help(o, lx, y + lh + (chips ? S(44) : 0) - S(2), w - S(32));
 +    if (o->kind == K_INFO) { text(lx, base, S(21), label, C_QUIET, w - S(32)); return; }
 +    int lw = text(lx, base, S(21), label, C_TEXT, chips ? w - S(32) : w * 58 / 100);
++    if (own_differs(o)) {   // This game: the profile says something else, beside the name where there is room for it
++        char pl[200], t[240]; own_index(o, pl, sizeof pl); snprintf(t, sizeof t, TR("perfil: %s", "profile: %s"), pl);
++        int tw = text_w(S(15), t) + S(18), th = S(24), tx = lx + lw + S(12), vw = 0;
++        if (!chips) { char vl[200] = "", v[512]; int ci = choice_index(o); if (ci >= 0) choice(o, ci, vl, sizeof vl, v, sizeof v); else snprintf(vl, sizeof vl, "00 fps"); vw = text_w(S(19), vl) + S(16) + (focused ? S(44) : 0); }
++        if (tx + tw <= xr - vw) { rrect(tx, cy - th / 2, tw, th, th / 2, C_ACC_HI); rrect(tx + b, cy - th / 2 + b, tw - 2 * b, th - 2 * b, th / 2 - b, C_ROW); text(tx + S(9), cy + S(5), S(15), t, C_ACC_HI, 0); lw += S(12) + tw; }
++    }
 +    if (chips) {   // the label, the choices as chips, the help
 +        char lb[200], v[512]; int n = 0; while (choice(o, n, lb, sizeof lb, v, sizeof v) == 0) n++;
 +        int ci = choice_index(o), cx = x + S(12), cw = w - S(24), chy = y + lh - S(2), chh = S(36);
 +        for (int i = 0; i < n; i++) {
 +            choice(o, i, lb, sizeof lb, v, sizeof v);
-+            int on = i == (ci < 0 ? 0 : ci), bx = cx + (cw + S(5)) * i / n, wid = cx + (cw + S(5)) * (i + 1) / n - S(5) - bx;
++            int on = i == (ci < 0 && !own_same(o) && strcmp(o->key, "DM_FPS_TARGET") ? 0 : ci), bx = cx + (cw + S(5)) * i / n, wid = cx + (cw + S(5)) * (i + 1) / n - S(5) - bx;
 +            mh_add(bx, chy - S(3), wid, chh + S(6), MH_CHIP, g_draw_idx, i);
 +            rrect(bx, chy, wid, chh, S(8), on ? C_ACC : C_CHIP);
 +            text(bx + (wid - text_w(S(17), lb)) / 2, chy + chh / 2 + S(6), S(17), lb, on ? C_ON_ACC : C_TEXT, 0);
@@ -3738,12 +3778,21 @@ index 00000000..0eedec89
 +    // a choice: its name (grey when it is the default, amber while the change waits for a restart), the arrows when focused (choices that do not fit as chips)
 +    char lb[200] = "", v[512]; int ci = choice_index(o);
 +    if (ci < 0) value_of(o, lb, sizeof lb); else choice(o, ci, lb, sizeof lb, v, sizeof v);
++    if (ci < 0 && !strcmp(o->key, "DM_FPS_TARGET")) { int f = atoi(lb); if (f > 0) snprintf(lb, sizeof lb, "%d fps", f); else snprintf(lb, sizeof lb, "%s", TR("Do jogo", "Game's own")); }   // a rate of the other tab or of the builder
 +    int maxv = w - S(32) - lw - S(20) - (focused ? S(44) : 0), vw = text_w(S(19), lb); if (vw > maxv) vw = maxv;
 +    int vx = xr - (focused ? S(20) : 0) - vw;
 +    text(vx, base, S(19), lb, pending(o) ? C_WARN : ci > 0 || (focused && ci) ? C_TEXT : C_QUIET, maxv);
 +    if (focused) { chevron(vx - S(16), cy, S(6), -1, C_TEXT); chevron(xr - S(4), cy, S(6), 1, C_TEXT); }
 +}
-+static int count_pending(void) { int n = 0; for (int t = 0; t < T_N; t++) for (int i = 0; TABS[t][i].kind >= 0; i++) if (pending(&TABS[t][i])) n++; return n; }
++static int count_pending(void) {   // This game's rows that are in another tab too count once, there
++    int n = 0;
++    for (int t = 0; t < T_N; t++) for (int i = 0; TABS[t][i].kind >= 0; i++) {
++        const mopt *o = &TABS[t][i]; if (!pending(o)) continue;
++        int two = 0; if (t == T_OWN) for (int u = T_DISPLAY; u < T_N && !two; u++) for (int j = 0; TABS[u][j].kind >= 0; j++) if (TABS[u][j].key && !strcmp(TABS[u][j].key, o->key)) two = 1;
++        n += !two;
++    }
++    return n;
++}
 +static void draw_menu(void) {
 +    canvas_fit();
 +    if (!g_cv) return;
@@ -3755,9 +3804,11 @@ index 00000000..0eedec89
 +    rect(px, 0, S(1) > 0 ? S(1) : 1, g_ch, C_HAIR);
 +    if (g_pm) { g_nmh = 0; pm_draw(px, pw, pad); if (g_dlg) draw_dialog(); return; }   // the button mapping screen takes the panel
 +    // the subjects: an icon each across the width; under them the open one's icon and name, large, and the frame rate
-+    int ty = S(16), th = S(46), gapx = S(8), tw = (pw - 2 * pad - gapx * (T_N - 1)) / T_N;
-+    for (int i = 0; i < T_N; i++) {
-+        int x = px + pad + i * (tw + gapx), on = i == g_tab;
++    int nt = 0; for (int i = 0; i < T_N; i++) nt += tab_on(i);
++    int ty = S(16), th = S(46), gapx = S(8), tw = (pw - 2 * pad - gapx * (nt - 1)) / nt;
++    for (int i = 0, k = 0; i < T_N; i++) {
++        if (!tab_on(i)) continue;
++        int x = px + pad + k++ * (tw + gapx), on = i == g_tab;
 +        mh_add(x, ty, tw, th, MH_TAB, i, 0);
 +        rrect(x, ty, tw, th, S(10), on ? C_ACC : C_ROW);
 +        tab_icon(i, x + tw / 2, ty + th / 2, S(12), on ? C_ON_ACC : C_QUIET, on ? C_ACC : C_ROW);
@@ -3791,6 +3842,11 @@ index 00000000..0eedec89
 +        draw_row(&rows[i], px + pad, y, w, h, i == g_row);
 +        y += h + gap;
 +    }
++    if (g_tab == T_OWN && y + S(24) <= bottom && own_same(&rows[g_row])) {   // under the rows: what the profile says of the focused one
++        char pl[200], t[300]; own_index(&rows[g_row], pl, sizeof pl);
++        if (own_differs(&rows[g_row])) snprintf(t, sizeof t, TR("O perfil do jogo usa: %s.", "The game's profile uses: %s."), pl); else snprintf(t, sizeof t, "%s", TR("Igual ao perfil do jogo.", "Same as the game's profile."));
++        text(px + pad + S(4), y + S(20), S(17), t, C_QUIET, w - S(8));
++    }
 +    if (g_top > 0 || more) {   // rows above or below: a thin bar at the panel's edge
 +        int nv = 0, at = 0; for (int i = 0; i < n; i++) if (focusable(&rows[i])) { if (i < g_row) at++; nv++; }
 +        int bh = (bottom - top_y) * 2 / 5, sx = px + pw - S(10), sy = top_y + (nv > 1 ? (bottom - top_y - bh) * at / (nv - 1) : 0);
@@ -3806,8 +3862,9 @@ index 00000000..0eedec89
 +    }
 +    int by = g_ch - S(23), bx = px + pad;
 +    const mopt *o = &rows[g_row];
-+    const char *hint[] = {"A", o->kind == K_ACT || o->kind == K_TILES ? TR("Escolher", "Select") : TR("Mudar", "Change"), "B", TR("Voltar ao jogo", "Back to the game"), "L", "", "R", TR("Assunto", "Subject"), NULL};
++    const char *hint[] = {"A", o->kind == K_ACT || o->kind == K_TILES ? TR("Escolher", "Select") : TR("Mudar", "Change"), "X", TR("Perfil", "Profile"), "B", TR("Voltar ao jogo", "Back to the game"), "L", "", "R", TR("Assunto", "Subject"), NULL};
 +    for (int i = 0; hint[i]; i += 2) {
++        if (!strcmp(hint[i], "X") && !own_differs(o)) continue;   // This game: back to the profile's value
 +        int x0 = bx;
 +        bx += glyph(bx, by, hint[i]) + S(6);
 +        if (hint[i + 1][0]) bx += text(bx, by + S(6), S(17), hint[i + 1], C_QUIET, 0) + S(18);
@@ -4024,7 +4081,7 @@ index 00000000..0eedec89
 +    for (int k = 0; k < n; k++) { r = (r + d + n) % n; if (focusable(&TABS[g_tab][r])) break; }
 +    g_row = r;
 +}
-+static void set_tab(int t) { g_tab = (t + T_N) % T_N; first_row(); }
++static void set_tab(int t) { int d = t < g_tab ? -1 : 1; do { g_tab = (t + T_N) % T_N; t += d; } while (!tab_on(g_tab)); first_row(); }
 +static int g_su, g_sd, g_sl, g_sr;
 +static void stick_edges(int32_t lx, int32_t ly, int *up, int *down, int *left, int *right) {
 +    const int ON = 20000, OFF = 12000;
@@ -4232,6 +4289,7 @@ index 00000000..0eedec89
 +    else if ((p & DM_BTN_RIGHT) || sr) adjust(o, 1);
 +    else if (p & (DM_BTN_R | DM_BTN_ZR)) set_tab(g_tab + 1);
 +    else if (p & (DM_BTN_L | DM_BTN_ZL)) set_tab(g_tab - 1);
++    else if ((p & DM_BTN_X) && own_differs(o)) env_apply(o, "");   // This game: the profile's value again
 +    else if (p & DM_BTN_A) { activate(o); if (!g_open) { g_prev = buttons; pthread_mutex_unlock(&g_mu); return 4; } }
 +    g_prev = buttons;
 +    draw_menu(); push_menu();
@@ -4366,7 +4424,7 @@ index 00000000..0eedec89
 +    { static uint64_t lh; if (now - lh >= 500) { lh = now; if (g_hn == NHIST) { memmove(g_hist, g_hist + 1, sizeof g_hist[0] * (NHIST - 1)); g_hn--; } g_hist[g_hn++] = g_fps[0]; } }   // Quick's card: two samples a second
 +    int w = front_x11_width(), h = front_x11_height();
 +    if (g_dlg && !g_open) { if (w != g_cw || h != g_ch) draw_dialog_scene(); }
-+    else if (g_open) { if (w != g_cw || h != g_ch || g_tab == T_PERF || g_tab == T_DISPLAY || g_tab == T_QUICK) { draw_menu(); push_menu(); } }   // the live numbers, a resized window
++    else if (g_open) { if (w != g_cw || h != g_ch || g_tab == T_PERF || g_tab == T_DISPLAY || g_tab == T_OWN || g_tab == T_QUICK) { draw_menu(); push_menu(); } }   // the live numbers, a resized window
 +    else if (g_set.hud) draw_hud();
 +    else if (g_hud_shown) { nxhost_overlay_set(1, NULL, 0, 0, 0); g_hud_shown = 0; }
 +    if (!g_open && !g_dlg) {   // menu_notice's line, in the menu's place
@@ -4395,7 +4453,7 @@ index 00000000..0eedec89
 +    FILE *f = pk ? fopen(path, "r") : NULL;
 +    static struct { char env[96], label[200], desc[360], group[64]; int live; } op[32]; int nop = 0;
 +    static struct { char name[64], label[200], desc[360]; } gr[8]; int ngr = 0;
-+    int aspect = 0, veg = 0; char modes[64] = "";
++    int aspect = 0, veg = 0; own_t own; memset(&own, 0, sizeof own);
 +    char line[2048];
 +    while (f && fgets(line, sizeof line, f)) {
 +        line[strcspn(line, "\r\n")] = 0;
@@ -4414,44 +4472,57 @@ index 00000000..0eedec89
 +            snprintf(gr[ngr].name, sizeof gr[0].name, "%s", c[1]); snprintf(gr[ngr].label, sizeof gr[0].label, "%s", c[2]); snprintf(gr[ngr].desc, sizeof gr[0].desc, "%s", k > 3 ? c[3] : ""); ngr++;
 +        } else if (!strcmp(c[0], "aspect_plan")) aspect = 1;
 +        else if (!strcmp(c[0], "mesh_vegetation_cut")) veg = 1;
-+        else if (!strcmp(c[0], "fps_modes") && k >= 2) snprintf(modes, sizeof modes, "%s", c[1]);
++        else own_row(&own, c, k);
 +    }
 +    if (f) fclose(f);
-+    (void)modes;   // the frame rate cap keeps Default, 30 and 60 (the profile's fps_modes no longer replace them)
-+    // ROW(table, ...): t 0 the Game tab (n), 1 the Picture tab (nd)
-+#define ROW(t_, kind_, key_, pt_, en_, ch_, hpt_, hen_, live_, id_) do { int *np_ = (t_) ? &nd : &n; mopt *arr_ = (t_) ? g_disp_rows : g_game_rows; if (*np_ < NGR) { \
++    // the frame rate cap of Performance keeps Default, 30 and 60; the profile's fps_modes are in This game's
++    // ROW(table, ...): t 0 the More tab (n), 1 the Picture tab (nd), 2 This game (no)
++#define ROW(t_, kind_, key_, pt_, en_, ch_, hpt_, hen_, live_, id_) do { int *np_ = (t_) == 2 ? &no : (t_) ? &nd : &n; mopt *arr_ = (t_) == 2 ? g_own_rows : (t_) ? g_disp_rows : g_game_rows; if (*np_ < NGR) { \
 +        char (*st_)[1024] = g_gr_str[t_][*np_]; \
 +        snprintf(st_[0], 1024, "%s", key_ ? key_ : ""); snprintf(st_[1], 1024, "%s", pt_); \
 +        snprintf(st_[2], 1024, "%s", ch_ ? ch_ : ""); snprintf(st_[3], 1024, "%s", hpt_ ? hpt_ : ""); \
 +        arr_[*np_] = (mopt){kind_, key_ ? st_[0] : NULL, st_[1], en_ ? en_ : st_[1], ch_ ? st_[2] : NULL, st_[3], hen_ ? hen_ : st_[3], live_, id_, NULL}; (*np_)++; } } while (0)
-+    int nd = 0;
++#define OWN(key_, pt_, en_, ch_, hpt_, hen_, live_, same_) do { if (no < NGR) snprintf(g_own_same[no], sizeof g_own_same[0], "%s", same_); ROW(2, K_ENV, key_, pt_, en_, ch_, hpt_, hen_, live_, 0); } while (0)
++    static const char ASPECTS[] = "Original|Original=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3", ASPECT_PT[] = "Desenha o jogo em outro formato. Numa tela 16:9, os outros ficam com bordas.",
++                      ASPECT_EN[] = "Draws the game in another shape. On a 16:9 screen the others get borders.";
++    int nd = 0, no = 0;
 +    for (int i = 0; TAB_DISPLAY_BASE[i].kind >= 0 && nd < NGR; i++) g_disp_rows[nd++] = TAB_DISPLAY_BASE[i];
 +    ROW(0, K_ENV, "DM_LANG", "Idioma do jogo", "Game language", lang_choices(),
 +        "Só aparecem os idiomas que o jogo tem.", "Only the languages the game has are listed.", 0, 0);
-+    if (nop || ngr) ROW(0, K_HEAD, NULL, "Deste jogo", "This game's own", NULL, NULL, NULL, 0, 0);
++    static char en[NGR][2][360]; int ne = 0;   // the profile's own words: the rows keep only pointers to the English
 +    for (int g = 0; g < ngr && g_ngrp < 8; g++) {   // a group: one choice among its members
 +        char ch[360] = "Nenhum|None=", key[80]; size_t o = strlen(ch), mo = 0;
 +        snprintf(g_grp[g_ngrp].name, sizeof g_grp[0].name, "%s", gr[g].name); g_grp[g_ngrp].members[0] = 0;
 +        for (int i = 0; i < nop; i++) if (!strcmp(op[i].group, gr[g].name)) {
-+            o += (size_t)snprintf(ch + o, o < sizeof ch ? sizeof ch - o : 0, ";%s|%s=%s", op[i].label, op[i].label, op[i].env);
++            o += (size_t)snprintf(ch + o, o < sizeof ch ? sizeof ch - o : 0, ";%s|%s=%s", own_pt(op[i].label), op[i].label, op[i].env);
 +            mo += (size_t)snprintf(g_grp[g_ngrp].members + mo, mo < sizeof g_grp[0].members ? sizeof g_grp[0].members - mo : 0, "%s%s", mo ? "," : "", op[i].env);
 +        }
 +        g_ngrp++;
 +        snprintf(key, sizeof key, "@%s", gr[g].name);
-+        ROW(0, K_ENV, key, gr[g].label, NULL, ch, gr[g].desc, NULL, 0, 0);
++        snprintf(en[ne][0], sizeof en[0][0], "%s", gr[g].label); snprintf(en[ne][1], sizeof en[0][1], "%s", gr[g].desc);
++        OWN(key, own_pt(gr[g].label), en[ne][0], ch, own_pt_help(gr[g].label, gr[g].desc), en[ne][1], 0, ""); ne++;
 +    }
-+    for (int i = 0; i < nop; i++) if (!op[i].group[0]) ROW(0, K_ENV, op[i].env, op[i].label, NULL, "Não|Off=;Sim|On=1", op[i].desc, NULL, op[i].live, 0);
-+    if (aspect) ROW(1, K_ENV, "DM_VK_PICTURE_ASPECT", "Formato da imagem", "Picture shape", "Original|Original=;16:10|16:10=16:10;21:9|21:9=21:9;4:3|4:3=4:3",
-+                    "Desenha o jogo em outro formato. Numa tela 16:9, os outros ficam com bordas.",
-+                    "Draws the game in another shape. On a 16:9 screen the others get borders.", 0, 0);
++    for (int i = 0; i < nop && ne < NGR; i++) if (!op[i].group[0]) {
++        snprintf(en[ne][0], sizeof en[0][0], "%s", op[i].label); snprintf(en[ne][1], sizeof en[0][1], "%s", op[i].desc);
++        OWN(op[i].env, own_pt(op[i].label), en[ne][0], "Não|Off=;Sim|On=1", own_pt_help(op[i].label, op[i].desc), en[ne][1], op[i].live, "0"); ne++;
++    }
++    g_fps_modes = own.modes[0] && !own.rows;
++    char fc[200], same[16];
++    if (own_fps_choices(&own, fc, sizeof fc, same, sizeof same)) OWN("DM_FPS_TARGET", "Limite de FPS", "Frame rate cap", fc, "Mais quadros deixam o jogo mais liso e gastam mais bateria.", "More frames make the game smoother and use more battery.", 1, same);
++    if (own.handheld) OWN("DM_OPMODE", "Resolução", "Resolution", "720p|720p=;1080p|1080p=1", "720p é o modo portátil do jogo; 1080p, o da TV.", "720p is the game's handheld mode; 1080p, its TV mode.", 0, "0");
++    if (aspect) OWN("DM_VK_PICTURE_ASPECT", "Formato da imagem", "Picture shape", ASPECTS, ASPECT_PT, ASPECT_EN, 0, "");
++    if (veg) OWN("DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", "Não|Off=0;Sim|On=", "Sem ela o jogo fica mais rápido.", "Without it the game runs faster.", 0, "1");
++    if (aspect) ROW(1, K_ENV, "DM_VK_PICTURE_ASPECT", "Formato da imagem", "Picture shape", ASPECTS, ASPECT_PT, ASPECT_EN, 0, 0);
 +    if (veg) ROW(1, K_ENV, "DM_VK_VEGETATION", "Vegetação completa", "Full vegetation", DEF3,
 +                 "Sem ela o jogo fica mais rápido.", "Without it the game runs faster.", 0, 0);
++#undef OWN
 +#undef ROW
 +    for (int i = 0; TAB_MORE_BASE[i].kind >= 0 && n < NGR; i++) g_game_rows[n++] = TAB_MORE_BASE[i];
 +    g_game_rows[n] = (mopt){-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL};
 +    g_disp_rows[nd] = (mopt){-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL};
++    g_own_rows[no] = (mopt){-1, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL};
 +    if (g_ngrp < 8) { snprintf(g_grp[g_ngrp].name, sizeof g_grp[0].name, "up"); snprintf(g_grp[g_ngrp].members, sizeof g_grp[0].members, "DM_VK_PRESENT_NEAREST,DM_VK_FSR,DM_VK_PRESENT_SGSR"); g_ngrp++; }
-+    LOG("menu: the Game tab: %d option(s), %d group(s)%s%s%s", nop, ngr, aspect ? ", aspect ratio" : "", veg ? ", vegetation" : "", modes[0] ? ", fps modes" : "");
++    LOG("menu: This game: %d row(s): %d option(s), %d group(s)%s%s; the profile's frame rate %d", no, nop, ngr, aspect ? ", aspect ratio" : "", veg ? ", vegetation" : "", own_fps(&own));
 +}
 +void menu_init(void) {
 +    lang_init();
@@ -6001,6 +6072,79 @@ index 00000000..313d1b69
 +    uint8_t *p = buf;
 +    for (size_t i = 0; i < n; i += 4) { uint32_t v = arc4random(); size_t k = n - i < 4 ? n - i : 4; memcpy(p + i, &v, k); }
 +}
+diff --git a/engine/host/plat/profile_own.h b/engine/host/plat/profile_own.h
+new file mode 100644
+index 00000000..7c86dfd1
+--- /dev/null
++++ b/engine/host/plat/profile_own.h
+@@ -0,0 +1,67 @@
++// "Deste jogo" (This game): what a game's profile (<pack>/game.tsv) sets up for it, for the builder's game settings and the in-game menu. The same file is in both:
++// builder/profile_own.h and engine/host/plat/profile_own.h, byte for byte (builder/build.sh compares them)
++#ifndef PEANUTS_PROFILE_OWN_H
++#define PEANUTS_PROFILE_OWN_H
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++// The names of the profiles' own options in Portuguese (the profiles are written in English). One that is not here yet is shown as the profile wrote it
++static const struct { const char *en, *pt, *help; } OWN_PT[] = {
++    {"Fixed docked resolution", "Resolução fixa", "O jogo nunca baixa a resolução. Serve para a imagem não ficar dobrada depois do elevador ou de trocar de sala. Usa mais a GPU."},
++    {"Object flicker fix", "Corrigir objetos piscando", "Evita que personagens e inimigos sumam por um instante."},
++    {"Road tiles fix", "Corrigir quadrados na rua", "As ruas aparecem sem quadrados cinza."},
++    {"Road markings fix", "Corrigir manchas na rua", "As marcas da rua aparecem sem blocos escuros. Só no driver Turnip."},
++    {"Decal blinking fix", "Corrigir marcas piscando", "As marcas da rua param de piscar."},
++    {"Present without CPU wait", "Não esperar o processador", "Cada quadro vai para a tela sem o processador esperar por ele. Mais rápido no aparelho testado, com Adreno 650."},
++    {"Arena lighting fix", "Corrigir luz da arena", "Prepara as texturas antes, para a luz da arena não sair errada."},
++    {"Offline MyCAREER", "MyCAREER sem internet", "Joga o MyCAREER sem conexão: o jogador, o draft e os jogos da temporada. The City, MyTEAM e os prêmios online ficam desligados."},
++    {"GPU hang fix", "Corrigir travamento da GPU", "Para o jogo não parar com o aviso de que o driver da GPU não responde. Só no driver Turnip."},
++    {"Bloom and water flash fix", "Corrigir clarões", "Evita clarões brancos na água e nos efeitos. Só no driver Turnip."},
++    {"Water blink fix", "Corrigir água piscando", "A água para de piscar, como nas fontes do Somniel. Usa um pouco mais a GPU. Só no driver Turnip."},
++    {"GPU timing for dynamic resolution", "Resolução dinâmica", "O jogo mede a GPU e baixa a resolução quando ela não dá conta."},
++    {"No occlusion queries", "Não testar objetos escondidos", "Desenha tudo sem testar antes o que está escondido. Mais rápido no aparelho testado, com Adreno 740."},
++    {"No shader preambles", "Shaders mais simples", "Tira uma etapa dos shaders que custa mais do que ajuda neste jogo. Só no driver Turnip."},
++};
++static const char *own_pt(const char *en) { for (size_t i = 0; i < sizeof OWN_PT / sizeof *OWN_PT; i++) if (!strcmp(OWN_PT[i].en, en)) return OWN_PT[i].pt; return en; }
++static const char *own_pt_help(const char *en, const char *help) { for (size_t i = 0; i < sizeof OWN_PT / sizeof *OWN_PT; i++) if (!strcmp(OWN_PT[i].en, en)) return OWN_PT[i].help; return help; }
++
++// The frame rate and the console mode a start without the player's choice has. The order is plat_linux.c fps_env's: the reviewed FPSLocker rows, the present pacing,
++// the modes, then the frame step's target under the profile's limit
++typedef struct { char modes[64]; int target, limit, rows, owned, present, decouple, handheld; } own_t;
++static void own_row(own_t *w, char *const *c, int k) {   // a row of game.tsv, cut at its tabs
++    if (k < 1) return;
++    if (!strcmp(c[0], "fps_owned_default")) w->owned = 1;
++    else if (!strcmp(c[0], "fps_limit_present")) w->present = k < 2 || strcmp(c[1], "0");
++    else if (!strcmp(c[0], "fps_decouple")) w->decouple = 1;
++    else if (k >= 5 && (!strcmp(c[0], "fpslocker") || !strcmp(c[0], "fps_memory") || !strcmp(c[0], "fpslocker_plan") || !strcmp(c[0], "fps_plan") || !strcmp(c[0], "fps_plan_120"))) w->rows++;
++    else if (k < 2) return;
++    else if (!strcmp(c[0], "fps_target")) w->target = atoi(c[1]);
++    else if (!strcmp(c[0], "fps_limit")) w->limit = atoi(c[1]);
++    else if (!strcmp(c[0], "fps_modes")) snprintf(w->modes, sizeof w->modes, "%s", c[1]);
++    else if (!strcmp(c[0], "op_mode")) w->handheld = !strcmp(c[1], "handheld");
++}
++static int own_fps(const own_t *w) {   // the profile's rate: 0 the game's own, -1 the profile says nothing the player can change
++    if (w->rows || (w->present && w->limit <= 0 && !w->decouple)) return w->owned ? 0 : w->limit > 0 ? w->limit : 60;
++    if (!w->modes[0] && w->target <= 0) return -1;
++    return w->target > 0 ? (w->limit > 0 && w->limit < w->target ? w->limit : w->target) : w->limit > 0 ? w->limit : 0;
++}
++// The cap's choices with the profile's rate as the empty one ("30 fps|30 fps=;60 fps|60 fps=60"), lowest first; same: the value that means the same as the empty one.
++// 0 when there is nothing to choose
++static int own_fps_choices(const own_t *w, char *out, size_t n, char *same, size_t sn) {
++    int p = own_fps(w), v[10], nv = 0; if (p < 0) return 0;
++    char m[64]; snprintf(m, sizeof m, "%s", w->modes[0] ? w->modes : "30,60");
++    for (char *sv = NULL, *t = strtok_r(m, ",", &sv); t && nv < 9; t = strtok_r(NULL, ",", &sv)) if (atoi(t) > 0) v[nv++] = atoi(t);
++    int in = 0; for (int i = 0; i < nv; i++) in |= v[i] == p;
++    if (!in) v[nv++] = p;
++    for (int i = 1; i < nv; i++) for (int j = i; j > 0 && v[j - 1] > v[j]; j--) { int t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
++    size_t o = 0; out[0] = 0;
++    for (int i = 0; i < nv && o < n; i++) {
++        char val[16]; snprintf(val, sizeof val, "%d", v[i]);
++        if (v[i]) o += (size_t)snprintf(out + o, n - o, "%s%d fps|%d fps=%s", i ? ";" : "", v[i], v[i], v[i] == p ? "" : val);
++        else o += (size_t)snprintf(out + o, n - o, "%sDo jogo|Game's own=", i ? ";" : "");
++    }
++    snprintf(same, sn, "%d", p);
++    return nv > 1;
++}
++#endif
 diff --git a/engine/host/plat/stb_truetype.h b/engine/host/plat/stb_truetype.h
 new file mode 100644
 index 00000000..ff5d70ce
