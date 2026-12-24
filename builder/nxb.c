@@ -1148,11 +1148,11 @@ static void detect_games(void) {
 // taken back as soon as it is there again (cfg_back). Before, the next save wrote the stand-in over it
 static struct { char want[1024], got[1024]; } cfg_lost[3];   // 0 games, 1 builds, 2 addons
 static const char *cfg_path(int k, const char *now) { return cfg_lost[k].want[0] && !strcmp(cfg_lost[k].got, now) ? cfg_lost[k].want : now; }
-static void cfg_stand_in(int k, char *cur, size_t n, const char *with) {
-    if (cur[0] && strcmp(cur, with)) { snprintf(cfg_lost[k].want, sizeof cfg_lost[k].want, "%s", cur); snprintf(cfg_lost[k].got, sizeof cfg_lost[k].got, "%s", with); fprintf(stderr, "nxb: %s is not there: %s for now\n", cur, with[0] ? with : "(none)"); }
+static int removable_path(const char *p) { return !strncmp(p, "/run/media/", 11) || !strncmp(p, "/media/", 7) || !strncmp(p, "/mnt/", 5); }
+static void cfg_stand_in(int k, char *cur, size_t n, const char *with) {   // (a folder of another console's nxb.ini, not on a card, is not waited for)
+    if (cur[0] && strcmp(cur, with) && removable_path(cur)) { snprintf(cfg_lost[k].want, sizeof cfg_lost[k].want, "%s", cur); snprintf(cfg_lost[k].got, sizeof cfg_lost[k].got, "%s", with); fprintf(stderr, "nxb: %s is not there: %s for now\n", cur, with[0] ? with : "(none)"); }
     snprintf(cur, n, "%s", with);
 }
-static int removable_path(const char *p) { return !strncmp(p, "/run/media/", 11) || !strncmp(p, "/media/", 7) || !strncmp(p, "/mnt/", 5); }
 static void load_config(void) {
     FILE *f = fopen(g_config, "r");
     if (!f) return;

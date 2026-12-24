@@ -2882,7 +2882,12 @@ static void scr_settings(void) {
         set_slider(x, py, w, c, lo, hi, st, i == S_SCALE);
         hit_pad(x - 20, py - 20, w / 2 + 20, 90, HP_LEFT); hit_pad(x + w / 2, py - 20, w / 2 + 20, 90, HP_RIGHT);
     } else {
-        if (set_is_path(i)) { py += path_wrap(x, py, F_SMALL, val, vc.r == U_BAD.r && vc.g == U_BAD.g ? U_BAD : U_TEXT, w, 4) + 8; if (i == S_KEYS && !is_file(keys_path)) textt(x, py, F_SMALL, L("Arquivo não encontrado.", "File not found."), U_BAD, w); }
+        if (set_is_path(i)) { py += path_wrap(x, py, F_SMALL, val, vc.r == U_BAD.r && vc.g == U_BAD.g ? U_BAD : U_TEXT, w, 4) + 8; if (i == S_KEYS && !is_file(keys_path)) textt(x, py, F_SMALL, L("Arquivo não encontrado.", "File not found."), U_BAD, w);
+            int lk = i == S_GAMES ? 0 : i == S_DEST ? 1 : i == S_ADDONS ? 2 : -1;   // on a card that is out: what stands in for it (cfg_stand_in)
+            if (lk >= 0 && strcmp(cfg_path(lk, lk == 0 ? games_dir : lk == 1 ? builds_dir : addons_dir), lk == 0 ? games_dir : lk == 1 ? builds_dir : addons_dir)) {
+                char lt[1300]; const char *now = lk == 0 ? games_dir : lk == 1 ? builds_dir : L("a pasta dos jogos", "the games folder"); snprintf(lt, sizeof lt, L("Não está aí agora (cartão fora?). Por enquanto: %s", "Not there now (card out?). For now: %s"), now);
+                text_wrap(x, py + font_shift[F_SMALL], F_SMALL, lt, U_WARN, w, lh(F_SMALL), 4);
+            } }
         else if (i == S_SPACE) {
             for (int k = 0; k < ngames && k < MAXG; k++) if (py + lh(F_SMALL) + 8 <= foot && games[k].dir[0]) { un_sizes_tick(); pretty_name(games[k].name, vb, sizeof vb); char o[300], a[40]; ell_end(F_SMALL, vb, w - 180, o, sizeof o); if (un_bytes[k] >= 0) size_text(un_bytes[k], a, sizeof a); else snprintf(a, sizeof a, "…"); py += kit_fact(x, py, w, o, a, U_TEXT); }
         } else if (val[0]) text_wrap(x, py + font_shift[F_ROW], F_ROW, val, kit_same(vc, U_DIM) ? U_TEXT : vc, w, lh(F_ROW), 3);
