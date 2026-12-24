@@ -1797,7 +1797,7 @@ static int font_pick(void) {
 // The build happens in <builds>/.incoming/<titleID>; on success the .nup, the icon and the pack move to
 // <builds>/<Game Name>/, which also gets save/ and run.sh.
 static void defs_new_game(const char *dir, const char *tid);   // ui.c
-static void save_auto(const game_t *g);                        // ui.c
+static void save_keep(const game_t *g, const char *tag);       // ui.c
 // the folder this game is installed in already, made by another version of it ("Game [titleID][v1179648]"): a new version goes into it, so its save, its settings, its
 // DLC, its mods and a Steam shortcut to its run.sh go on. Before 0.3.0 each version got a folder of its own, with an empty save, and the old one stayed beside it
 static int installed_in(const char *tid, char *out, size_t n) {
@@ -1880,7 +1880,7 @@ static void build_finish_output(void) {
     char final[1400], was[1400], gt[17]; snprintf(final, sizeof final, "%s/%s", builds_dir, pretty);
     if (!is_dir(final) && tid_of(bn, gt) && installed_in(gt, was, sizeof was)) {   // another version of it is here: this one takes its place
         fprintf(stderr, "nxb: %s goes into %s (its save, settings and DLC stay)\n", bn, was); snprintf(final, sizeof final, "%s", was);
-        for (int j = 0; j < ngames; j++) if (!strcmp(games[j].dir, was)) { save_auto(&games[j]); break; }   // a copy of the save first: the new version may write it another way
+        for (int j = 0; j < ngames; j++) if (!strcmp(games[j].dir, was)) { save_keep(&games[j], "update"); break; }   // a copy of the save first: the new version may write it another way
     }
     mkdir_p(final);
     char dest[1600]; snprintf(dest, sizeof dest, "%s/%s", final, bn);

@@ -1958,17 +1958,20 @@ static void save_backup(void) {
     job_start(3, L("Cópia do save", "Save copy"), g->save, out, argv);
 }
 // after each run (Settings › Library › Automatic save copies): <date>_auto.tar.gz beside the backups; the last 5 automatic ones stay
-static void save_auto(const game_t *g) {
+// before another version of the game goes into its folder: <date>_update.tar.gz, which stays as the uninstall's does
+static void save_keep(const game_t *g, const char *tag) {
     if (!g->dir[0] || !is_dir(g->save)) return;
     saves_scan(g); mkdir_p(bk_dir);
     time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
-    char out[1500]; snprintf(out, sizeof out, "%s/%04d-%02d-%02d_%02d-%02d-%02d_auto.tar.gz", bk_dir, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    char out[1500]; snprintf(out, sizeof out, "%s/%04d-%02d-%02d_%02d-%02d-%02d_%s.tar.gz", bk_dir, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tag);
     pid_t p = fork();
     if (p == 0) { int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execlp("tar", "tar", "-czf", out, "-C", g->dir, "save", (char *)NULL); _exit(127); }
     if (p > 0) { int st; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} if (!WIFEXITED(st) || WEXITSTATUS(st)) unlink(out); }
+    if (strcmp(tag, "auto")) return;
     saves_scan(g);   // newest first: past the fifth automatic copy, the older ones go
     for (int i = 0, k = 0; i < nbk; i++) if (strstr(bk_name[i], "_auto.")) { if (++k > 5) { char p2[1500]; snprintf(p2, sizeof p2, "%s/%s", bk_dir, bk_name[i]); unlink(p2); } }
 }
+static void save_auto(const game_t *g) { save_keep(g, "auto"); }
 static char restore_pick[80];
 static void save_restore(void) {
     game_t *g = gpage(); if (!g) return;
@@ -3758,7 +3761,7 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             if (!nbk) row_add(RW_INFO, 0, L("Nenhuma ainda", "None yet"), "", U_DIM, "");   // the automatic ones: Settings › Library
             for (int i = 0; i < nbk && narow < 76; i++) {
                 char d[120]; bk_when(bk_name[i], d, sizeof d);
-                r = row_add(RW_ACT, AC_RESTORE, d, strstr(bk_name[i], "_auto.") ? L("Automática", "Automatic") : strstr(bk_name[i], "_uninstall.") ? L("Ao desinstalar", "On uninstall") : L("Manual", "Manual"), U_DIM, L("Traz esta cópia de volta. O save de agora fica guardado ao lado.", "Brings this copy back. The save of now is kept beside it.")); r->arg = i;
+                r = row_add(RW_ACT, AC_RESTORE, d, strstr(bk_name[i], "_auto.") ? L("Automática", "Automatic") : strstr(bk_name[i], "_uninstall.") ? L("Ao desinstalar", "On uninstall") : strstr(bk_name[i], "_update.") ? L("Antes da versão nova", "Before the new version") : L("Manual", "Manual"), U_DIM, L("Traz esta cópia de volta. O save de agora fica guardado ao lado.", "Brings this copy back. The save of now is kept beside it.")); r->arg = i;
             }
             break; }
         case GP_STEAM: {

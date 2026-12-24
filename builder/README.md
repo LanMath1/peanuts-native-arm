@@ -147,7 +147,11 @@ Pastas feitas por um nxb antigo são convertidas no primeiro Play, ou com `./nxb
 - O build acontece em `builds/.incoming/<titleID>` e só no fim vai para a pasta do jogo (o `.nup` de 5 GB
   é movido, não copiado).
 - O primeiro build de um jogo traduz e valida os shaders (demora); os seguintes reaproveitam a biblioteca.
-- Updates: se houver mais de um update do mesmo jogo, o pipeline usa o mais recente; os DLCs entram todos.
+- Updates: se houver mais de um update do mesmo jogo, o pipeline usa o mais recente; as DLCs entram todas.
+- DLC de um jogo já instalado: `host/pn_dlc.py add` importa cada arquivo para `dlc/addon-<título>-<hash>.nup` (links `dlc/<n>.nup`, lista
+  com versões em `addons.txt`), depois traduz os shaders que só a DLC tem (`dlc/pn-shaders/<v>/dmsh_vk.lib`). O que cada arquivo contém
+  é perguntado ao importador (`nximport_cli probe`), não tirado do nome. O pacote leva o importador; se faltar, ele é compilado na hora.
+- Versão nova de um jogo instalado: entra na pasta que já existe (`installed_in`), depois de uma cópia do save (`…_update.tar.gz`, que não é apagada).
 - Testes sem interface:
   - `NXB_DRY=1 ./nxb --build-test <base.nsp> [update.nsp ...]` — um build em dry-run.
   - `./nxb --queue-test <pasta dos jogos> [pasta de updates]` — detecção + fila inteira em dry-run.

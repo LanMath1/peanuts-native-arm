@@ -35,6 +35,8 @@ essentials, *More* adds mods, saves, versions and other facts.
 
 The builder and the in-game menu use the Lexend font (SIL Open Font License, `builder/LEXEND-OFL.txt`); games keep their own.
 
+**DLC and new versions.** Put the files in the updates/DLC folder and open *Install → Updates*. A new DLC, or a newer version of one, goes in by itself: the game is not made again, and only the DLC's own shaders are translated. When one file is bad, the others still go in. A new version of a game goes into the same folder, so its save, settings, DLC, mods and Steam shortcut stay; a copy of the save is kept first.
+
 A game's host is rebuilt on its own only when it can no longer run; otherwise the game page offers the update.
 
 ## For developers
@@ -86,6 +88,8 @@ mostra o principal, *Mais* mostra também mods, saves, versões e outros dados.
 | **Configurações → Jogos** | Como um jogo começa quando é instalado: resolução, ampliação, qualidade, bordas, limite de FPS, FPS na tela, volume, idiomas e tamanho do menu. **X** aplica uma opção, ou todas, nos jogos que você marcar; o que você mudou à mão aparece como *seu ajuste* e começa desmarcado. |
 
 O builder e o menu dentro do jogo usam a fonte Lexend (SIL Open Font License, `builder/LEXEND-OFL.txt`); os jogos mantêm a deles.
+
+**DLC e versões novas.** Ponha os arquivos na pasta de updates/DLC e abra *Instalar → Atualizações*. Uma DLC nova, ou uma versão mais nova dela, entra sozinha: o jogo não é refeito, e só os shaders da DLC são traduzidos. Se um arquivo estiver ruim, os outros entram mesmo assim. A versão nova de um jogo vai para a mesma pasta, então o save, os ajustes, a DLC, os mods e o atalho da Steam continuam; antes, uma cópia do save é guardada.
 
 O host de um jogo só é recompilado sozinho quando não roda mais; fora isso, a página do jogo oferece a atualização.
 
