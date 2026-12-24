@@ -2391,7 +2391,6 @@ static void padmap_handle(void) {
 // (the complete AppImage, and peanuts-tools.tar.zst when the tools change) is what reaches the players.
 // From an AppImage the new one replaces the running file (the old one stays as .prev) and the app restarts; a checkout
 // (a development install) is only told which version is out: it updates through git.
-#define UPD_API "https://api.github.com/repos/LanMath1/peanuts-native-arm/releases/latest"
 enum { UP_IDLE, UP_CHECK, UP_LATEST, UP_AVAIL, UP_TOOLS, UP_DL, UP_READY, UP_ERR };
 static struct {
     int st, quiet; pid_t pid; int fd; char buf[131072]; size_t len;
@@ -2445,6 +2444,7 @@ static void notes_body(const char *buf) {   // the JSON string "body": unescaped
         if (*ln == '#') { while (*ln == '#') ln++; while (*ln == ' ') ln++; head = 1; }
         else if ((ln[0] == '-' || ln[0] == '*') && ln[1] == ' ') { k += (size_t)snprintf(t, sizeof t, "•  "); ln += 2; }
         for (const char *c = ln; *c && k + 4 < sizeof t; c++) {
+            if (!strncmp(c, "→", 3)) { memcpy(t + k, "›", 3); k += 3; c += 2; continue; }   // the menus' font has no arrow
             if ((c[0] == '*' && c[1] == '*') || (c[0] == '_' && c[1] == '_')) { c++; continue; }
             if (*c == '`') continue;
             if (*c == '[') { const char *e = strstr(c, "]("); const char *z = e ? strchr(e, ')') : NULL; if (e && z) { k += (size_t)snprintf(t + k, sizeof t - k, "%.*s", (int)(e - c - 1), c + 1); c = z; continue; } }
@@ -2546,7 +2546,8 @@ static void upd_pump(void) {
         char prevp[1400]; snprintf(prevp, sizeof prevp, "%s.prev", ai ? ai : "");
         struct stat sb;
         if (!ok || !ai || stat(upd.part, &sb) || sb.st_size < 100000 || (upd.app_size && sb.st_size != upd.app_size)) {
-            unlink(upd.part); upd.st = UP_ERR; snprintf(upd.err, sizeof upd.err, "%s", L("o download falhou", "the download failed")); return;
+            unlink(upd.part); upd.st = UP_ERR; snprintf(upd.err, sizeof upd.err, "%s", L("o download falhou", "the download failed"));
+            say_err(L("O download da versão nova falhou. Tente de novo em Configurações › Aplicativo.", "The new version's download failed. Try again in Settings › App.")); return;
         }
         chmod(upd.part, 0755);
         unlink(prevp);
@@ -4143,6 +4144,34 @@ static void game_handle(void) {
 }
 // ---------- the header of the three pages (Library, Install, Settings; L / R) and the library's views: carousel, grid, list
 static void tap_tab(int i) { if (scr != i) { go(i); if (i == SCR_INSTALL && inst_running()) inst_set(IF_QUEUE); } }
+// the new version of the app, from x0 to the right edge: its number, how much of it came and a bar; then that it is ready (a tap asks to restart).
+// Less room, or larger letters: the version alone goes first, then the percentage is what stays
+static void tap_dl(int i) { (void)i; if (upd.st == UP_READY) upd_action(); }
+static void header_dl(int x0, int cy) {
+    const char *v = upd.tag[0] == 'v' ? upd.tag + 1 : upd.tag; int room = DW - 50 - x0, f = F_TINY, th = lh(f);
+    if (upd.st == UP_READY) {
+        char t[100]; snprintf(t, sizeof t, L("Versão %s pronta", "Version %s ready"), v); f = F_SMALL; th = lh(f);
+        int w = text_w(f, t) + 66;
+        if (w > room) { snprintf(t, sizeof t, "%s %s", v, L("pronta", "ready")); w = text_w(f, t) + 66; }
+        if (w > room) { snprintf(t, sizeof t, "%s", L("Pronta", "Ready")); w = text_w(f, t) + 66; if (w > room) return; }
+        int x = DW - 50 - w, h = th + 20; rrect(x, cy - h / 2, w, h, h / 2, mixc(U_BG, U_OK, 34)); hit_fn(x, 10, w, 84, tap_dl, 0, 0);
+        check_mark_c(x + 18, cy - 12, 24, U_OK); textt(x + 48, cy - th / 2, f, t, U_OK, 0); return;
+    }
+    char a[60], b[60]; int pct = upd.app_size > 0 ? (int)(100 * upd.got / upd.app_size) : -1; if (pct > 100) pct = 100;
+    long long g = (upd.got + (1 << 19)) >> 20, tot = (upd.app_size + (1 << 19)) >> 20;
+    snprintf(a, sizeof a, "%s %s", L("Versão", "Version"), v);
+    if (pct >= 0) snprintf(b, sizeof b, L("%lld de %lld MB", "%lld of %lld MB"), g, tot); else snprintf(b, sizeof b, "%lld MB", g);
+    char m[60]; if (pct >= 0) snprintf(m, sizeof m, L("%lld de %lld MB", "%lld of %lld MB"), tot, tot); else snprintf(m, sizeof m, "9999 MB");
+    int full = text_w(f, m) + 8, w = text_w(f, a) + 24 + full + 44;   // the box keeps its width as the number grows
+    if (w > room) { snprintf(a, sizeof a, "%s", v); w = text_w(f, a) + 24 + full + 44; }
+    if (w > room) { a[0] = 0; if (pct >= 0) snprintf(b, sizeof b, "%d%%", pct); w = text_w(f, "100%") + 60; if (w > room) return; }
+    int h = th + 34, x = DW - 50 - w, y = cy - h / 2; rrect(x, y, w, h, 16, U_CARD);
+    if (a[0]) textt(x + 22, y + 9, f, a, U_TEXT, 0);
+    textt(x + w - 22 - text_w(f, b), y + 9, f, b, U_DIM, 0);
+    int bw = w - 44, by = y + h - 17; rrect(x + 22, by, bw, 8, 4, U_LINE);
+    if (pct >= 0) { int k = bw * pct / 100; if (k > 0) rrect(x + 22, by, k < 8 ? 8 : k, 8, 4, U_ACC); }
+    else rrect(x + 22 + (int)(sdl.GetTicks() / 5 % (uint32_t)(bw - 60)), by, 60, 8, 4, U_ACC);
+}
 static void header(int section) {
     if (section == 0) vgrad(0, 0, DW, 120, U_HEAD, alpha(U_BG, 0)); else fill(0, 0, DW, 104, U_HEAD);
     const char *tabs[3] = {L("Biblioteca", "Library"), L("Instalar", "Install"), L("Configurações", "Settings")}; static const int ic[3] = {KI_TILES, KI_DOWN, KI_GEAR};
@@ -4158,6 +4187,8 @@ static void header(int section) {
         x += w + 8;
     }
     x += glyph(x + 8, cy, "RB") + 8;
+    int dl = upd.st == UP_DL || upd.st == UP_READY;
+    if (dl && !(bld.active && sdl.GetTicks() / 4000 % 2)) { header_dl(x + 22, cy); return; }   // with an installation too, the two take turns
     if (!bld.active) return;
     // the installation: the game and its step in the room the tabs leave; the name shortens, then it goes
     int room = DW - 50 - (x + 30), pct = prog.pct > 0 ? prog.pct : 0, w = 0; char nm[256] = "", t[300]; qapp_name(nm, sizeof nm); int cut = (int)strlen(nm);

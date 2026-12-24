@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #define NXB_VERSION "0.2.8"
+#define UPD_API "https://api.github.com/repos/LanMath1/peanuts-native-arm/releases/latest"   // the app's releases: ui.c (upd_check), and run.sh
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
 typedef struct SDL_Window SDL_Window;
@@ -1214,6 +1215,13 @@ static void write_lang(void) {
     snprintf(p, sizeof p, "%s/lang", d);
     FILE *l = fopen(p, "w"); if (l) { fprintf(l, "%s\n", ui_lang ? "en" : "pt"); fclose(l); }
 }
+// the installed app's version, for the games started from a shortcut (run.sh looks for a newer one). A checkout is not it: it updates through git
+static void write_app_version(void) {
+    if (!getenv("APPIMAGE")) return;
+    char d[1100], p[1200]; snprintf(d, sizeof d, "%s/.config/peanuts", g_home); mkdir_p(d);
+    snprintf(p, sizeof p, "%s/app", d);
+    FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%s\n", NXB_VERSION); fclose(f); }
+}
 // Settings › Controls as the host's switches, for every game: run.sh reads ~/.config/peanuts/controls.env, then the game's game.env
 // (the game page's own choice wins). Only what differs from the host's defaults is written
 static void write_controls(void) {
@@ -1638,7 +1646,7 @@ static void build_env(void);
 //   logs/             the host's output of the last run (last-run.log) and the one before (previous-run.log): a run started from
 //                     Steam has no other log (Steam drops a non-Steam shortcut's output)
 #include "ext_font.h"
-#define LAUNCHER_TAG "# nxb-launcher 19"   // 19: the in-game menu's Restart is a new run of this file (DM_RESTART_FILE); 18: the DLC's own shaders (dlc/pn-shaders), and the DLC on a card without links; 16: the DLC (DM_AOC_DIR from the pack's aoc rows); 17: and dlc/<index>.nup (pn_dlc.py); 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
+#define LAUNCHER_TAG "# nxb-launcher 20"   // 20: started from a shortcut, it looks for a new version of the app (DM_NEWVER); 19: the in-game menu's Restart is a new run of this file (DM_RESTART_FILE); 18: the DLC's own shaders (dlc/pn-shaders), and the DLC on a card without links; 16: the DLC (DM_AOC_DIR from the pack's aoc rows); 17: and dlc/<index>.nup (pn_dlc.py); 15: the SD card (DM_SDCARD, DM_SDCARD_OVERLAY: Skyline's log, Cobalt's mods); 11: TMPDIR = cache/ (the RAM saver); 12: the generic host's profile (DM_PROFILE_PATH); 13: the build with mods (NXB_MOD_PACK) and the mods' shaders (DM_VK_SHLIB_MODS); 14: the build with mods' own profile.bin
 static int font_out(const char *path, const unsigned char *data, size_t n) {   // ui_font.h / ext_font.h onto the disk, when not there already
     struct stat st;
     if (!stat(path, &st) && st.st_size == (off_t)n) return 1;
@@ -1707,7 +1715,7 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "    PN_RUN=1 DM_RESTART_FILE=\"$R\" sh \"$D/run.sh\" \"$@\" &\n"
             "    C=$!; wait $C; RC=$?; while kill -0 $C 2>/dev/null; do wait $C; RC=$?; done\n"
             "    [ -f \"$R\" ] || exit $RC\n"
-            "    rm -f \"$R\"\n"
+            "    rm -f \"$R\"; export PN_NOVER=1\n"
             "  done\n"
             "fi\n"
             "export DM_ROMFS=\"$D/%s\"\n"
@@ -1758,6 +1766,18 @@ static void write_game_launcher(const char *dir, const char *nupname, const char
             "# the host's output: this run's and the one before (a run from Steam has no other log)\n"
             "mkdir -p \"$D/logs\"\n"
             "[ -f \"$D/logs/last-run.log\" ] && mv -f \"$D/logs/last-run.log\" \"$D/logs/previous-run.log\"\n"
+            "# started from a shortcut (from the app, PN_NOVER: the app looks for itself): whether the app has a newer version than the one installed here. Beside the\n"
+            "# start, never before it; the number goes into a file, and the host shows it for a few seconds (DM_NEWVER). Without the app, or without a connection: nothing\n"
+            "V=$(cat \"$HOME/.config/peanuts/app\" 2>/dev/null); rm -f \"$D/cache/.newver\"\n"
+            "if [ -n \"$V\" ] && [ -z \"$PN_NOVER\" ]; then\n"
+            "  export DM_NEWVER=\"$D/cache/.newver\"\n"
+            "  (\n"
+            "    unset LD_PRELOAD LD_LIBRARY_PATH; U=\"${PN_UPD_API:-" UPD_API "}\"\n"
+            "    T=$( { curl -sSL --fail --max-time 12 \"$U\" || wget -q -T 12 -O - \"$U\"; } | tr ',' '\\n' | sed -n 's/.*\"tag_name\": *\"v*\\([0-9][0-9.]*\\)\".*/\\1/p' | head -n 1)\n"
+            "    [ -n \"$T\" ] && awk -v a=\"$V\" -v b=\"$T\" 'BEGIN { split(a, x, \".\"); split(b, y, \".\"); for (i = 1; i <= 3; i++) { if (y[i] + 0 > x[i] + 0) exit 0; if (y[i] + 0 < x[i] + 0) exit 1 } exit 1 }' \\\n"
+            "      && echo \"$T\" > \"$DM_NEWVER.part\" && mv -f \"$DM_NEWVER.part\" \"$DM_NEWVER\"\n"
+            "  ) > /dev/null 2>&1 < /dev/null &\n"
+            "fi\n"
             "# the play time: one line per run in playtime.tsv (start, seconds, exit code), read by the builder's library\n"
             "S=$(date +%%s)\n"
             "# the generic host (one binary for every game) reads the game's profile from these files (build_host.sh writes them beside it)\n"
@@ -2739,6 +2759,7 @@ static int play_game(game_t *g) {
     // Step out of the way: the builder's fullscreen window would stay on top and the game would boot unfocused
     // (SMO aborts on that). Gamescope then gives the screen to the game's own window.
     if (sdl.HideWindow) sdl.HideWindow(win);
+    setenv("PN_NOVER", "1", 1);   // the app looks for its new version itself: run.sh does not
     pid_t p = fork();
     if (p == 0) {
         if (launcher[0]) execl("/bin/sh", "sh", launcher, (char *)NULL);
@@ -2986,7 +3007,7 @@ static void shot_setup(const char *name) {
     if (getenv("NXB_TOAST")) { const char *t = getenv("NXB_TOAST"); say_k(t[0] - '0', t + 2); }   // "kind:text"
     if (getenv("NXB_SEL")) { lib_sel = atoi(getenv("NXB_SEL")); inst_sel = lib_sel; gs_sel = lib_sel; set_sel = lib_sel; }
     if (getenv("NXB_DETAIL")) ui_detail = atoi(getenv("NXB_DETAIL")) != 0;
-    if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.1.3"); upd.app_size = 491904; upd.got = 200000; upd.tools_size = 461943515; }   // --shot settings: the update row's states
+    if (getenv("NXB_UPD")) { upd.st = atoi(getenv("NXB_UPD")); snprintf(upd.tag, sizeof upd.tag, "v0.2.9"); upd.app_size = 486330752; upd.got = getenv("NXB_UPDGOT") ? atoll(getenv("NXB_UPDGOT")) : 209000000; upd.tools_size = 461943515; }   // the update: Settings' row, the header's box (5 downloading, 6 ready)'s states
     if (getenv("NXB_CAT")) set_cat = atoi(getenv("NXB_CAT")) % SC_N;   // --shot settings: the sub-tab
     if (!strncmp(name, "lib", 3) && isdigit((unsigned char)name[3])) { scr = SCR_LIB; lib_view_r = (name[3] - '0') % 3; return; }   // NXB_SEL: the game
     if (!strcmp(name, "install")) {   // NXB_IFILTER 0..4 (to install, not supported, updates, uninstall, the queue), NXB_IFOCUS 0 list / 1 panel, NXB_IPANEL: the panel's row, NXB_IQ: games to queue ("0,3")
@@ -3612,6 +3633,7 @@ int main(int argc, char **argv) {
     theme_apply();
     if (ui_scale != 100) fonts_open();
     write_controls();   // the games' controls file matches the settings (and exists) before any game starts
+    write_app_version();
     mkdir_p(builds_dir);
     scan_library();
     // every game folder's run.sh up to this launcher now: a Steam shortcut starts it without passing through Play
