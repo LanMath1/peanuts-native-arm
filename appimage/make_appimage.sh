@@ -30,7 +30,22 @@ mkdir -p "$A/usr/share/peanuts" && cp "$A_SRC/builder/LEXEND-OFL.txt" "$A/usr/sh
 copy_sdl "$A/usr/lib"
 
 echo "--- repo"
-rsync -a --exclude='.build' --exclude='obj*' --exclude='.git' "$ROOT/peanuts-native/" "$A/usr/share/peanuts/peanuts-native/"
+# without what only the Android app, its Rust library, the repository's tests and its documentation use (the mods' Java sources and app/host's CMake file stay:
+# pn_mods.py and the importer read them)
+rsync -a --exclude='/.build' --exclude='obj*' --exclude='/.git' --exclude='__pycache__' --exclude='/crates' --exclude='/third_party/rust-vendor' --exclude='/third_party/zerofg' \
+  --exclude='/tests' --exclude='/peanuts-docs' --exclude='/release' --exclude='/app/src/main/res' --exclude='/app/src/main/assets' --exclude='/app/src/test' \
+  "$ROOT/peanuts-native/" "$A/usr/share/peanuts/peanuts-native/"
+# the games' large tables (shader_map, shader_pairs, pso_manifest) are not in the tree but in a store in the clone's .git, named by kits/tables
+# (scripts/tables.py): the package carries them in games/<title ID>/, where every tool looks first, and no manifest, so a console needs neither git nor a store
+echo "--- tabelas dos jogos"
+python3 "$ROOT/peanuts-native/scripts/tables.py" get || { echo "scripts/tables.py get falhou"; exit 1; }
+python3 "$ROOT/peanuts-native/scripts/tables.py" paths > "$STAGE/tables.tsv" || { echo "faltam tabelas dos jogos"; exit 1; }
+while IFS="$(printf '\t')" read -r TID NAME FILE; do
+  [ -n "$FILE" ] || continue
+  cp --reflink=auto "$FILE" "$A/usr/share/peanuts/peanuts-native/games/$TID/$NAME" || exit 1
+done < "$STAGE/tables.tsv"
+rm -rf "$A/usr/share/peanuts/peanuts-native/kits/tables"
+echo "$(wc -l < "$STAGE/tables.tsv") tabelas"
 # the Python modules in C (.build/pymod: _nxyaz0, Yaz0 many times faster than its Python loop; _nxaes, Unreal paks), built here (zig, any glibc
 # 2.17+, Python 3.14's ABI): a console without Python's headers (python3-devel, the Odin 3's armadaOS) builds none and decompresses in Python
 if [ -d "$ROOT/peanuts-native/.build/pymod" ]; then mkdir -p "$A/usr/share/peanuts/peanuts-native/.build"; cp -a "$ROOT/peanuts-native/.build/pymod" "$A/usr/share/peanuts/peanuts-native/.build/"; fi

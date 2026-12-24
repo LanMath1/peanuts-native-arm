@@ -48,39 +48,8 @@ index a1198fc1..e804d5bf 100644
      free(ie);
      const char *layer = "VK_LAYER_KHRONOS_validation"; uint32_t nlayer = 0;
      const char *ve = getenv("DM_VK_VALIDATE");
-diff --git a/engine/gfx/vk_android/vka_perf_linux.c b/engine/gfx/vk_android/vka_perf_linux.c
-new file mode 100644
-index 00000000..85245af1
---- /dev/null
-+++ b/engine/gfx/vk_android/vka_perf_linux.c
-@@ -0,0 +1,25 @@
-+// The Android-only performance plumbing of the Vulkan replay, on Linux: the GPU clock floor (KGSL ioctls on Android, the kernel's devfreq
-+// governor here), the ADPF hint session and the frame-cap clamp live inside `#if PLAT_ANDROID` in vka_dev.c / vka_perf.c, so Linux gets these
-+// neutral implementations. They keep the replay's call sites working; the Linux GPU floor (raising /sys/class/devfreq/.../min_freq) is a later
-+// step, together with the X11 front.
-+#include "../../host/dm.h"
-+
-+#if PLAT_LINUX
-+#include <stdint.h>
-+
-+int64_t vka_cap_period_clamp(int64_t ns) { return ns; }
-+int64_t vka_floor_period_ns(void) { return 0; }
-+int64_t vka_period_min_ns(void) { return 0; }
-+void vka_floor_span(uint64_t frame, uint64_t ns) { (void)frame; (void)ns; }
-+uint64_t vka_floor_span_of(uint64_t frame) { (void)frame; return 0; }
-+void vka_floor_stats(char *b, size_t n) { if (n) b[0] = 0; }
-+void vka_kgsl_before(int has_ext) { (void)has_ext; }
-+void vka_kgsl_after(int has_hint) { (void)has_hint; }
-+int vka_floor_kgsl(void) { return 0; }
-+const char *vka_floor_state(int *pct, int *res) { if (pct) *pct = 0; if (res) *res = 0; return "off (Linux)"; }
-+int vka_floor_adpf(void) { return 0; }
-+int vka_floor_tail_add(void) { return 0; }
-+void vka_floor_commit(int counted) { (void)counted; }
-+void vka_floor_done(int counted) { (void)counted; }
-+void vka_gpu_floor(void) { }
-+#endif
 diff --git a/engine/gfx/vk_android/vka_present.c b/engine/gfx/vk_android/vka_present.c
-index 9fe0e7c8..eaf1ed5e 100644
+index 9fe0e7c8..371a4773 100644
 --- a/engine/gfx/vk_android/vka_present.c
 +++ b/engine/gfx/vk_android/vka_present.c
 @@ -23,6 +23,7 @@
@@ -213,16 +182,8 @@ index 9fe0e7c8..eaf1ed5e 100644
          pthread_mutex_unlock(&g_pmu);
          vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0; uint64_t fg_wait_ns = 0;   // frame generation: the images shown before this frame, each for hold seconds
          if (vka_rs_on()) pthread_mutex_lock(&vka_rs_mu);   // DM_RES_SCALE: frame generation reads the window texture's size and handle too (present_one)
-@@ -1216,13 +1279,16 @@ void vka_present_init(void) {
- 
- // The present in two steps: the ticket when the game presents (vka_present_reserve, the game's thread: its order and the bound on frames in flight), the frame when the replay
- // has handed every submission before it to the queue (vka_present_fill, the replay's thread). Without the replay worker both run at once (gpb_present)
--void vka_floor_present(uint64_t dt_ns);   // actual game-frame present interval for host-DCVS floor_auto
-+void vka_floor_present(uint64_t dt_ns) __attribute__((weak));   // PEANUTS-LINUX: weak, vka_dev.c defines it only on Android (the KGSL floor)
-+     // actual game-frame present interval for host-DCVS floor_auto
- uint64_t vka_present_reserve(void) {
--    { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0) vka_floor_present(pn - p0); }   // actual game-frame present interval for host-DCVS floor_auto
-+    { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0 && vka_floor_present) vka_floor_present(pn - p0); }   // actual game-frame present interval for host-DCVS floor_auto
+@@ -1221,8 +1284,10 @@ uint64_t vka_present_reserve(void) {
+     { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0) vka_floor_present(pn - p0); }   // actual game-frame present interval for host-DCVS floor_auto
      pthread_mutex_lock(&g_pmu);
      if (!g_thread_up) { uint64_t tk = ++g_pq_in; g_pq_read = g_pq_done = g_pq_fill = tk; pres_note(tk, -1); pthread_mutex_unlock(&g_pmu); return tk; }
 +    uint64_t t_game = now_ns();   // PEANUTS: latency: the game presents now (a full queue makes it wait below, and that wait is part of what the player feels)
@@ -830,17 +791,17 @@ index fd0ed127..1f8b53b8 100644
  }
  // The same language as 1 + its index in Horizon's language list (nn::settings::Language, the order of set's available language codes; Eden's Settings::Language
 diff --git a/engine/host/hle_sdk16.c b/engine/host/hle_sdk16.c
-index 9ae756f1..b7b194f8 100644
+index 9ae756f1..199e66bb 100644
 --- a/engine/host/hle_sdk16.c
 +++ b/engine/host/hle_sdk16.c
-@@ -148,6 +148,7 @@ static font_t font_resolve(int t) {
-     font_t f = {0}; int fallback = 0;
+@@ -149,6 +149,7 @@ static font_t font_resolve(int t) {
      if (t == 0) f = font_first("DM_SHARED_FONT", FONT_TYPE[0].file, SYSTEM_FONT);
      else if (t == 5) f = font_first("DM_SHARED_FONT_EXT", FONT_TYPE[5].file, NULL);
-+    if (t == 5 && f.p && f.n > 8) { int dm_xbox_labels_font(uint8_t *f, size_t n); dm_xbox_labels_font(f.p + 8, f.n - 8); }   // PEANUTS-LINUX: Xbox button labels (hle_fs.c)
      else if (!getenv("DM_SHARED_FONT") || !*getenv("DM_SHARED_FONT")) f = font_first(NULL, FONT_TYPE[t].file, FONT_TYPE[t].sys);
++    if (t == 5 && f.p && f.n > 8) { int dm_xbox_labels_font(uint8_t *f, size_t n); dm_xbox_labels_font(f.p + 8, f.n - 8); }   // PEANUTS-LINUX: Xbox button labels (hle_fs.c)
      // with DM_SHARED_FONT set (the app sets it to the firmware's standard font) the Chinese and Korean types got that font, which has only the
      // characters Japanese shares: the rest drew as "?" (Pokemon Shield in Chinese). The firmware's own fonts for these types, when they lie beside the standard
+     // one (the importer writes cjk_sc.ttf, cjk_sc_ext.ttf, cjk_tc.ttf, cjk_kr.ttf there), come first
 diff --git a/engine/host/loader.c b/engine/host/loader.c
 index 0dfbc53c..3666c178 100644
 --- a/engine/host/loader.c
@@ -975,10 +936,10 @@ index 00000000..86dba58c
 +}
 diff --git a/engine/host/plat/android_api_linux.c b/engine/host/plat/android_api_linux.c
 new file mode 100644
-index 00000000..b06e8d79
+index 00000000..4dfc331c
 --- /dev/null
 +++ b/engine/host/plat/android_api_linux.c
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,264 @@
 +#include <stdint.h>
 +// Linux implementations of the two Android APIs the host's portable files still call directly:
 +//  - AAudio (dm/host/hle_audio.c): ALSA through libasound loaded with dlopen (no ALSA headers on the device),
@@ -1190,11 +1151,19 @@ index 00000000..b06e8d79
 +void ANativeWindow_setFrameRate(ANativeWindow *w, float fps, int8_t compat) { (void)w; (void)fps; (void)compat; }
 +
 +// GL interop (vka_gl.c, hle_nvn.c): EGL / OpenGL ES forwarding shares images through AHardwareBuffers, which Linux has not. vka_gl.c is
-+// not built for this host (host/link7.sh), so hle_nvn.c's weak nvn_gl_* answer, as on the Mac: a game drawing with GL through EGL logs
++// not built for this host (host/link7.sh), so the nvn_gl_* below answer: a game drawing with GL through EGL logs
 +// "[RED] ... no OpenGL layer on this platform" and its GL part stays empty. vka_tex.c's import asks for no buffer (V.gl_ahb is 0)
 +struct AHardwareBuffer;
 +struct AHardwareBuffer *vka_gl_ahb(uint64_t serial) { (void)serial; return 0; }
 +void AHardwareBuffer_release(struct AHardwareBuffer *buffer) { (void)buffer; }
++// (these seven stood in nvn's own code as weak defaults up to 0.2.2.1; nvn_internal.h declares them for vka_gl.c)
++int nvn_gl_tex_desc(uint32_t name, void *d) { (void)name; (void)d; static int once; if (!once++) LOG("[RED] [nvn] TextureBuilderSetGLTextureName: no OpenGL layer on this platform shares its textures with NVN"); return 0; }
++void nvn_gl_tex_bind(uint64_t serial, uint32_t name) { (void)serial; (void)name; }
++void nvn_gl_tex_release(uint64_t serial) { (void)serial; }
++uint64_t nvn_gl_sync_from_gl(const void *glsync) { (void)glsync; static int once; if (!once++) LOG("[RED] [nvn] SyncInitializeFromFencedGLSync: no OpenGL layer on this platform: the sync is never signalled"); return 0; }
++int nvn_gl_sync_wait(uint64_t h, uint64_t timeout_ns) { (void)h; (void)timeout_ns; return 0; }
++void nvn_gl_sync_free(uint64_t h) { (void)h; }
++uint64_t nvn_gl_sync_to_gl(uint64_t fence, uint32_t fenced) { (void)fence; (void)fenced; static int once; if (!once++) LOG("[RED] [nvn] SyncCreateGLSync: no OpenGL layer on this platform"); return 0; }
 +
 +// The guest's own Vulkan (vka_guest.c, DM_GUEST_VULKAN): its imports go through Android's Vulkan loader and its VI surface through the game's
 +// ANativeWindow, so vka_guest.c is built for Android only. On this host a title selected for it draws through NVN as before
@@ -1204,6 +1173,8 @@ index 00000000..b06e8d79
 +    if (e && *e && strcmp(e, "0") && !told++) LOG("[RED] DM_GUEST_VULKAN=%s: the guest's own Vulkan is not on the Linux host yet; NVN draws", e);
 +    return 0;
 +}
++
++void *vka_guest_import(const char *name) { (void)name; return 0; }   // hle.c: no guest Vulkan entry; the import resolves as before
 +
 +// PEANUTS: the NDK's AMediaCodec / AMediaFormat (linux_include/media): Linux has no hardware codec through them, so no decoder is made and the AV1 decoder takes dav1d
 +// (hle_movie_av1.c); the other calls are never reached and refuse
@@ -2462,7 +2433,7 @@ index 00000000..580a55ff
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/engine/host/plat/menu_linux.c b/engine/host/plat/menu_linux.c
 new file mode 100644
-index 00000000..177117f7
+index 00000000..f247300e
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.c
 @@ -0,0 +1,1924 @@
@@ -2520,7 +2491,7 @@ index 00000000..177117f7
 +#define STBI_NO_THREAD_LOCALS
 +#define STBI_NO_FAILURE_STRINGS
 +#define STB_IMAGE_IMPLEMENTATION
-+#include "../../peanuts/third_party/stb/stb_image.h"
++#include "../../../third_party/stb/stb_image.h"
 +
 +static int g_en;   // the interface language: 0 Portuguese, 1 English
 +#define TR(pt, en) (g_en ? (en) : (pt))

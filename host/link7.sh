@@ -43,8 +43,9 @@ export ZIG INC DEF W D LOGD="$O/log"
 JOBS="$O/jobs"; : > "$JOBS"
 job() { printf '%s\0%s\0%s\0' "$1" "$2" "$3" >> "$JOBS"; }
 for f in engine/host/*.c engine/host/plat/plat_linux.c engine/host/plat/front_linux.c engine/host/plat/front_x11.c engine/host/plat/menu_linux.c engine/host/plat/input_linux.c engine/host/plat/android_api_linux.c engine/host/plat/movie_avc_linux.c engine/host/plat/aac_linux.c engine/host/plat/peanuts_rt_linux.c engine/gfx/*.c engine/gfx/nvn/*.c engine/gfx/tex/*.c engine/gfx/vk_android/*.c engine/peanuts/*.c engine/peanuts/import/*.c $EXTRA; do
+  # vka_guest.c: a game's own Vulkan on Android's loader and its surface (android_api_linux.c vka_guest_enabled answers 0)
   # vka_gl.c: the Android EGL / GLES forwarding (AHardwareBuffers); on Linux hle_nvn.c's weak nvn_gl_* answer instead
-  case "$f" in */hle_movie_avc.c|*/plat_android.c|*_jni.c|*/nximport_cli.c|*/vka_gl.c) continue;; esac
+  case "$f" in */hle_movie_avc.c|*/plat_android.c|*_jni.c|*/nximport_cli.c|*/vka_gl.c|*/vka_guest.c) continue;; esac
   job host "$f" "$O/$(echo "$f" | tr '/' '_').o"
 done
 for f in $(find third_party/libvpx -name '*.c'); do job vpx "$f" "$O/vpx/$(echo "$f" | tr '/' '_').o"; done

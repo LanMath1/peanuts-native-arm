@@ -40,21 +40,34 @@ HOST_SRC = ('engine/host', 'engine/gfx', 'engine/peanuts')
 HOST_EXT = {'.c', '.h', '.S', '.inc', '.py'}
 
 
+def large_tables(prof):
+    """The game's large tables that are not in its profile folder (games/game.py table_path: kits/tables names them, the store has them), as [(name in the
+    folder, file)]: the tools package carries them in the folder, a checkout does not, and both must give the same stamp"""
+    if str(REPO / 'games') not in sys.path: sys.path.insert(0, str(REPO / 'games'))
+    import game
+    out = []
+    for name in getattr(game, 'LARGE_TABLES', ()):
+        p = game.table_path(prof, name)
+        if p.parent != prof and p.is_file(): out.append((f'games/{prof.name}/{name}', p))
+    return out
+
+
 def host_stamp(tid):
     """16 hex digits over every host source file (by path and bytes), the game's profile folder, game.py and the build scripts; tid None: the generic host's
     (build_host.sh, <port>/generic/nxhost.stamp), the same without any game's profile"""
     h = hashlib.sha256()
-    files = []
+    files, large = [], []
     for top in HOST_SRC:
         for p in (REPO / top).rglob('*'):
             if p.is_file() and p.suffix in HOST_EXT and '/tests/' not in p.as_posix() and '__pycache__' not in p.parts: files.append(p)
     if tid:
         prof = REPO / 'games' / tid
         files += [p for p in prof.rglob('*') if p.is_file() and '__pycache__' not in p.parts] if prof.is_dir() else []
+        large = large_tables(prof)
     files += [REPO / 'games/game.py', HERE / 'link7.sh', HERE / 'build_host.sh']
     # in the order of their names as hashed (not of their paths): the scripts sit beside the repo in the tools (<root>/link7.sh) and elsewhere in a
     # checkout (host/link7.sh), and the same files must give the same stamp in both (the generic host the tools package carries is current there)
-    named = sorted(((p.relative_to(REPO).as_posix() if REPO in p.parents else p.name), p) for p in set(files))
+    named = sorted([(p.relative_to(REPO).as_posix() if REPO in p.parents else p.name, p) for p in set(files)] + large)
     for rel, p in named:
         try: b = p.read_bytes()
         except OSError: continue
