@@ -492,9 +492,16 @@ static SDL_Texture *tex_for(int fi, const char *s, SDL_Color c) {
     cache[ncache].t = t; cache[ncache].w = w; cache[ncache].h = h;
     return cache[ncache++].t;
 }
+// a text's width. A page measures the same texts every frame, and measuring shapes each one again: the last ones' widths are kept (font, size and text hashed)
 static int text_w(int fi, const char *s) {
     if (!fonts[fi]) return 0;
+    static struct { uint64_t k; int w; } memo[2048];
+    uint64_t k = 14695981039346656037ull ^ (uint64_t)(fi * 1000 + ui_scale);
+    for (const unsigned char *c = (const unsigned char *)s; *c; c++) k = (k ^ *c) * 1099511628211ull;
+    k |= 1; int i = (int)((k >> 20) & 2047);
+    if (memo[i].k == k) return memo[i].w;
     int w = 0, h = 0; sdl.TTF_SizeUTF8(fonts[fi], s, &w, &h);
+    memo[i].k = k; memo[i].w = w;
     return w;
 }
 static void fill(int x, int y, int w, int h, SDL_Color c) {
