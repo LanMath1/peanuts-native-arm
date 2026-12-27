@@ -822,21 +822,47 @@ static void ver_text(const det_t *d, int v, char *out, size_t n) {   // "v458752
     for (int k = 0; k < d->nbuild; k++) if (d->bver[k] == v) { snprintf(out, n, "v%d (%s)", v, d->bdisp[k]); return; }
     snprintf(out, n, "v%d", v);
 }
+// how far the game was played with its kit: on this console's chip with Mesa's driver when somebody did, else on any Android device
+static const char *gk_tried(const gkit_t *k, SDL_Color *c) {
+    const char *h = k->here, *a = k->any;
+    if (!strcmp(h, "broken")) { *c = U_BAD; return L("com problemas neste chip", "has problems on this chip"); }
+    if (gk_good(h)) { *c = U_OK; return L("já jogado neste chip", "played on this chip"); }
+    if (!strcmp(h, "experimental") || !strcmp(a, "experimental")) { *c = U_WARN; return L("só se sabe que abre", "only known to start"); }
+    if (gk_good(a)) { *c = U_OK; return L("já jogado em outro chip", "played on another chip"); }
+    *c = U_WARN; return L("ninguém testou ainda", "nobody tried it yet");
+}
+static int gk_line(const det_t *d, char *out, size_t n, SDL_Color *c) {   // the support line of such a game
+    const gkit_t *k = gk_of(d->tid);
+    if (!gk_on && !d->prof && !d->done && k && k->ok) { snprintf(out, n, "%s", L("Há um kit para este jogo: ligue em Configurações › Instalação", "There is a kit for this game: turn it on in Settings › Installation")); *c = U_WARN; return 1; }
+    if (!gk_waits(d)) return 0;
+    *c = U_WARN;
+    if (k && !k->ok) snprintf(out, n, "%s", L("O kit deste jogo pede uma versão mais nova do Peanuts", "This game's kit needs a newer Peanuts"));
+    else if (gk_state == GK_RUN || gk_state == GK_NONE) { snprintf(out, n, "%s", k ? L("Baixando o kit deste jogo…", "Downloading this game's kit…") : L("Procurando um kit para este jogo…", "Looking for a kit for this game…")); *c = U_ACC; }
+    else if (gk_state == GK_OFFLINE) snprintf(out, n, "%s", k ? L("Há um kit para este jogo: conecte à internet para baixar", "There is a kit for this game: go online to download it") : L("Sem internet para procurar o kit deste jogo", "No network to look for this game's kit"));
+    else { snprintf(out, n, "%s", L("O kit deste jogo não passou na verificação e não foi usado", "This game's kit did not pass its check and was not used")); *c = U_BAD; }
+    return 1;
+}
 // the support line: its text and colour
 static void sup_text(const det_t *d, char *out, size_t n, SDL_Color *c) {
     int up = d->use_upd && d->upd_ver >= 0;
     if (d->done && inst_update(d) != 1 && det_ready(d)) { snprintf(out, n, "%s", L("Instalado", "Installed")); *c = U_OK; return; }   // not about the dumps in the folder
-    if (!d->prof) { snprintf(out, n, "%s", L("Não suportado: este jogo não tem perfil", "Not supported: this game has no profile")); *c = U_BAD; return; }
+    if (gk_line(d, out, n, c)) return;
+    if (!d->prof) { snprintf(out, n, "%s", L("Não suportado: ainda não há perfil nem kit para este jogo", "Not supported: no profile and no kit for this game yet")); *c = U_BAD; return; }
     if (det_ok(d)) {
-        snprintf(out, n, "%s", up ? L("Suportado, com o update", "Supported, with the update") : d->upd_ver >= 0 ? L("Suportado, sem o update", "Supported, without the update") : L("Suportado", "Supported"));
+        snprintf(out, n, "%s%s", gk_placed(d->tid) ? L("Suportado por um kit", "Supported by a kit") : L("Suportado", "Supported"), up ? L(", com o update", ", with the update") : d->upd_ver >= 0 ? L(", sem o update", ", without the update") : "");
         *c = d->bringup ? U_WARN : U_OK; return;
     }
     if (up && det_sup(d, 0)) snprintf(out, n, "%s", L("O update não é suportado: instale sem ele", "The update is not supported: install without it"));
     else if (!up && d->upd_ver >= 0 && det_sup(d, 1)) snprintf(out, n, "%s", L("Só é suportado com o update", "Only supported with the update"));
-    else snprintf(out, n, "%s", L("Não suportado: o perfil não tem esta versão", "Not supported: the profile has no build for this version"));
+    else {   // the versions it is for: the player knows which update to look for
+        char vs[120]; size_t o = 0; vs[0] = 0; for (int k = d->nbuild > 3 ? d->nbuild - 3 : 0; k < d->nbuild && o < sizeof vs; k++) o += (size_t)snprintf(vs + o, sizeof vs - o, "%s%s", o ? L(" ou ", " or ") : "", d->bdisp[k]);
+        snprintf(out, n, L("Não suportado nesta versão: o jogo precisa ser a %s", "Not supported in this version: the game has to be %s"), vs[0] ? vs : "?");
+    }
     *c = d->force ? U_WARN : U_BAD;
 }
 static const char *badge_of(const det_t *d, SDL_Color *c) {
+    if (gk_waits(d)) { *c = gk_state == GK_RUN ? U_ACC : U_WARN; return gk_state == GK_RUN ? L("Procurando…", "Looking…") : L("Falta o kit", "Kit missing"); }
+    if (!gk_on && !d->prof && gk_of(d->tid) && gk_of(d->tid)->ok) { *c = U_WARN; return L("Kit desligado", "Kit off"); }
     if (!d->prof) { *c = U_BAD; return L("Sem perfil", "No profile"); }
     if (det_ok(d)) { *c = d->bringup ? U_WARN : U_OK; return d->bringup ? L("Em testes", "Bring-up") : L("Suportado", "Supported"); }
     if (det_any(d)) { *c = U_WARN; return d->use_upd ? L("Sem o update", "Without the update") : L("Com o update", "With the update"); }
@@ -1253,9 +1279,11 @@ static void inst_panel_game(int x, int w, int y) {   // the game under the focus
         snprintf(v, sizeof v, "%d", d->ndlc); if (y + fh <= lim) y += kit_fact(x, y, w, "DLC", v, U_TEXT);
         size_t o = 0; t[0] = 0; for (int k = 0; k < d->nbuild && o < sizeof t; k++) o += (size_t)snprintf(t + o, sizeof t - o, "%s%s", k ? ", " : "", d->bdisp[k]);
         if (d->nbuild && y + fh <= lim) y += kit_fact(x, y, w, L("Versões do perfil", "The profile's versions"), t, U_TEXT);
+        if (gk_placed(d->tid) && gk_of(d->tid) && y + fh <= lim) y += kit_fact(x, y, w, L("Versão do kit", "The kit's version"), gk_of(d->tid)->ver, U_DIM);
         if (y + fh <= lim) y += kit_fact(x, y, w, "Title ID", d->tid, U_DIM);
     }
-    if (d->bringup && det_ok(d) && y + fh <= lim) y += text_wrap(x, y + font_shift[F_SMALL], F_SMALL, L("Perfil em testes: pode não jogar até o fim.", "Bring-up profile: it may not play through."), U_WARN, w, lh(F_SMALL), y + 2 * fh <= lim ? 2 : 1);
+    if (gk_placed(d->tid)) { SDL_Color kc; const gkit_t *k = gk_of(d->tid); if (k && y + fh <= lim) { const char *kt = gk_tried(k, &kc); y += kit_fact(x, y, w, "Kit", kt, kc); } }
+    else if (d->bringup && det_ok(d) && y + fh <= lim) y += text_wrap(x, y + font_shift[F_SMALL], F_SMALL, L("Perfil em testes: pode não jogar até o fim.", "Bring-up profile: it may not play through."), U_WARN, w, lh(F_SMALL), y + 2 * fh <= lim ? 2 : 1);
     y += 12;
     for (int r = IP_UPD; r <= IP_FORCE; r++) {
         if (!inst_panel_ok(r)) continue;   // one that does not apply here is not drawn
@@ -1283,6 +1311,7 @@ static void scr_install(void) {
     else {
         if (!n) {
             const char *s1 = un ? L("Nenhum jogo instalado.", "No game installed.") : !ndet ? L("Nenhum jogo encontrado na pasta dos jogos.", "No games found in the games folder.")
+                           : inst_filter == IF_SUP && gk_looking() ? L("Procurando kits para os seus jogos…", "Looking for kits for your games…")
                            : inst_filter == IF_SUP ? L("Todos os jogos com suporte já estão instalados.", "Every supported game is installed.") : inst_filter == IF_UPD ? L("Todos os jogos estão em dia.", "Every game is up to date.") : L("Todos os seus jogos têm suporte.", "All your games are supported.");
             const char *s2 = !ndet && !un ? L("Os arquivos (.nsp, .xci, .nsz, .xcz) precisam ter o title ID entre colchetes no nome, como [0100000000010000]. A pasta é escolhida em Configurações.",
                                               "The files (.nsp, .xci, .nsz, .xcz) need the title ID in brackets in their name, like [0100000000010000]. The folder is chosen in Settings.") : "";
@@ -2130,7 +2159,7 @@ void ui_copy_pick_done(const char *path) { copy_to(path); }
 // The subjects (LT / RT; LB / RB stay the app's three pages): the library, the games' defaults, the controllers, what installs the games, the app
 enum { S_LANG, S_VIEW, S_GAMES, S_ADDONS, S_KEYS, S_DEST, S_TOOLS, S_LOG, S_WIZ, S_QUIT,
        S_RUMBLE, S_RGAIN, S_MOTION, S_INV, S_SENS, S_ICONS, S_PADMAP, S_UPDATE,
-       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_DETAIL,
+       S_THEME, S_SCALE, S_ORDER, S_SPACE, S_STEAMALL, S_AUTOSAVE, S_DETAIL, S_KITS,
        S_DEF = 40,                                // + D_*: a default of the games (def_val)
        SH_PICTURE = 60, SH_PERF, SH_SOUND };      // headings among the rows: no focus
 
@@ -2656,7 +2685,7 @@ static const int SC_ITEMS[SC_N][18] = {
     {S_GAMES, S_ADDONS, S_DEST, S_SPACE, S_VIEW, S_ORDER, S_STEAMALL, S_AUTOSAVE, -1},
     {SH_PICTURE, S_DEF + D_RES, S_DEF + D_UP, S_DEF + D_SHARP, S_DEF + D_CRT, S_DEF + D_QUAL, S_DEF + D_BORDERS, SH_PERF, S_DEF + D_FPS, S_DEF + D_HUD, SH_SOUND, S_DEF + D_VOL, S_DEF + D_LANG, S_DEF + D_LANG2, S_DEF + D_MENU, -1},
     {S_PADMAP, S_ICONS, S_RUMBLE, S_RGAIN, S_MOTION, S_INV, S_SENS, -1},
-    {S_KEYS, S_TOOLS, S_LOG, -1},
+    {S_KEYS, S_KITS, S_TOOLS, S_LOG, -1},
     {S_THEME, S_SCALE, S_DETAIL, S_LANG, S_UPDATE, S_WIZ, S_QUIT, -1},
 };
 static int set_cat, set_it[18], set_ni;   // the open subject, and its rows
@@ -2703,6 +2732,7 @@ static const char *set_help(int i) {
         case S_AUTOSAVE: return L("Guarda uma cópia do save ao fechar cada jogo (as 5 últimas ficam).", "Keeps a copy of the save each time a game closes (the last 5 stay).");
         case S_GAMES: return L("Onde estão os seus .nsp / .xci. As subpastas também são lidas.", "Where your .nsp / .xci are. Subfolders are read too.");
         case S_ADDONS: return L("Updates e DLCs, se estiverem em outra pasta.", "Updates and DLC, when they are in another folder.");
+        case S_KITS: return L("Baixa sozinho o kit (o perfil, uns 400 KB) dos jogos da sua pasta que o app ainda não traz. Os kits são do projeto Peanuts Kits, assinados, e saem do GitHub.", "Downloads by itself the kit (the profile, some 400 KB) of the games in your folder that the app does not bring yet. The kits are the Peanuts Kits project's, signed, from GitHub.");
         case S_KEYS: return L("As chaves do seu console. Ficam só neste aparelho.", "Your console's keys. They stay on this device.");
         case S_DEST: return L("Onde cada jogo instalado fica (uma pasta por jogo).", "Where each installed game goes (a folder per game).");
         case S_SPACE: return L("Quanto os jogos instalados ocupam e quanto resta no destino.", "How much the installed games take and how much is left at the destination.");
@@ -2749,6 +2779,7 @@ static void set_row(int i, const char **plab, const char **pval, char *v, size_t
         case S_SPACE: lab = L("Espaço usado", "Space used"); space_text(v, vn); val = v; break;
         case S_GAMES: lab = L("Pasta dos jogos", "Games folder"); val = cfg_path(0, games_dir); break;
         case S_ADDONS: lab = L("Updates e DLCs", "Updates and DLC"); val = cfg_path(2, addons_dir)[0] ? cfg_path(2, addons_dir) : L("A mesma dos jogos", "The games folder"); break;
+        case S_KITS: lab = L("Kits de jogos novos", "Kits for new games"); val = gk_on ? L("Sim", "On") : L("Não", "Off"); if (gk_on) vc = U_OK; break;
         case S_KEYS: lab = "prod.keys"; val = keys_path; if (!is_file(keys_path)) vc = U_BAD; break;
         case S_DEST: lab = L("Onde instalar os jogos", "Where games are installed"); val = cfg_path(1, builds_dir); break;
         case S_UPDATE: lab = L("Atualizações do app", "App updates"); upd_value(v, vn, &vc); val = v; break;
@@ -2814,7 +2845,7 @@ static void sc_icon(int k, int cx, int cy, int s, SDL_Color c, SDL_Color bg) {  
 }
 static int set_is_path(int i) { return i == S_GAMES || i == S_ADDONS || i == S_KEYS || i == S_DEST; }
 static int *set_switch(int i) {   // the rows that are only on or off
-    switch (i) { case S_AUTOSAVE: return &auto_saves; case S_RUMBLE: return &ctl_rumble; case S_MOTION: return &ctl_motion; }
+    switch (i) { case S_AUTOSAVE: return &auto_saves; case S_KITS: return &gk_on; case S_RUMBLE: return &ctl_rumble; case S_MOTION: return &ctl_motion; }
     return NULL;
 }
 // a row's choices, as the panel lists them: how many (0: it has none, it is an action, a slider or a fact), which one is on, each one's words, and picking one

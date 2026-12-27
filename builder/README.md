@@ -148,6 +148,7 @@ Pastas feitas por um nxb antigo são convertidas no primeiro Play, ou com `./nxb
   é movido, não copiado).
 - O primeiro build de um jogo traduz e valida os shaders (demora); os seguintes reaproveitam a biblioteca.
 - Updates: se houver mais de um update do mesmo jogo, o pipeline usa o mais recente; as DLCs entram todas.
+- Kits de jogos novos (`kits.c`): `host/pn_kits.py sync` em segundo plano, ao abrir e quando a pasta dos jogos muda; um kit colocado é um perfil em `peanuts-native/games`. `PN_KITS_URL` (testes) troca o endereço da lista.
 - DLC de um jogo já instalado: `host/pn_dlc.py add` importa cada arquivo para `dlc/addon-<título>-<hash>.nup` (links `dlc/<n>.nup`, lista
   com versões em `addons.txt`), depois traduz os shaders que só a DLC tem (`dlc/pn-shaders/<v>/dmsh_vk.lib`). O que cada arquivo contém
   é perguntado ao importador (`nximport_cli probe`), não tirado do nome. O pacote leva o importador; se faltar, ele é compilado na hora.

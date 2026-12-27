@@ -22,6 +22,16 @@ static const struct { const char *en, *pt, *help; } OWN_PT[] = {
     {"GPU timing for dynamic resolution", "Resolução dinâmica", "O jogo mede a GPU e baixa a resolução quando ela não dá conta."},
     {"No occlusion queries", "Não testar objetos escondidos", "Desenha tudo sem testar antes o que está escondido. Mais rápido no aparelho testado, com Adreno 740."},
     {"No shader preambles", "Shaders mais simples", "Tira uma etapa dos shaders que custa mais do que ajuda neste jogo. Só no driver Turnip."},
+    // the kits' games (builder/kits.c)
+    {"Fewer memory maps", "Menos mapas de memória", "Deixa a memória do jogo em um bloco só, para sessões longas não chegarem no limite do sistema. Ninguém testou ainda. Vale no próximo início do jogo."},
+    {"Steady videos", "Vídeos firmes", "Mostra cada quadro do vídeo só quando o jogo termina de desenhar, para vídeos que tremem ou rasgam. Ninguém testou ainda. Desligue se os vídeos ficarem lentos."},
+    {"Black texture fix", "Corrigir texturas pretas", "Para paredes e objetos que ficam pretos: a textura ampliada guarda os detalhes que chegam depois. Ninguém testou ainda. Vale no próximo início do jogo."},
+    {"Prepare shaders from gameplay", "Preparar só os shaders usados", "Prepara os shaders vistos no jogo em vez de todos, para não faltar memória ao abrir. Um efeito novo pode dar uma pausa na primeira vez. Vale no próximo início do jogo."},
+    {"Screen image fix", "Corrigir tela piscando", "Para uma imagem que pisca. Já vem ligado neste jogo. Vale no próximo início do jogo."},
+    {"Compressed texture fix", "Corrigir texturas borradas", "Para texturas borradas ou com chuvisco. Ninguém testou ainda. Vale no próximo início do jogo."},
+    {"Meter bar fix", "Corrigir fundo das barras", "Para um fundo preto ou piscando atrás das barras de baixo. Já vem ligado neste jogo. Vale no próximo início do jogo."},
+    {"Host command overflow", "Comandos do jogo na memória do host", "Guarda os comandos fixos do jogo na memória do host quando eles não cabem no espaço deles. Vale no próximo início do jogo."},
+    {"Clock answer without internet", "Relógio sem internet", "Para um jogo que para em \"Updating Game Data...\": ele recebe a hora do aparelho quando pede a da internet. Já vem ligado neste jogo. Vale no próximo início do jogo."},
 };
 static const char *own_pt(const char *en) { for (size_t i = 0; i < sizeof OWN_PT / sizeof *OWN_PT; i++) if (!strcmp(OWN_PT[i].en, en)) return OWN_PT[i].pt; return en; }
 static const char *own_pt_help(const char *en, const char *help) { for (size_t i = 0; i < sizeof OWN_PT / sizeof *OWN_PT; i++) if (!strcmp(OWN_PT[i].en, en)) return OWN_PT[i].help; return help; }

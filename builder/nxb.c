@@ -450,6 +450,7 @@ static char def_old_hud[8] = "1", def_old_vol[8] = "80";   // what the games ins
 static int def_ver;   // 0: the nxb.ini is of a version whose games' language was one setting for every game (defs_migrate)
 static char ctl_padmap[600];   // Button mapping (DM_PAD_MAP: "BUTTON_A=A,..."; "" = the host's default, by position)
 static int lib_view_r;   // the library's view: 0 carousel, 1 grid, 2 list
+static int gk_on = 1;     // Settings › Installation › Kits for new games (kits.c)
 static int ui_detail;    // Settings › App › Detail on screen: 0 less (the essentials), 1 more (mods, saves, versions...)
 static int ui_theme, lib_order, auto_saves = 1;   // Settings: the theme (ui.c THEMES); the library order (0 name, 1 last played, 2 most played, 3 last installed); a copy of the save after each run
 static int ui_lang, wizard_done;   // ui.c: 0 Portuguese / 1 English; the first-run wizard finished
@@ -1034,6 +1035,7 @@ static int ver_of(const char *name) {
     }
     return -1;
 }
+static int gk_risky(const char *tid);   // kits.c
 // the profile's build rows (peanuts_build.py check_profile: "build<TAB>vNNN<TAB><display>...")
 static void det_profile(det_t *d) {
     d->prof = 0; d->nbuild = 0;
@@ -1050,7 +1052,7 @@ static void det_profile(det_t *d) {
         d->bver[d->nbuild] = (int)v; snprintf(d->bdisp[d->nbuild], sizeof d->bdisp[0], "%s", disp); d->nbuild++;
     }
     fclose(f);
-    d->bringup = profile_bringup(d->tid);
+    d->bringup = profile_bringup(d->tid) || gk_risky(d->tid);
 }
 // the version the build checks: the newest update's with it, else 0 (peanuts_build.py: version or 0)
 static int det_want(const det_t *d, int with_upd) { if (d->from_nup) return d->base_ver; return with_upd && d->upd_ver >= 0 ? d->upd_ver : 0; }   // a .nup holds its version
@@ -1192,6 +1194,7 @@ static void load_config(void) {
         else if (!strcmp(line, "scale")) { ui_scale = atoi(v); if (ui_scale >= 0 && ui_scale <= 2) ui_scale = ui_scale == 0 ? 90 : ui_scale == 2 ? 115 : 100; if (ui_scale < 80 || ui_scale > 150) ui_scale = 100; }
         else if (!strcmp(line, "auto_saves")) auto_saves = atoi(v) != 0;
         else if (!strcmp(line, "detail")) ui_detail = atoi(v) != 0;
+        else if (!strcmp(line, "kits")) gk_on = atoi(v) != 0;
         else if (!strcmp(line, "rumble")) ctl_rumble = atoi(v) != 0;
         else if (!strcmp(line, "rumble_gain")) { ctl_rumble_gain = atoi(v); if (ctl_rumble_gain < 25) ctl_rumble_gain = 25; if (ctl_rumble_gain > 200) ctl_rumble_gain = 200; }
         else if (!strcmp(line, "motion")) ctl_motion = atoi(v) != 0;
@@ -1255,7 +1258,7 @@ static void save_config(void) {
     fprintf(f, "keys=%s\nbuilds=%s\ngames=%s\naddons=%s\nhost=%s\nwindow=%s\nfullscreen=%d\nvolume=%s\nhud=%s\nlang=%s\nwizard=%d\n",
             keys_path, cfg_path(1, builds_dir), cfg_path(0, games_dir), cfg_path(2, addons_dir), host_path, WINDOWS[def_window], def_fullscreen, def_val[D_VOL], def_val[D_HUD],
             ui_lang ? "en" : "pt", wizard_done);
-    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nrview=%d\ndetail=%d\n", lib_order, ui_scale, auto_saves, ui_theme, lib_view_r, ui_detail);
+    fprintf(f, "order=%d\nscale=%d\nauto_saves=%d\ntheme=%d\nrview=%d\ndetail=%d\nkits=%d\n", lib_order, ui_scale, auto_saves, ui_theme, lib_view_r, ui_detail, gk_on);
     fprintf(f, "rumble=%d\nrumble_gain=%d\nmotion=%d\ngyro_invert_h=%d\ngyro_invert_v=%d\ngyro_sens=%d\nxbox_labels=%d\nbutton_icons=%s\npad_map=%s\n",
             ctl_rumble, ctl_rumble_gain, ctl_motion, ctl_inv_h, ctl_inv_v, ctl_sens, ctl_xbox, ctl_icons, ctl_padmap);
     fprintf(f, "game_lang=%s\ngame_lang2=%s\ndefs=1\nold_hud=%s\nold_volume=%s\n", def_val[D_LANG], def_val[D_LANG2][0] ? def_val[D_LANG2] : "en-US", def_old_hud, def_old_vol);
@@ -2263,6 +2266,8 @@ static void status_pump(void) {
     if (any && !g_noauto && !bld.active && !qactive) { autohost_done = 0; auto_host_queue(); }
 }
 
+#include "kits.c"
+
 // one dump's files (base + updates/DLC) are already in base_file/upd_sel when this is called
 // The build's python has the modules the rewrite needs (capstone, lz4), checked once a run in the build's own environment: without them an installation
 // imported the whole game first (minutes, gigabytes) and then stopped at "capstone is missing in /usr/bin/python3.14"
@@ -2308,6 +2313,7 @@ static int dlc_after(void) {
 static int job_on(const char *dir);   // ui.c
 static int build_start(void) {
     if (job_on(NULL)) { snprintf(msg, sizeof msg, "%s", L("Espere a tarefa atual terminar", "Wait for the current task to finish")); msg_until = sdl.GetTicks() + 4000; return 0; }   // a game being moved: its first folder goes at the end
+    gk_stop();
     if (!tools_ok()) { snprintf(msg, sizeof msg, "%s", L("Faltam as ferramentas de build: Configurações › Instalação", "The build tools are missing: Settings › Installation")); msg_until = sdl.GetTicks() + 7000; return 0; }
     if (g_dlc_job) {   // a new DLC only (queue_prepare)
         if (g_dlc_job == 1 && !is_file(build_keys)) { snprintf(msg, sizeof msg, "%s", L("O arquivo prod.keys não foi encontrado", "The prod.keys file was not found")); msg_until = sdl.GetTicks() + 4000; return 0; }
@@ -3441,6 +3447,7 @@ static void screen_install_failed(void) {
 // The installer screen loop: progress, then the error screen with retry (A) or skip (B). Shared by the first
 // launch and the "Ferramentas de build" row in Settings.
 static void run_installer_ui(void) {
+    gk_stop();   // the tools' folder is replaced: the kits are placed again after it
     if (!inst_start()) {
         inst.failed = 1;
         snprintf(inst.msg, sizeof inst.msg, "nao consegui iniciar a instalacao");
@@ -3659,6 +3666,7 @@ int main(int argc, char **argv) {
         char own[1500]; snprintf(own, sizeof own, "%s/nxhost", games[i].dir);
         if (games[i].dir[0] && is_file(own)) launcher_upgrade(&games[i]);
     }
+    gk_load();
     detect_games();
     auto_host_queue();
     status_start();
@@ -3790,7 +3798,7 @@ int main(int argc, char **argv) {
         }
         poll_pad();
         if (bld.active) build_pump();
-        status_pump();
+        status_pump(); gk_pump();
         generic_warm_pump();
         upd_pump(); steam_all_pump();
         keys_merge(&cur);   // the keyboard works in the screens and in the picker alike

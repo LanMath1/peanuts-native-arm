@@ -75,6 +75,14 @@ what caused them and how they were fixed. Newest first.
 - **Cause:** `DM_MOTION_SENS` scales the phone's own sensors (`hle_hid.c`, source 1); a controller's motion device comes in through `dm_motion_set_hid`, already in rad/s.
 - **Fix:** `input_linux.c` scales the rotation (`input_motion_sens`), at the start and live from the in-game menu.
 
+## The games' kits (`.pnk`)
+
+- `host/pn_kits.py` does what the Android app's `PnkFeedClient`, `PnkTrust` and `PnkStore.placeForPack` do; `builder/kits.c` runs it in the background (`sync <title IDs>`) for the games in the folder that no profile builds. The format: `peanuts-docs/development/pnk-kits.md` of Peanuts Native.
+- **Trust:** the project's root key (in the script) signs `delegations.toml`, which names the release keys and their dates; those sign the list (`feed.json.sig`, over its bytes) and each `kit.toml` (or the kit brings its own certificate); `kit.toml` has the SHA-256 of each part. An older list than the one here is refused, and so is a kit with a program in it. Ed25519 is in the script: the tools' Python has no module for it.
+- **Placing:** a kit's `profile/*.tsv`, shader tables and seeds go over `peanuts-native/games/<title ID>/`, where the packer, the host's profile generator, `game_status.py` and the builder already look. The tools' own folder stays beside it (`<title ID>.pnk-base`), `<title ID>.pnk` names the kit placed. New tools replace the whole tree, so the marker goes with it and the next start places the kits again from `<root>/kits/in`.
+- **A game the tools have too:** its kit is used only when it is newer than the one in `kits/games/<title ID>.tsv` and builds a version the tools do not; an update of the app that brings the game removes the kit.
+- **When the base moves:** `pn_kits.py check-abi` compares the features, epochs, table names and root key in the script with the source's (needs the full checkout: `crates/` and `app/src/main/assets` are not in the package).
+
 ## Open, upstream (not in this repository's code)
 
 These crash in code shared with the Android host. Drafts for an upstream report:

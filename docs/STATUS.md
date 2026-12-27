@@ -16,6 +16,9 @@ Luigi's Mansion 3, Kirby and the Forgotten Land (também a primeira abertura) e 
 - Na próxima versão, testado no Odin 2 e no Odin 3 em cópias dos jogos: filtro de tela (cinco tipos, na hora), data e hora que o jogo vê (Breath of the
   Wild salva com a data escolhida), sensibilidade do giroscópio, save importado de pastas no formato do Eden (Breath of the Wild, Mario Kart 8 Deluxe com o
   save do console) e do Ryujinx (Luigi's Mansion 3), e o motivo de um jogo ter fechado sozinho (queda, arquivo estragado, driver que não abre).
+- Na próxima versão, kits de jogos novos (`.pnk`, do projeto Peanuts Kits). Conferido no Odin 2: a lista e os 231 kits de jogos que o app não tinha (230 usáveis; o do Spyro
+  Reignited Trilogy espera uma versão mais nova do host) baixam, passam na assinatura e geram o perfil do host. O Mario Kart 8 Deluxe, com o
+  perfil do app retirado, foi instalado só com o kit (4 min 35 s) e jogado em corrida, 45 a 57 fps. Nenhum dos jogos novos foi jogado aqui ainda.
 
 ## Pendências conhecidas
 
