@@ -1,6 +1,8 @@
 # Estado do desenvolvimento
 
-Versão 0.2.8, sobre o igawa6/peanuts-native `29e2dba5` (branch `dev`, depois da 0.2.2.1).
+Versão 0.2.8, sobre o igawa6/peanuts-native `29e2dba5` (branch `dev`, depois da 0.2.2.1). A próxima versão usa a 0.2.3.1 (`bea51f35`, 25/12/2026). Com ela, os jogos instalados só
+trocam o host (o app faz sozinho); nenhum precisa ser refeito. Testados no Odin 2, dentro da partida: Tears of the Kingdom, Breath of the Wild, Mario Kart 8 Deluxe,
+Luigi's Mansion 3, Kirby and the Forgotten Land (também a primeira abertura) e Super Mario Odyssey; Bayonetta 3 até as cenas do começo.
 
 ## Validado
 
