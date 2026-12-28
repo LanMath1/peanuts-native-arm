@@ -90,6 +90,8 @@ what caused them and how they were fixed. Newest first.
 - **Symptom:** nothing installs: `nxb: .../peanuts-port/env/bin/python cannot import capstone / lz4 (tools env missing)`; installed games still run. Seen on the Odin 3 with a fresh package and with the one before it.
 - **Cause:** `peanuts-port/env` was a venv over `/usr/bin/python3`, its modules in `lib/python3.14`. ArmadaOS went to Python 3.15 in an update; the venv then looks in `lib/python3.15`, and the compiled modules (`lz4`, `zbic`, `_nxyaz0`, `_nxaes`) are 3.14's.
 - **Fix:** the package carries its own Python (`appimage/make_python.sh`, conda-forge's 3.14 with its libraries beside it, the CA certificates and the wheels). It needs only the console's glibc. `make_appimage.sh` refuses an env without the `own-python` mark.
+- **With it:** installing over the old tools removes `peanuts-port/env` first (the venv's `pyvenv.cfg`, left there, sent the new Python to `/usr`), and the app looks for its paths again after an installation (on a console's first start it kept the system's Python until it was opened again).
+- **`patch` is not on ArmadaOS:** `third_party/ooz/build.sh` needs it, so no Unreal game nor Bayonetta 3 could be installed there. The Oodle worker (`.build/ooz/unoodle`) is built with the package.
 
 ## A game's inventory screen at 16 fps, the CPU busy in our own code
 

@@ -62,6 +62,17 @@ for f in (b.build_nxyaz0, b.build_nxaes):
     d, why = f()
     if not d: sys.exit(why)
 PY
+# the Oodle worker (.build/ooz/unoodle; third_party/ooz, its sources in the package): the Unreal games and Bayonetta 3 need it, and a console builds it only with the patch
+# program, which ArmadaOS does not have. Built again here with the toolchain's zig, whatever compiler made the one there (an old glibc is enough, no libstdc++ of the system's)
+rm -rf "$ROOT/peanuts-native/.build/ooz"
+CXX=$(cd "$ROOT/peanuts-port/bin" && pwd)/g++ "$PY" - "$ROOT/peanuts-native/scripts" <<'PY' || { echo "o decodificador Oodle nao compilou"; exit 1; }
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import peanuts_build as b
+exe, why = b.build_unoodle()
+if not exe: sys.exit(why)
+PY
+mkdir -p "$A/usr/share/peanuts/peanuts-native/.build/ooz" && cp -p "$ROOT/peanuts-native/.build/ooz/unoodle" "$A/usr/share/peanuts/peanuts-native/.build/ooz/" || exit 1
 if [ -d "$ROOT/peanuts-native/.build/pymod" ]; then mkdir -p "$A/usr/share/peanuts/peanuts-native/.build"; cp -a "$ROOT/peanuts-native/.build/pymod" "$A/usr/share/peanuts/peanuts-native/.build/"; fi
 # the importer (.build/nximport/nximport_cli), built here when it is missing or older than its sources: it reads the covers and what a DLC file holds, and imports a DLC,
 # before any game is installed on that console. Without it the first game's installation built it, and until then a DLC could not go in. Only the program: a console that

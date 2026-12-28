@@ -3506,6 +3506,7 @@ static void run_installer_ui(void) {
         sdl.RenderPresent(ren);
         sdl.Delay(50);
     }
+    paths_init();   // what was looked for before the tools were there (on a console's very first start: python was the system's until the app was opened again)
     if (tools_ok()) {
         snprintf(msg, sizeof msg, "%s", L("Ferramentas instaladas", "Tools installed"));
         msg_until = sdl.GetTicks() + 6000;
