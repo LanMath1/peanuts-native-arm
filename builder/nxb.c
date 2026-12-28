@@ -1472,7 +1472,9 @@ static int qpaused;     // the queue stopped after a game; "Retomar fila" starts
 // last 64 KB, and nothing after the builder closed: a failed installation could not be looked at afterwards
 static FILE *g_blog;
 static char g_blog_path[1300];
+static size_t log_from;   // where this job begins in bld.tail, which keeps the ones before it: the reason of a failure is looked for from here
 static void blog_open(const char *tid, int append) {
+    if (!append) log_from = bld.len;
     if (g_blog) { fclose(g_blog); g_blog = NULL; }
     if (!builds_dir[0] || !tid || !tid[0]) return;
     char d[1250], prev[1350]; snprintf(d, sizeof d, "%s/.logs", builds_dir); mkdir_p(d);
@@ -1488,7 +1490,7 @@ static void build_append(const char *d, size_t n) {
     if (bld.len + n > sizeof bld.tail) {
         size_t drop = bld.len + n - sizeof bld.tail;
         memmove(bld.tail, bld.tail + drop, bld.len - drop);
-        bld.len -= drop;
+        bld.len -= drop; log_from = log_from > drop ? log_from - drop : 0;
     }
     memcpy(bld.tail + bld.len, d, n); bld.len += n;
     bld.tail[bld.len] = 0;
@@ -2687,7 +2689,7 @@ static void build_pump(void) {
         if (bld.ok) prog_set(100, L("concluído", "done"));
         else if (!bld.canceled) {
             bld.err[0] = 0;
-            char *red = strstr(bld.tail, "[RED]");
+            char *red = strstr(bld.tail + (log_from < bld.len ? log_from : 0), "[RED]");
             if (red) {
                 char *nl = strchr(red, '\n'); int rl = nl ? (int)(nl - red) : 250;
                 // "[RED] nup failed (exit code 1)" says only which step stopped: the reason is the tool's own last line before it (the importer's

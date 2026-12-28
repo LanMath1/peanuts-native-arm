@@ -11767,21 +11767,44 @@ index 6f05eb84f..6f99d6107 100755
                  rc = pn_rewrite_worker(REPO / 'packer/patch_nso.py', args, {'DM_GAME': g.id, 'DM_PATCH_VARIANT': v}, log)   # on the fast cores, as the module's first rewrite (issue #120)
                  if rc is None: rc = run_in_process(REPO / 'packer/patch_nso.py', args, {'DM_GAME': g.id, 'DM_REWRITE_J': '1', 'DM_PATCH_VARIANT': v}, log)
 diff --git a/scripts/peanuts_build.py b/scripts/peanuts_build.py
-index 5d35ff067..3251f4857 100755
+index 5d35ff067..c68d6c2f5 100755
 --- a/scripts/peanuts_build.py
 +++ b/scripts/peanuts_build.py
-@@ -352,6 +352,14 @@ def pc_decode(app, name=None):
+@@ -352,9 +352,17 @@ def pc_decode(app, name=None):
      given = os.environ.get('DM_OODLE_OOZ')
      if given and not Path(given).expanduser().is_file(): die(f'DM_OODLE_OOZ names {given}, which is not a file')
      decode = pc_build(app)[0]
+-    if not given and not ((LINUX or MAC) and decode in ('oodle', 'unreal')): return {}
+-    ue = profile_has(app, '/ue_shaders/')
 +    # PEANUTS(linux) begin: the Linux builder (PN_OOZ_ANY=1) offers the ooz worker to a game pc_build.tsv says nothing of (Bayonetta 3: Oodle Kraken PKZ archives, whose decoder
-+    # is otherwise the game's own in the Mac host). The split starts it only for an Oodle stream, and the pack takes its output only when every shader key is the profile's
-+    if not given and decode is None and LINUX and os.environ.get('PN_OOZ_ANY'):
-+        exe, why = build_unoodle()
-+        if not exe: return {}
-+        say(f'{label}: Oodle streams, if any, are decoded here by {exe} (the open-source ooz decoder, not the game\'s own); the pack is made only if every shader key is the profile\'s')
-+        return {'DM_OODLE_OOZ': str(exe)}
-+    # PEANUTS(linux) end
-     if not given and not ((LINUX or MAC) and decode in ('oodle', 'unreal')): return {}
-     ue = profile_has(app, '/ue_shaders/')
++    # is otherwise the game's own in the Mac host). The split starts it only for an Oodle stream, and the pack takes its output only when every shader key is the profile's.
++    # Unreal archives (/ue_shaders/ rows: Spyro Reignited Trilogy, Minecraft Dungeons) are decoded below, under the same check
++    any_ooz = not given and decode is None and LINUX and bool(os.environ.get('PN_OOZ_ANY'))
      env = {}
++    if any_ooz and (exe := build_unoodle()[0]):
++        env['DM_OODLE_OOZ'] = str(exe)
++        say(f'{label}: Oodle streams, if any, are decoded here by {exe} (the open-source ooz decoder, not the game\'s own); the pack is made only if every shader key is the profile\'s')
++    if not given and not any_ooz and not ((LINUX or MAC) and decode in ('oodle', 'unreal')): return {}
++    # PEANUTS(linux) end
++    ue = profile_has(app, '/ue_shaders/')
+     if given:
+         if str(Path(given).expanduser()) != given: env['DM_OODLE_OOZ'] = given = str(Path(given).expanduser())   # the tools start it as it is written: no ~ for them
+         say(f'{label}: Oodle streams go to the worker DM_OODLE_OOZ names ({given}); the pack is made only if every shader key is the profile\'s')
+@@ -376,7 +384,7 @@ def pc_decode(app, name=None):
+         pymod, why = build_nxaes()
+         if not pymod:
+             say(f'[RED] {why}')
+-            return {}
++            return env if any_ooz else {}
+         env['PYTHONPATH'] = str(pymod) + (os.pathsep + os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else '')
+         env['DM_UE_DECODE'] = ''
+     return env
+@@ -677,7 +685,7 @@ def main():
+             pack_extra += ['--version', str(parse_version(args.update))]
+ 
+     if 'DM_UE_DECODE' in pc:   # the folder the split decodes the Unreal archives into, kept beside the shader package and reused while the paks are the same
+-        ue = target.resolve().parent / f'{app}-work' / 'android-shaders' / 'ue_shaders'
++        ue = shader_cache(target, app, pack_extra).parent / 'ue_shaders'   # PEANUTS(linux): beside the shaders' work, which --shader-cache may keep elsewhere
+         pc['DM_UE_DECODE'] = str(ue)
+         if not args.dry_run: ue.parent.mkdir(parents=True, exist_ok=True)
+     pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in C, in the folder an Unreal game's _nxaes is in too

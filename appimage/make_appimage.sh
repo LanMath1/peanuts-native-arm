@@ -49,6 +49,16 @@ rm -rf "$A/usr/share/peanuts/peanuts-native/kits/tables"
 echo "$(wc -l < "$STAGE/tables.tsv") tabelas"
 # the Python modules in C (.build/pymod: _nxyaz0, Yaz0 many times faster than its Python loop; _nxaes, Unreal paks), built here (zig, any glibc
 # 2.17+, Python 3.14's ABI): a console without Python's headers (python3-devel, the Odin 3's armadaOS) builds none and decompresses in Python
+python3 - "$ROOT/peanuts-native/scripts" <<'PY' || { echo "os modulos do Python nao compilaram"; exit 1; }
+import os, sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+cc = os.path.join(sys.argv[1], '../../peanuts-port/bin/cc')   # the toolchain's zig: an old glibc is enough
+if os.access(cc, os.X_OK): os.environ['CC'] = os.path.abspath(cc)
+import peanuts_build as b
+for f in (b.build_nxyaz0, b.build_nxaes):
+    d, why = f()
+    if not d: sys.exit(why)
+PY
 if [ -d "$ROOT/peanuts-native/.build/pymod" ]; then mkdir -p "$A/usr/share/peanuts/peanuts-native/.build"; cp -a "$ROOT/peanuts-native/.build/pymod" "$A/usr/share/peanuts/peanuts-native/.build/"; fi
 # the importer (.build/nximport/nximport_cli), built here when it is missing or older than its sources: it reads the covers and what a DLC file holds, and imports a DLC,
 # before any game is installed on that console. Without it the first game's installation built it, and until then a DLC could not go in. Only the program: a console that
