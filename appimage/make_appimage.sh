@@ -39,6 +39,8 @@ ls "$ROOT"/peanuts-native/games/*.pnk >/dev/null 2>&1 && { echo "ha kits colocad
 rsync -a --exclude='/.build' --exclude='obj*' --exclude='/.git' --exclude='__pycache__' --exclude='/crates' --exclude='/third_party/rust-vendor' --exclude='/third_party/zerofg' \
   --exclude='/tests' --exclude='/peanuts-docs' --exclude='/release' --exclude='/app/src/main/res' --exclude='/app/src/main/assets' --exclude='/app/src/test' \
   "$ROOT/peanuts-native/" "$A/usr/share/peanuts/peanuts-native/"
+# two tables of the documentation are read by games/game.py: a profile with a baseline row (many kits) is refused without them ("baseline 3: outside the epochs 0 to 0")
+mkdir -p "$A/usr/share/peanuts/peanuts-native/peanuts-docs/reference" && cp -p "$ROOT"/peanuts-native/peanuts-docs/reference/env_*.tsv "$A/usr/share/peanuts/peanuts-native/peanuts-docs/reference/" || exit 1
 # the games' large tables (shader_map, shader_pairs, pso_manifest) are not in the tree but in a store in the clone's .git, named by kits/tables
 # (scripts/tables.py): the package carries them in games/<title ID>/, where every tool looks first, and no manifest, so a console needs neither git nor a store
 echo "--- tabelas dos jogos"

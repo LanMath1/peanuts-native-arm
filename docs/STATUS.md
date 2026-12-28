@@ -22,6 +22,8 @@ Luigi's Mansion 3, Kirby and the Forgotten Land (também a primeira abertura) e 
   Jogos novos conferidos no Odin 2, só com o kit: GRIS, Salt and Sanctuary e Minecraft Dungeons (60 fps, personagem anda e responde; Minecraft Dungeons
   também no inventário, 57 fps). O Spyro Reignited Trilogy roda a 30 fps, com os vídeos
   certos; jogado até soltar o primeiro dragão. Princess Peach: Showtime! a 30 fps, andando pelo teatro. Bravely Default II, 50 a 60 fps, até o prólogo. HOT WHEELS UNLEASHED 2 (update 1.0.9), 60 fps até a tela de título.
+  No Odin 3 (ArmadaOS com Python 3.15), numa instalação do zero: Salt and Sanctuary e Minecraft Dungeons a 60 fps. Vindo da 0.2.8: Mario Kart 8 Deluxe e Luigi's
+  Mansion 3 a 60 fps.
 - 0.2.9: uma instalação que falha diz qual arquivo está danificado ou incompleto, e cada jogo da fila mostra o seu próprio motivo; o tempo previsto conta os shaders do perfil (Hot Wheels: 6 min previstos, 7 min 21 s).
 
 ## Pendências conhecidas

@@ -92,6 +92,7 @@ what caused them and how they were fixed. Newest first.
 - **Fix:** the package carries its own Python (`appimage/make_python.sh`, conda-forge's 3.14 with its libraries beside it, the CA certificates and the wheels). It needs only the console's glibc. `make_appimage.sh` refuses an env without the `own-python` mark.
 - **With it:** installing over the old tools removes `peanuts-port/env` first (the venv's `pyvenv.cfg`, left there, sent the new Python to `/usr`), and the app looks for its paths again after an installation (on a console's first start it kept the system's Python until it was opened again).
 - **`patch` is not on ArmadaOS:** `third_party/ooz/build.sh` needs it, so no Unreal game nor Bayonetta 3 could be installed there. The Oodle worker (`.build/ooz/unoodle`) is built with the package.
+- **`baseline 3: outside the epochs 0 to 0`** with a kit: `games/game.py` reads `peanuts-docs/reference/env_*.tsv`, which the package left out. They go in now; with them the 518 profiles of the app and of the kits it takes are made from a tree like the package's.
 
 ## A game's inventory screen at 16 fps, the CPU busy in our own code
 
