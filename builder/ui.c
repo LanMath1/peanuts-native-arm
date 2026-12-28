@@ -4420,10 +4420,31 @@ static void err_plain(const char *e, const char **what, const char **help) {
         else *help = L("O jogo instalado não mudou. Confira se o arquivo está inteiro e é deste jogo; o motivo está no log.", "The installed game did not change. Check that the file is whole and of this game; the log says why.");
         return;
     }
+    // The importer's errors begin with the game file's name ("nup: Dead Space.nsp: the base game is damaged: ..."): it is shown, and taken out of the text, or a word of the
+    // name would pick the reason ("space", "key", "base")
+    static char file[200]; file[0] = 0;
+    static const char *ext[] = {".nsp: ", ".xci: ", ".nsz: ", ".xcz: "};
+    for (size_t i = 0; i < sizeof ext / sizeof *ext && !file[0]; i++) {
+        char *x = strstr(l, ext[i]); if (!x) continue;
+        char *b = x; while (b > l && strncmp(b, ": ", 2)) b--;
+        if (!strncmp(b, ": ", 2)) b += 2; else if (!strncmp(b, "[red] ", 6)) b += 6;
+        char *sl = b; for (char *c = b; c < x; c++) if (*c == '/') sl = c + 1;
+        snprintf(file, sizeof file, "%.*s", (int)(x + 4 - sl), e + (sl - l));
+        memmove(b, x + 6, strlen(x + 6) + 1);
+    }
+    // a game file that is damaged or cut (nx_verify.c, nx_nca.c): before the keys, whose word some of these have
+    if (strstr(l, "damaged") || strstr(l, "cut off") || strstr(l, "cut short") || strstr(l, "not an nsp or xci") || strstr(l, "checksum")) {
+        static char w[400]; int k = strstr(l, "the update") ? 1 : strstr(l, "the dlc") ? 2 : strstr(l, "the base game") ? 0 : 3;
+        const char *pt[] = {"O arquivo do jogo base está danificado ou incompleto", "O arquivo do update está danificado ou incompleto", "O arquivo da DLC está danificado ou incompleto", "Um arquivo do jogo está danificado ou incompleto"};
+        const char *en[] = {"The base game's file is damaged or incomplete", "The update's file is damaged or incomplete", "The DLC's file is damaged or incomplete", "A game file is damaged or incomplete"};
+        snprintf(w, sizeof w, file[0] ? "%s: %s" : "%s.", L(pt[k], en[k]), file); *what = w;
+        *help = L("Copie o arquivo de novo para o console e tente outra vez. Se repetir, a cópia original também está com defeito.", "Copy the file to the console again and try once more. If it happens again, the original copy is bad too."); return;
+    }
+    if (strstr(l, "is not the one this update was made for")) { *what = L("O update não é deste jogo base.", "The update is not for this base game."); *help = L("Use o jogo base e o update da mesma edição (mesmo Title ID).", "Use the base game and the update of the same edition (the same title ID)."); return; }
     if (strstr(l, "space") || strstr(l, "enospc") || strstr(l, "espa")) { *what = L("Faltou espaço no disco.", "The disk ran out of space."); *help = L("Libere espaço (ou mude o destino em Configurações) e tente de novo.", "Free some space (or change the destination in Settings) and try again."); return; }
     // (" key", not "key": Donkey Kong)
     if (strstr(l, "keys") || strstr(l, " key") || strstr(l, "chave")) { *what = L("As chaves (prod.keys) não abrem este jogo.", "The keys (prod.keys) do not open this game."); *help = L("Use um prod.keys tirado do seu console, de um firmware igual ou mais novo que o do jogo.", "Use a prod.keys from your console, from a firmware as new as the game's or newer."); return; }
-    if (strstr(l, "no base game") || strstr(l, "base")) { *what = L("O arquivo do jogo base não foi achado.", "The base game's file was not found."); *help = L("Confira se o .nsp / .xci ainda está na pasta dos jogos.", "Check that the .nsp / .xci is still in the games folder."); return; }
+    if (strstr(l, "no base") || strstr(l, "base game's nsp") || (strstr(l, "base") && strstr(l, "not found"))) { *what = L("O arquivo do jogo base não foi achado.", "The base game's file was not found."); *help = L("Confira se o .nsp / .xci ainda está na pasta dos jogos.", "Check that the .nsp / .xci is still in the games folder."); return; }
     if (strstr(l, "is none of the profile") || strstr(l, "not supported") || strstr(l, "version") || strstr(l, "build v")) { *what = L("Esta versão do jogo não é a que o perfil conhece.", "This version of the game is not the one the profile knows."); *help = L("Instale com o update que o perfil suporta (ou sem ele).", "Install with the update the profile supports (or without it)."); return; }
     if (strstr(l, "shader")) { *what = L("A tradução dos shaders falhou.", "Translating the shaders failed."); *help = L("Tente de novo; se repetir, o log ajuda a relatar o problema.", "Try again; if it happens again, the log helps report it."); return; }
     if (strstr(l, "host")) { *what = L("O programa do jogo (host) não compilou.", "The game's program (host) did not build."); *help = L("Atualize as ferramentas em Configurações e tente de novo.", "Update the tools in Settings and try again."); return; }

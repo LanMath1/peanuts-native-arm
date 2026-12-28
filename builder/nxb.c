@@ -2689,23 +2689,28 @@ static void build_pump(void) {
         if (bld.ok) prog_set(100, L("concluído", "done"));
         else if (!bld.canceled) {
             bld.err[0] = 0;
-            char *red = strstr(bld.tail + (log_from < bld.len ? log_from : 0), "[RED]");
+            char *job = bld.tail + (log_from < bld.len ? log_from : 0), *red = strstr(job, "[RED]");
             if (red) {
                 char *nl = strchr(red, '\n'); int rl = nl ? (int)(nl - red) : 250;
                 // "[RED] nup failed (exit code 1)" says only which step stopped: the reason is the tool's own last line before it (the importer's
                 // "nup: the update v131072 patches program 1's RomFS: ..."), not a progress line ("  [ 0.0s] probe ...") nor a blank one
                 char why[220] = "";
-                if (strstr(red, "failed (exit code") && strstr(red, "failed (exit code") < red + rl) {
+                const char *ab = strstr(red, "(its message is above)"); int above = ab && ab < red + rl;   // "[RED] the importer found no title in <file> (its message is above)": "<path>: <file>: <why>"
+                if (above || (strstr(red, "failed (exit code") && strstr(red, "failed (exit code") < red + rl)) {
                     char *e = red;
-                    while (e > bld.tail && !why[0]) {
-                        char *b = e - 1; while (b > bld.tail && b[-1] != '\n') b--;
+                    while (e > job && !why[0]) {
+                        char *b = e - 1; while (b > job && b[-1] != '\n') b--;
                         int ll = (int)(e - 1 - b);
-                        if (ll > 0 && b[0] != ' ' && b[0] != '[' && b[0] != '\r' && strncmp(b, "progress", 8) && strncmp(b, "stage:", 6)) snprintf(why, sizeof why, "%.*s", ll, b);
+                        if (ll > 0 && b[0] != ' ' && b[0] != '[' && b[0] != '\r' && strncmp(b, "progress", 8) && strncmp(b, "stage:", 6)) {
+                            if (above && b[0] == '/') { char *c = memmem(b, (size_t)ll, ": ", 2); if (c) { ll -= (int)(c + 2 - b); b = c + 2; } }
+                            snprintf(why, sizeof why, "%.*s", ll, b); break;
+                        }
                         e = b;
                         if (red - e > 4000) break;
                     }
                 }
-                snprintf(bld.err, sizeof bld.err, "%.*s%s%s", rl, red, why[0] ? ": " : "", why);
+                if (above && why[0]) snprintf(bld.err, sizeof bld.err, "[RED] %s", why);
+                else snprintf(bld.err, sizeof bld.err, "%.*s%s%s", rl, red, why[0] ? ": " : "", why);
             }
             else snprintf(bld.err, sizeof bld.err, "%s", bld.phase == 2 ? L("A DLC falhou (veja o Log)", "The DLC failed (see the Log)") : bld.phase ? L("O host do jogo falhou (veja o Log)", "The game's host failed (see the Log)") : L("A instalação falhou (veja o Log)", "The installation failed (see the Log)"));
             if (g_blog) fprintf(g_blog, "# falhou: %s\n", bld.err);

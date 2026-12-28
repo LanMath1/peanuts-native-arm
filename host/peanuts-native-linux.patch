@@ -58,6 +58,82 @@ index 47f35a6fc..18625800c 100644
      free(ie);
      const char *layer = "VK_LAYER_KHRONOS_validation"; uint32_t nlayer = 0;
      const char *ve = getenv("DM_VK_VALIDATE");
+diff --git a/engine/gfx/vk_android/vka_mem.c b/engine/gfx/vk_android/vka_mem.c
+index 98705b475..8155ca023 100644
+--- a/engine/gfx/vk_android/vka_mem.c
++++ b/engine/gfx/vk_android/vka_mem.c
+@@ -30,6 +30,7 @@
+ #include <string.h>
+ #include <sys/mman.h>
+ #include <sys/syscall.h>
++#include <sys/ioctl.h>
+ #include <stdarg.h>
+ // lines logged while unplace holds the dirty tracker are kept and printed after the hold. A log line takes stderr's lock, which another thread may hold
+ // while it waits for the tracker (the reason prefault_line logs after the swap): unplace's seg_free, sw_hole_check and give-back lines ran inside the hold since #1444
+@@ -358,8 +359,63 @@ static int snap_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {   // [lo,
+     if (at < hi) { if (n == max) return 0; out[n++] = (prun){at, hi, -1}; }
+     return n;
+ }
++#if defined(__linux__) && !defined(__ANDROID__)
++// Linux: the kernel answers for one address (the ioctl PROCMAP_QUERY on /proc/self/maps, Linux 6.11; Android's SELinux refuses it to apps, see above), so nothing is read twice
++// and no snapshot is kept. The snapshot is stale for every range a game maps anew, and each such placement read the whole text: Minecraft Dungeons' inventory screen makes six
++// 1.7 MB textures a frame in pools it takes and frees, 14 ms a read of 7,692 lines (16 fps). The struct is the kernel's (linux/fs.h), declared here for older headers.
++// -1 = this kernel has no such call (the snapshot and the text from then on), 0 = more than max runs or an error, as prot_runs_text
++struct pm_query { uint64_t size, flags, addr, start, end, vflags, page, off, ino; uint32_t maj, min, name_sz, bid_sz; uint64_t name, bid; };
++#define PM_QUERY _IOWR('f', 17, struct pm_query)
++static int prot_runs_query(uintptr_t lo, uintptr_t hi, prun *out, int max) {
++    static _Atomic int st = -2;   // -2 not opened, -1 not there, else the descriptor (kept for the run)
++    int fd = atomic_load(&st);
++    if (fd == -1) return -1;
++    if (fd == -2) {
++        int nf = open("/proc/self/maps", O_RDONLY | O_CLOEXEC), was = -2;
++        struct pm_query q = {.size = sizeof q, .flags = 0x10, .addr = 0};
++        if (nf >= 0 && ioctl(nf, PM_QUERY, &q)) { VLOG("placed memory: this kernel has no PROCMAP_QUERY (errno %d): protections from the text", errno); close(nf); nf = -1; }
++        if (nf < 0) nf = -1;
++        if (atomic_compare_exchange_strong(&st, &was, nf)) fd = nf; else { if (nf >= 0) close(nf); fd = was; }
++        if (fd < 0) return -1;
++    }
++    int n = 0; uintptr_t at = lo;
++    while (at < hi) {
++        struct pm_query q = {.size = sizeof q, .flags = 0x10 /* PROCMAP_QUERY_COVERING_OR_NEXT_VMA */, .addr = at};
++        int r; do r = ioctl(fd, PM_QUERY, &q); while (r && errno == EINTR);
++        if (r && errno != ENOENT) return 0;
++        uintptr_t a = r ? hi : q.start, b = r ? hi : q.end;
++        if (a > at) { if (n == max) return 0; out[n++] = (prun){at, a < hi ? a : hi, -1}; at = out[n - 1].hi; if (at >= hi) break; }
++        int p = (q.vflags & 1 ? PROT_READ : 0) | (q.vflags & 2 ? PROT_WRITE : 0) | (q.vflags & 4 ? PROT_EXEC : 0);
++        uintptr_t e = b < hi ? b : hi;
++        if (n && out[n - 1].prot == p && out[n - 1].hi == at) out[n - 1].hi = e; else { if (n == max) return 0; out[n++] = (prun){at, e, p}; }
++        at = e;
++    }
++    return n;
++}
++#endif
+ static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {
+     if (!VKA_ENV_OPT("DM_VK_MAPS", "cache", 1)) return prot_runs_text(lo, hi, out, max);
++#if defined(__linux__) && !defined(__ANDROID__)
++    if (VKA_ENV_OPT("DM_VK_MAPS", "query", 1)) {
++        int k = prot_runs_query(lo, hi, out, max);
++        if (k >= 0) {   // the first 16 answers are checked against the text (another thread's change in between can differ: looked at again, up to 3 times)
++            static _Atomic int nchk, off;
++            if (atomic_load(&off)) goto text;
++            if (k && atomic_fetch_add(&nchk, 1) < 16) {
++                int same = 0;
++                for (int t = 0; t < 4 && !same; t++) {
++                    prun o2[MAXRUN_]; int m = max < MAXRUN_ ? max : MAXRUN_, n2 = prot_runs_text(lo, hi, o2, m), d = 0;
++                    if (t) k = prot_runs_query(lo, hi, out, max);
++                    while (d < k && d < n2 && out[d].lo == o2[d].lo && out[d].hi == o2[d].hi && out[d].prot == o2[d].prot) d++;
++                    same = !n2 || (d == k && d == n2);
++                }
++                if (!same) { atomic_store(&off, 1); VRED("placed memory: PROCMAP_QUERY and /proc/self/maps differ on %#lx-%#lx: protections from the text from now on", (unsigned long)lo, (unsigned long)hi); goto text; }
++            }
++            return k;
++        }
++    }
++text:;
++#endif
+     pthread_mutex_lock(&g_snapmu);
+     static uint64_t nuse, nread, nhit; static int nfail;
+     if (g_snap.off) { pthread_mutex_unlock(&g_snapmu); return prot_runs_text(lo, hi, out, max); }
 diff --git a/engine/gfx/vk_android/vka_present.c b/engine/gfx/vk_android/vka_present.c
 index 8a6852ebb..45a0415ec 100644
 --- a/engine/gfx/vk_android/vka_present.c
@@ -5065,10 +5141,10 @@ index 0beeb3244..69c15d398 100644
 +
 diff --git a/engine/host/plat/plat_linux.c b/engine/host/plat/plat_linux.c
 new file mode 100644
-index 000000000..313d1b696
+index 000000000..1c36fca53
 --- /dev/null
 +++ b/engine/host/plat/plat_linux.c
-@@ -0,0 +1,1130 @@
+@@ -0,0 +1,1133 @@
 +// Platform layer, Linux side (glibc, arm64): the services plat.h names, on the Linux kernel.
 +// Derived from plat_android.c (the Bionic side). Differences from Android are marked LINUX: below.
 +#ifndef _GNU_SOURCE
@@ -5360,6 +5436,9 @@ index 000000000..313d1b696
 +    }
 +    if (!r->nl && !r->np && !r->n120) {   // fps_modes alone (Link's Awakening): the engine's mode is DM_FPS_TARGET, and the cap the player chose holds the presents
 +        if (chosen && rate > 0) { char v[16]; snprintf(v, sizeof v, "%d", rate); setenv("DM_FPS_LIMIT", v, 0); }
++        // no choice of the player's: the mode of the profile's own limit, as the Android launcher starts it (Profile.fpsModeTarget). Without it a game whose own mode is 30 stayed there
++        // under a 60 fps profile that names no fps_target (Minecraft Dungeons: 30 fps, "t.MaxFPS left as the game sets it"). A limit of 30 is such a game's own rate: nothing to set
++        else if (!chosen && r->limit > 30) { setenv("DM_FPS_TARGET", "60", 1); fprintf(stderr, "[dm] peanuts: frame rate: the game's 60 fps mode (the profile's limit, %d fps)\n", r->limit); }
 +        return;
 +    }
 +    if (rate <= 0 || !plan_ok) {   // Game owned: the game's own interval, no memory writes, no limit

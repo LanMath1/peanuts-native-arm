@@ -18,7 +18,10 @@ Luigi's Mansion 3, Kirby and the Forgotten Land (também a primeira abertura) e 
   save do console) e do Ryujinx (Luigi's Mansion 3), e o motivo de um jogo ter fechado sozinho (queda, arquivo estragado, driver que não abre).
 - Na próxima versão, kits de jogos novos (`.pnk`, do projeto Peanuts Kits). Conferido no Odin 2: a lista e os 231 kits de jogos que o app não tinha (o do Spyro
   Reignited Trilogy pede um conserto dos vídeos, que está no host) baixam, passam na assinatura e geram o perfil do host. O Mario Kart 8 Deluxe, com o
-  perfil do app retirado, foi instalado só com o kit (4 min 35 s) e jogado em corrida, 45 a 57 fps. Nenhum dos jogos novos foi jogado aqui ainda.
+  perfil do app retirado, foi instalado só com o kit (4 min 35 s) e jogado em corrida, 45 a 57 fps.
+  Jogos novos conferidos no Odin 2, só com o kit: GRIS, Salt and Sanctuary e Minecraft Dungeons (60 fps, personagem anda e responde; Minecraft Dungeons
+  também no inventário, 57 fps). O Spyro Reignited Trilogy chega à tela de título a 30 fps, com os vídeos certos; dali em diante ainda não foi visto.
+- Na próxima versão, uma instalação que falha diz qual arquivo está danificado ou incompleto, e cada jogo da fila mostra o seu próprio motivo.
 
 ## Pendências conhecidas
 

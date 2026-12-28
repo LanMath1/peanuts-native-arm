@@ -85,6 +85,13 @@ what caused them and how they were fixed. Newest first.
 - **Unreal games** (`/ue_shaders/` rows in the profile's `shader_map.tsv`; many of the kits): their shader archives are decoded by the base's own split (`DM_UE_DECODE`, `_nxaes`), which `peanuts_build.py` offers only to a game with a `pc_build.tsv`. `PN_OOZ_ANY=1` offers it to every game: the pack is made only when the shaders found are exactly the profile's.
 - **When the base moves:** `pn_kits.py check-abi` compares the features, epochs, table names and root key in the script with the source's (needs the full checkout: `crates/` and `app/src/main/assets` are not in the package).
 
+## A game's inventory screen at 16 fps, the CPU busy in our own code
+
+- **Symptom:** Minecraft Dungeons: 30 fps in the level, 16 in the inventory; one thread at 58 ms of CPU a frame. The log: `placed memory: 5888 placements: ... protections read 82148 ms`.
+- **Cause:** a game that makes and frees texture memory every frame (six 1.7 MB textures here) has each range placed anew, and each placement read the protections from the whole text of `/proc/self/maps` (7,692 lines, 14 ms). The base keeps a snapshot because Android refuses the kernel's `PROCMAP_QUERY` call to apps; a range mapped anew always finds it stale.
+- **Fix:** on Linux `prot_runs` asks the kernel for the addresses of the range alone (`PROCMAP_QUERY`, Linux 6.11): 0.013 ms. The first 16 answers of a run are compared with the text; a difference, or a kernel without the call, goes back to the snapshot. `DM_VK_MAPS=1,query=0` turns it off.
+- **The 30 fps** were ours too: a profile with `fps_modes` and no `fps_target` was started in the game's own mode; the Android app starts it in the mode of the profile's `fps_limit`. `fps_env` (`plat_linux.c`) does the same now.
+
 ## Open, upstream (not in this repository's code)
 
 These crash in code shared with the Android host. Drafts for an upstream report:
