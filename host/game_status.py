@@ -112,7 +112,7 @@ def check(builds, fix):
         tid = (pa.pack_title(pack) if hasattr(pa, 'pack_title') else None) or pb.pack_title(pack) or ''
         parts, det = [], []
         try: g = game.load(tid)
-        except Exception as e:   # no profile in these tools
+        except (Exception, SystemExit) as e:   # no profile in these tools (game.load ends the script: one such game left every other unchecked)
             print(f'{folder.name}\t{tid}\tnoprofile\t{type(e).__name__}', flush=True); continue
         # host
         host = folder / 'nxhost'

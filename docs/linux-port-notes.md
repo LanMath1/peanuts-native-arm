@@ -101,6 +101,19 @@ what caused them and how they were fixed. Newest first.
 - **Fix:** on Linux `prot_runs` asks the kernel for the addresses of the range alone (`PROCMAP_QUERY`, Linux 6.11): 0.013 ms. The first 16 answers of a run are compared with the text; a difference, or a kernel without the call, goes back to the snapshot. `DM_VK_MAPS=1,query=0` turns it off.
 - **The 30 fps** were ours too: a profile with `fps_modes` and no `fps_target` was started in the game's own mode; the Android app starts it in the mode of the profile's `fps_limit`. `fps_env` (`plat_linux.c`) does the same now.
 
+## Touches never reached the game, and not always the menu
+
+- **Symptom:** no game answered the touchscreen; the in-game menu did or did not, by the console and the day.
+- **Cause:** the host heard only core button events, and gave them to the menu alone. gamescope delivers touches in one of two ways (the root window's `STEAM_TOUCH_CLICK_MODE`: 1 a click, 4 the touch itself), and its Xwayland runs with `-noTouchPointerEmulation`: in mode 4 a client that does not ask for XInput 2 touches gets nothing.
+- **Fix:** `front_x11.c` asks for `XI_TouchBegin/Update/End` (libXi, opened at run time) besides the button; each finger belongs to the menu or to the game from its first contact to its last. The game's go through `dm_touch_set`, in the coordinates of its picture (`nxhost_picture_rect`, `vka_present.c`: a touch on the bars is nobody's). The preparing screen and the text box answer a tap too. The app needed nothing: SDL makes mouse events of touches.
+- **A game reads touches in handheld mode only** (`dm_opmode() == 0`, the menu's 720p), as on the console.
+- **Testing without a finger:** a small Wayland compositor with a `wl_touch` and a rootful `Xwayland -noTouchPointerEmulation` on it (it needs `zwp_linux_dmabuf_v1` version 4 for the GPU); XTEST clicks for mode 1. A server that does emulate the pointer was tried too: one tap is still one.
+
+## One game without a profile left every other one unchecked
+
+- **Symptom:** `nxb: game_status.py failed`, and no game's host updated on its own. Seen when a game built with a kit is there and the kit is not.
+- **Cause:** `game.load` ends the script (`SystemExit`), which `except Exception` does not take. Fixed in `game_status.py`: that game is `noprofile` and the others are checked.
+
 ## Open, upstream (not in this repository's code)
 
 These crash in code shared with the Android host. Drafts for an upstream report:

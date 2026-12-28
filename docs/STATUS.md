@@ -25,10 +25,12 @@ Luigi's Mansion 3, Kirby and the Forgotten Land (também a primeira abertura) e 
   No Odin 3 (ArmadaOS com Python 3.15), numa instalação do zero: Salt and Sanctuary e Minecraft Dungeons a 60 fps. Vindo da 0.2.8: Mario Kart 8 Deluxe e Luigi's
   Mansion 3 a 60 fps.
 - 0.2.9: uma instalação que falha diz qual arquivo está danificado ou incompleto, e cada jogo da fila mostra o seu próprio motivo; o tempo previsto conta os shaders do perfil (Hot Wheels: 6 min previstos, 7 min 21 s).
+- Depois da 0.2.9 (branch `toque-e-ferramentas`), conferido no Odin 2 com toques simulados: toque dentro dos jogos (Bayonetta 2, da abertura ao menu), no menu do
+  jogo, na tela de preparar shaders e na caixa de texto. O jogo só lê toque em 720p (modo portátil), como no Switch. Falta conferir com o dedo, no Modo Jogo.
+- Depois da 0.2.9: as ferramentas da versão nova entram sozinhas na abertura, sem pergunta; e o app avisa quando a DLC da pasta é de outra edição do jogo.
 
 ## Pendências conhecidas
 
-- Toque na tela dentro dos jogos.
 - Mais de ~35 mods ligados juntos em um jogo (limite do host).
 - Fontes e dados do firmware do Switch (opcional).
 - Kirby and the Forgotten Land pode fechar logo depois de "Continue" (aberto também no projeto original).

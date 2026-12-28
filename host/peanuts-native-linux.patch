@@ -135,7 +135,7 @@ index 98705b475..8155ca023 100644
      static uint64_t nuse, nread, nhit; static int nfail;
      if (g_snap.off) { pthread_mutex_unlock(&g_snapmu); return prot_runs_text(lo, hi, out, max); }
 diff --git a/engine/gfx/vk_android/vka_present.c b/engine/gfx/vk_android/vka_present.c
-index 8a6852ebb..45a0415ec 100644
+index 8a6852ebb..dad34fb65 100644
 --- a/engine/gfx/vk_android/vka_present.c
 +++ b/engine/gfx/vk_android/vka_present.c
 @@ -23,6 +23,7 @@
@@ -146,7 +146,18 @@ index 8a6852ebb..45a0415ec 100644
  #include <dlfcn.h>
  #include <math.h>
  #include <stdlib.h>
-@@ -783,12 +784,25 @@ static int swap_create(void) {
+@@ -121,6 +122,10 @@ static struct { ROT_FNS(VKA_DECL) } rk;   // loaded here: the replay's table (vk
+ static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp[2]; } g_rot;
+ static int rot_rotates(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
+ static int rot_quarter(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
++static _Atomic int g_pic[6];
++// Where the game's picture is on the display now: x, y, w, h, and the display's own w, h (all 0 before the first present). The Linux window's touches reach the game through it
++// (engine/host/plat/front_x11.c)
++void nxhost_picture_rect(int r[6]) { for (int i = 0; i < 6; i++) r[i] = g_pic[i]; }
+ static int stretch_wanted(void) { return VKA_ENV("DM_VK_STRETCH", 0) != 0; }   // Game settings › Display: Stretch to screen
+ static int picture_size(void) { return vka_fit_size(VKA_ENV("DM_VK_PICTURE_SIZE", 100)); }   // the in-game panel's Picture size, % of the fitted (or stretched) size
+ static int rot_wanted(void) { return VKA_ENV("DM_VK_PRETRANSFORM", 1) != 0; }   // live: a change makes a new swapchain (present_one)
+@@ -783,12 +788,25 @@ static int swap_create(void) {
      else if (rot && !rot_quarter(pre)) ext = (VkExtent2D){ext.height, ext.width};
      if (!ext.width || !ext.height) return 0;
      uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount; if (n > MAXIMG) n = MAXIMG;
@@ -173,7 +184,7 @@ index 8a6852ebb..45a0415ec 100644
      if (old) { vka_queue_idle(); }
      VkSwapchainKHR sw; r = vk.vkCreateSwapchainKHR(V.dev, &ci, NULL, &sw);
      if (old) {
-@@ -829,12 +843,24 @@ static void window_take(void) {   // g_pmu held
+@@ -829,12 +847,24 @@ static void window_take(void) {   // g_pmu held
          if (r || !ok) { VRED("surface on window %p: %d, present support %d", (void *)w, r, ok); if (!r) vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
          else swap_create();
      }
@@ -198,7 +209,7 @@ index 8a6852ebb..45a0415ec 100644
  static pq_item g_pq[PQ];
  static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved, taken by the present thread, shown; filled (a ticket is reserved by the game's present, filled when the replay reaches it: vka_worker.c)
  
-@@ -844,11 +870,36 @@ static vkpanel g_panel; static vkgrid g_grid;
+@@ -844,11 +874,36 @@ static vkpanel g_panel; static vkgrid g_grid;
  static _Atomic uint64_t g_panel_ns, g_panel_seed;
  static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
  static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
@@ -237,7 +248,15 @@ index 8a6852ebb..45a0415ec 100644
      // raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
      if (VKA_ENV("DM_VK_PRESENT_TRACE", 0)) for (uint32_t i = 0; i < n; i++)
          VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
-@@ -1140,6 +1191,7 @@ static int present_one(const pq_item *it) {
+@@ -983,6 +1038,7 @@ static int present_one(const pq_item *it) {
+     int fw = cw; { const char *pa = VKA_ENV_STR("DM_VK_PICTURE_ASPECT"); int aw = 0, ah = 0; if (pa && sscanf(pa, "%d:%d", &aw, &ah) == 2 && aw > 0 && ah > 0) fw = (int)((long)ch * aw / ah); }
+     int fr[4]; vka_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
+     int dx = fr[0], dy = fr[1], dw = fr[2], dh = fr[3];
++    g_pic[0] = dx; g_pic[1] = dy; g_pic[2] = dw; g_pic[3] = dh; g_pic[4] = ew; g_pic[5] = eh;   // nxhost_picture_rect
+     static VkFormat s_last_fmt; static VkFormatProperties s_last_fp;
+     VkFormatProperties fp = {0};
+     if (im) {
+@@ -1140,6 +1196,7 @@ static int present_one(const pq_item *it) {
                          pt.presentID, (unsigned long long)now_ns(), (unsigned long long)want, (unsigned long long)grid,
                          (unsigned long long)g_panel.period, (unsigned long long)period, (unsigned long long)(th1 - th0),
                          (unsigned long long)atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed));
@@ -245,7 +264,7 @@ index 8a6852ebb..45a0415ec 100644
          pr = vk.vkQueuePresentKHR(V.q, &pi);
          { extern _Atomic uint64_t dm_present_ns; atomic_store_explicit(&dm_present_ns, now_ns(), memory_order_relaxed); }   // DM_HITCH_DUMP's clock (hle_thread.c)
          if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
-@@ -1175,10 +1227,21 @@ static void *present_main(void *arg) {
+@@ -1175,10 +1232,21 @@ static void *present_main(void *arg) {
      uint64_t prev_acq_ns = 0, prev_gpu_ns = 0;
      for (;;) {
          uint64_t pq_t0 = now_ns();
@@ -268,7 +287,7 @@ index 8a6852ebb..45a0415ec 100644
          pthread_mutex_unlock(&g_pmu);
          vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0; uint64_t fg_wait_ns = 0;   // frame generation: the images shown before this frame, each for hold seconds
          if (vka_rs_on()) pthread_mutex_lock(&vka_rs_mu);   // DM_RES_SCALE: frame generation reads the window texture's size and handle too (present_one)
-@@ -1226,8 +1289,10 @@ uint64_t vka_present_reserve(void) {
+@@ -1226,8 +1294,10 @@ uint64_t vka_present_reserve(void) {
      { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0) vka_floor_present(pn - p0); }   // actual game-frame present interval for host-DCVS floor_auto
      pthread_mutex_lock(&g_pmu);
      if (!g_thread_up) { uint64_t tk = ++g_pq_in; g_pq_read = g_pq_done = g_pq_fill = tk; pres_note(tk, -1); pthread_mutex_unlock(&g_pmu); return tk; }
@@ -1538,10 +1557,10 @@ index 000000000..06cbd875a
 +}
 diff --git a/engine/host/plat/front_x11.c b/engine/host/plat/front_x11.c
 new file mode 100644
-index 000000000..fb72cd08b
+index 000000000..b5301349d
 --- /dev/null
 +++ b/engine/host/plat/front_x11.c
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,343 @@
 +// The Linux window: X11 through libX11 loaded with dlopen (no X11 headers on the device). The window is the
 +// ANativeWindow the Vulkan replay presents to: vka_present.c creates a VK_KHR_xlib_surface from its dpy/window
 +// when it sees one (see the PLAT_LINUX branch there). Keyboard: arrows / WASD move, Space = A, K = B,
@@ -1553,6 +1572,8 @@ index 000000000..fb72cd08b
 +#include "../dm_input.h"
 +#include <dlfcn.h>
 +#include <stdint.h>
++#include "../front.h"
++#include <math.h>
 +#include "front_x11.h"
 +#include "menu_linux.h"
 +
@@ -1669,6 +1690,7 @@ index 000000000..fb72cd08b
 +    key_publish();
 +}
 +
++static void touch_xi_open(void);
 +int front_x11_open(int w, int h, const char *title) {
 +    if (g_anw.dpy) return 1;
 +    x.lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_GLOBAL);
@@ -1707,10 +1729,86 @@ index 000000000..fb72cd08b
 +    x.XFlush(dpy);
 +    g_anw = (struct anw){dpy, win, w, h, 0};
 +    LOG("x11: window %dx%d up (%s)", w, h, title ? title : "nxhost");
++    touch_xi_open();
 +    return 1;
 +}
 +
 +int menu_touch(int ev, int x, int y);   // menu_linux.c
++void nxhost_picture_rect(int r[6]);     // vka_present.c
++
++// ---------------------------------------------------------------- the touchscreen
++// gamescope gives a touch to the focused window in one of two ways (the root window's STEAM_TOUCH_CLICK_MODE, which Steam sets for each game): as a click of the pointer, or as
++// a touch ("passthrough": the game has the touchscreen's native support on, or Steam's own pages). Its Xwayland runs with -noTouchPointerEmulation, so in the second way a window
++// that asks only for ButtonPress gets nothing at all: the in-game menu was deaf there. Both are taken: the pointer's left button as finger 0, and XInput 2's touches
++// (libXi, loaded as libX11 is), each finger with its own id. A finger that goes down on the menu, a dialog, the text box or the preparing screen is theirs until it lifts; any
++// other is the game's (hle_touch.c: the game reads it in handheld mode, as on the console, where a docked screen has no touch)
++#define FINGERS 10
++static struct { int used, menu; unsigned detail; float x, y; } g_fg[FINGERS];   // detail: XInput's touch id, 0 = the pointer's button
++static int g_xi_op;   // XInput's major opcode, 0 = no touches from it
++static void touch_game(void) {
++    dm_touch t[FINGERS]; int n = 0;
++    for (int i = 0; i < FINGERS; i++) if (g_fg[i].used && !g_fg[i].menu) t[n++] = (dm_touch){(uint32_t)i, g_fg[i].x, g_fg[i].y};
++    dm_touch_set(t, n);
++}
++static int touch_norm(double wx, double wy, float *nx, float *ny) {   // the window's pixels to the game's picture, 0 to 1; 0 = outside it (a bar at its side)
++    int r[6]; nxhost_picture_rect(r);
++    if (r[2] <= 0 || r[3] <= 0 || r[4] <= 0 || r[5] <= 0 || g_anw.w <= 0 || g_anw.h <= 0) return 0;
++    double px = (wx * r[4] / g_anw.w - r[0]) / r[2], py = (wy * r[5] / g_anw.h - r[1]) / r[3];
++    int in = px >= 0 && px < 1 && py >= 0 && py < 1;
++    *nx = (float)fmin(fmax(px, 0), 0.9999); *ny = (float)fmin(fmax(py, 0), 0.9999);
++    return in;
++}
++static void touch_event(int ev, unsigned detail, double wx, double wy) {   // ev 0 down, 1 move, 2 up
++    int f = -1;
++    for (int i = 0; i < FINGERS; i++) if (g_fg[i].used && g_fg[i].detail == detail) f = i;
++    if (ev == 0) {
++        static int told; if (!told) { told = 1; LOG("x11: the first touch, %s, at %.0f,%.0f", detail ? "as a touch" : "as the pointer's button", wx, wy); }
++        for (int i = 0; f < 0 && i < FINGERS; i++) if (!g_fg[i].used) f = i;
++        if (f < 0) return;
++        int first = 1; for (int i = 0; i < FINGERS; i++) if (g_fg[i].used && i != f) first = 0;
++        g_fg[f].used = 0; g_fg[f].detail = detail; g_fg[f].menu = 0;
++        if (menu_is_open() || menu_text_active() || first) {   // the menu takes one finger; with none of its pages up it answers 0 and the finger is the game's
++            if (first && menu_touch(0, (int)wx, (int)wy)) { g_fg[f].used = 1; g_fg[f].menu = 1; return; }
++            if (!first) return;
++        }
++        if (!touch_norm(wx, wy, &g_fg[f].x, &g_fg[f].y)) return;
++        g_fg[f].used = 1; touch_game();
++        return;
++    }
++    if (f < 0) return;
++    if (g_fg[f].menu) { menu_touch(ev, (int)wx, (int)wy); if (ev == 2) g_fg[f].used = 0; return; }
++    touch_norm(wx, wy, &g_fg[f].x, &g_fg[f].y);
++    if (ev == 2) g_fg[f].used = 0;
++    touch_game();
++}
++// XInput 2, field for field (no headers on the device)
++struct xi_mask { int deviceid, mask_len; unsigned char *mask; };
++struct xi_cookie { int type; unsigned long serial; int send_event; Display *display; int extension, evtype; unsigned cookie; void *data; };
++struct xi_dev { int type; unsigned long serial; int send_event; Display *display; int extension, evtype; unsigned long time; int deviceid, sourceid, detail;
++                Window root, event, child; double root_x, root_y, event_x, event_y; int flags; };
++static int (*xGetEventData)(Display *, void *); static void (*xFreeEventData)(Display *, void *);
++static void touch_xi_open(void) {
++    void *xi = dlopen("libXi.so.6", RTLD_NOW | RTLD_GLOBAL);
++    int (*QueryExtension)(Display *, const char *, int *, int *, int *) = (int (*)(Display *, const char *, int *, int *, int *))dlsym(x.lib, "XQueryExtension");
++    xGetEventData = (int (*)(Display *, void *))dlsym(x.lib, "XGetEventData"); xFreeEventData = (void (*)(Display *, void *))dlsym(x.lib, "XFreeEventData");
++    int (*QueryVersion)(Display *, int *, int *) = xi ? (int (*)(Display *, int *, int *))dlsym(xi, "XIQueryVersion") : NULL;
++    int (*Select)(Display *, Window, struct xi_mask *, int) = xi ? (int (*)(Display *, Window, struct xi_mask *, int))dlsym(xi, "XISelectEvents") : NULL;
++    int op = 0, e1, e2, maj = 2, min = 2;
++    const char *no = !xi ? "no libXi" : !QueryExtension || !xGetEventData || !xFreeEventData || !QueryVersion || !Select ? "entries missing"
++                   : !QueryExtension(g_anw.dpy, "XInputExtension", &op, &e1, &e2) ? "the X server has no XInput" : QueryVersion(g_anw.dpy, &maj, &min) || maj * 10 + min < 22 ? "XInput older than 2.2" : NULL;
++    if (no) { LOG("x11: touches only as the pointer's clicks (%s)", no); return; }
++    unsigned char m[3] = {0}; for (int t = 18; t <= 20; t++) m[t >> 3] |= (unsigned char)(1 << (t & 7));   // XI_TouchBegin, XI_TouchUpdate, XI_TouchEnd
++    struct xi_mask sel = {1 /* XIAllMasterDevices */, sizeof m, m};
++    Select(g_anw.dpy, g_anw.win, &sel, 1);
++    g_xi_op = op; LOG("x11: touches from XInput %d.%d", maj, min);
++}
++static void touch_xi(void *ev) {
++    struct xi_cookie *c = ev;
++    if (!g_xi_op || c->extension != g_xi_op || c->evtype < 18 || c->evtype > 20 || !xGetEventData(g_anw.dpy, c)) return;
++    const struct xi_dev *d = c->data;
++    touch_event(c->evtype - 18, (unsigned)d->detail ? (unsigned)d->detail : ~0u, d->event_x, d->event_y);
++    xFreeEventData(g_anw.dpy, c);
++}
 +struct xbutton { int type; unsigned long serial; int send_event; void *display; unsigned long window, root, subwindow, time; int x, y, x_root, y_root; unsigned state, button; int same_screen; };
 +void front_x11_pump(void) {
 +    if (!g_anw.dpy || g_anw.closed) return;
@@ -1721,10 +1819,11 @@ index 000000000..fb72cd08b
 +        if (type == 2 || type == 3) key_event((const struct xkey *)ev, type == 2);   // KeyPress / KeyRelease
 +        else if (type == 4 || type == 5) {   // ButtonPress / ButtonRelease: the left button (a touch) and the wheel (4 up, 5 down)
 +            const struct xbutton *b = (const struct xbutton *)ev;
-+            if (b->button == 1) menu_touch(type == 4 ? 0 : 2, b->x, b->y);
++            if (b->button == 1) touch_event(type == 4 ? 0 : 2, 0, b->x, b->y);
 +            else if ((b->button == 4 || b->button == 5) && type == 4) menu_touch(b->button == 4 ? 3 : 4, b->x, b->y);
 +        }
-+        else if (type == 6) { const struct xbutton *b = (const struct xbutton *)ev; menu_touch(1, b->x, b->y); }   // MotionNotify (x, y at the same place)
++        else if (type == 6) { const struct xbutton *b = (const struct xbutton *)ev; touch_event(1, 0, b->x, b->y); }   // MotionNotify (x, y at the same place): only while the button is down
++        else if (type == 35) touch_xi(ev);   // GenericEvent: XInput's
 +        else if (type == 22) {   // ConfigureNotify: the window manager's fullscreen or a resize; the present recreates the swapchain
 +            struct xconfig *c = (struct xconfig *)ev;
 +            if (c->width > 0 && c->height > 0 && (c->width != g_anw.w || c->height != g_anw.h)) {
@@ -2654,10 +2753,10 @@ index 000000000..580a55ff8
 +typedef VkResult (*PFN_vkGetAndroidHardwareBufferPropertiesANDROID)(VkDevice, const struct AHardwareBuffer *, VkAndroidHardwareBufferPropertiesANDROID *);
 diff --git a/engine/host/plat/menu_linux.c b/engine/host/plat/menu_linux.c
 new file mode 100644
-index 000000000..fdfe83f08
+index 000000000..db7f9bc21
 --- /dev/null
 +++ b/engine/host/plat/menu_linux.c
-@@ -0,0 +1,2102 @@
+@@ -0,0 +1,2113 @@
 +// In-game menu on Linux: a panel over the right of the running game, drawn into the host's own overlay compositor (vka_present.c
 +// nxhost_overlay_set), opened and closed with Start+Select (F1 on a keyboard). It follows the Android app's in-game panel: four tabs
 +// (Performance, Display, Controls, General; L / R), Peanuts' look (grey sheet, banana-yellow focus, tan section heads), the game
@@ -3329,7 +3428,7 @@ index 000000000..fdfe83f08
 +// Touch (the touchscreen, or a mouse; front_x11.c's pointer events, in the window's pixels, which are the canvas's): what a tap at each place does, as the
 +// menu draws it. A tap on a tab opens it; on a row focuses it, and a switch, an action or a cheat acts at once; on a focused row's choice (a chip) picks it;
 +// on the focused row's left or right third steps its value; a quick tile acts; outside the panel closes the menu. A drag on the panel moves the focus
-+enum { MH_TAB, MH_ROW, MH_CHIP, MH_TILE, MH_DLG, MH_CLOSE, MH_NONE };
++enum { MH_TAB, MH_ROW, MH_CHIP, MH_TILE, MH_DLG, MH_CLOSE, MH_NONE, MH_SKIP, MH_TXT };   // SKIP: the preparing screen's Play anyway; TXT: a button of the text box (a: 0 A, 1 B, 2 X, 3 Y)
 +typedef struct { int x, y, w, h, kind, a, b; } mhit_t;
 +static mhit_t g_mh[128]; static int g_nmh, g_draw_idx;
 +static void mh_add(int x, int y, int w, int h, int kind, int a, int b) { if (g_nmh < (int)(sizeof g_mh / sizeof *g_mh)) g_mh[g_nmh++] = (mhit_t){x, y, w, h, kind, a, b}; }
@@ -4203,6 +4302,7 @@ index 000000000..fdfe83f08
 +static void draw_prepare(void) {
 +    canvas_fit();
 +    if (!g_cv) return;
++    g_nmh = 0;
 +    rect(0, 0, g_cw, g_ch, (col_t){21, 22, 24, 255});
 +    cover_load();
 +    int cs = S(240), cx = (g_cw - cs) / 2, cy = g_ch * 18 / 100;
@@ -4260,6 +4360,7 @@ index 000000000..fdfe83f08
 +        const char *lab = TR("Jogar mesmo assim", "Play anyway");
 +        int gw = S(22) + S(8) + text_w(S(14), lab), gx = (g_cw - gw) / 2, gy = g_ch - S(48);
 +        glyph(gx, gy, "B"); text(gx + S(30), gy + S(5), S(14), lab, C_QUIET, 0);
++        mh_add(gx - S(40), gy - S(36), gw + S(80), S(84), MH_SKIP, 0, 0);
 +    }
 +}
 +void menu_prepare_begin(void) { g_prep_t0 = now_ms(); g_prep_rate_t = 0; atomic_store(&g_prep_skip, 0); atomic_store(&g_prep, 1); }
@@ -4356,11 +4457,13 @@ index 000000000..fdfe83f08
 +    char cnt[48]; snprintf(cnt, sizeof cnt, "%d / %d", g_txt.n, g_txt.max);
 +    text_right(fx + fw, fy + fh + S(24), S(13), cnt, g_txt.n < g_txt.min ? C_BAD : C_QUIET);
 +    int by = y + h - S(46);
-+    int bx = x + S(28);
-+    bx += glyph(bx, by, "A") + S(8); bx += text(bx, by + S(5), S(14), "OK", g_txt.n >= g_txt.min ? C_TEXT : C_QUIET, 0) + S(26);
-+    bx += glyph(bx, by, "B") + S(8); bx += text(bx, by + S(5), S(14), TR("Cancelar", "Cancel"), C_TEXT, 0) + S(26);
-+    bx += glyph(bx, by, "X") + S(8); bx += text(bx, by + S(5), S(14), TR("Apagar", "Erase"), C_TEXT, 0) + S(26);
-+    if (g_txt.steam) { bx += glyph(bx, by, "Y") + S(8); text(bx, by + S(5), S(14), TR("Teclado da Steam", "Steam keyboard"), C_TEXT, 0); }
++    int bx = x + S(28), hx = bx;
++    g_nmh = 0;
++#define TXT_HIT(k) (mh_add(hx - S(13), by - S(24), bx - hx, S(56), MH_TXT, k, 0), hx = bx)
++    bx += glyph(bx, by, "A") + S(8); bx += text(bx, by + S(5), S(14), "OK", g_txt.n >= g_txt.min ? C_TEXT : C_QUIET, 0) + S(26); TXT_HIT(0);
++    bx += glyph(bx, by, "B") + S(8); bx += text(bx, by + S(5), S(14), TR("Cancelar", "Cancel"), C_TEXT, 0) + S(26); TXT_HIT(1);
++    bx += glyph(bx, by, "X") + S(8); bx += text(bx, by + S(5), S(14), TR("Apagar", "Erase"), C_TEXT, 0) + S(26); TXT_HIT(2);
++    if (g_txt.steam) { bx += glyph(bx, by, "Y") + S(8); bx += text(bx, by + S(5), S(14), TR("Teclado da Steam", "Steam keyboard"), C_TEXT, 0) + S(26); TXT_HIT(3); }
 +    nxhost_overlay_set(0, g_cv, g_cw, g_ch, g_cw * 4);
 +    nxhost_overlay_set(1, NULL, 0, 0, 0);
 +    g_hud_shown = 0;
@@ -4504,6 +4607,8 @@ index 000000000..fdfe83f08
 +        if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
 +        switch (h->kind) {
 +            case MH_NONE: return 0;
++            case MH_SKIP: prepare_skip(); return 0;
++            case MH_TXT: { static const uint64_t b[] = {DM_BTN_A, DM_BTN_B, DM_BTN_X, DM_BTN_Y}; text_pad(b[h->a & 3]); return 0; }
 +            case MH_CLOSE: menu_close(); return 0;
 +            case MH_DLG: if (h->a < 0) { dialog_done(); return 0; } *left = h->a == 0; return 1;
 +            case MH_TAB: set_tab(h->a); return 0;
@@ -4534,7 +4639,12 @@ index 000000000..fdfe83f08
 +int menu_touch(int ev, int x, int y) {   // ev 0 down, 1 move, 2 up, 3 wheel up, 4 wheel down; 0 when the menu does not take it (closed: the game's)
 +    pthread_mutex_lock(&g_mu);
 +    static int down, drag, x0, y0, ay;
-+    if (!(g_open || g_dlg) || atomic_load(&g_txt_on) || atomic_load(&g_prep)) { down = 0; pthread_mutex_unlock(&g_mu); return 0; }
++    if (atomic_load(&g_prep) || (atomic_load(&g_txt_on) && !g_txt.done)) {   // the preparing screen and the text box: a tap on their buttons (the rest of the screen does nothing)
++        if (ev == 0) { down = 1; x0 = x; y0 = y; }
++        else if (ev == 2 && down) { down = 0; if (abs(x - x0) <= S(24) && abs(y - y0) <= S(24)) touch_tap(x, y, &(int){0}); }
++        pthread_mutex_unlock(&g_mu); return 1;
++    }
++    if (!(g_open || g_dlg)) { down = 0; pthread_mutex_unlock(&g_mu); return 0; }
 +    int left = 0, answer = 0, redraw = 0;
 +    if (ev == 0) { down = 1; drag = 0; x0 = x; y0 = y; ay = y; }
 +    else if (ev == 1 && down) {

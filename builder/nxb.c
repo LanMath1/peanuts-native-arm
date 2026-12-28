@@ -972,6 +972,7 @@ typedef struct {
     int base_ver;       // the base dump's version (0 for a plain base)
     int upd_ver;        // the newest update among the add-ons, -1 without one
     int ndlc;           // DLC files
+    int nother;         // DLC in the folders that is another edition's of this game (its owner has another title id: det_other_dlc): it cannot go in, and the player is told
     int dlc_new;        // installed, and 1: the folders have a DLC it has not got (the game folder's addons.txt), 2: only the shaders of the DLC it has are to do. On its own (pn_dlc.py, g_dlc_job)
     int prof;           // a profile exists in the repo
     int nbuild; int bver[12]; char bdisp[12][24];   // the versions the profile builds, and their display names ("1.1.2")
@@ -1005,6 +1006,43 @@ static void det_dlc_mark(det_t *d, const game_t *g) {
     hold_files(f, n);
     for (int k = 0; k < n; k++) if (dlc_wanted(f[k], g->dir)) { d->dlc_new = 1; return; }
     if (dlc_shaders_todo(g->dir, g->pack)) d->dlc_new = 2;
+}
+// DLC whose game is not here, but has the name of one that is: the same game sold under another title id (another region or edition: the DLC of HOT WHEELS UNLEASHED 2's
+// 010095301AAEE000 beside the game 01001BE01908C000). A game takes its own title id's DLC alone, so it never shows; nother says how many there are. Told by the file's name
+// or its folder's, up to the first bracket: the game's whole name, alone or before " - ", ":" or "DLC" ("Bayonetta 2 DLC" is not Bayonetta's)
+static size_t name_key(const char *s, size_t len, char *o, size_t n) {   // letters and digits, in lower case; no signs, no trademark
+    size_t k = 0;
+    for (size_t i = 0; i < len && s[i] && k + 1 < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == 0xE2 && i + 2 < len) { i += 2; continue; }                                        // quotes, dashes, the trademark sign
+        if (c == 0xC2 && i + 1 < len) { i++; continue; }                                           // (R), (C)
+        if (isalnum(c) || c >= 0x80) o[k++] = (char)tolower(c);
+    }
+    o[k] = 0; return k;
+}
+static int name_is(const char *raw, const char *key) {
+    char k[256]; size_t end = strcspn(raw, "[(");
+    name_key(raw, end, k, sizeof k); if (!strcmp(k, key)) return 1;
+    for (size_t i = 1; i < end; i++) {
+        if (!(raw[i] == ':' || !strncmp(raw + i, " - ", 3) || !strncasecmp(raw + i, " DLC", 4))) continue;
+        name_key(raw, i, k, sizeof k); if (!strcmp(k, key)) return 1;
+    }
+    return 0;
+}
+static void det_other_dlc(void) {
+    static int seen[MAXROM]; int ns = 0;
+    for (int j = 0; j < nroms; j++) {
+        if (roms[j].type != 'D') continue;
+        int own = 0; for (int i = 0; i < ndet && !own; i++) own = !strcmp(det[i].app, roms[j].app);
+        for (int k = 0; k < ns && !own; k++) own = !strcmp(roms[seen[k]].tid, roms[j].tid);   // the same DLC twice in the folders: once
+        if (own) continue;
+        seen[ns++] = j;
+        char dir[1000]; snprintf(dir, sizeof dir, "%s", roms[j].path); char *sl = strrchr(dir, '/'); if (sl) *sl = 0; sl = strrchr(dir, '/');
+        for (int i = 0; i < ndet; i++) {
+            char key[256]; if (name_key(det[i].name, strcspn(det[i].name, "[("), key, sizeof key) < 3) continue;
+            if (name_is(roms[j].name, key) || (sl && name_is(sl + 1, key))) { det[i].nother++; break; }
+        }
+    }
 }
 static int autohost_done;   // the automatic host build already ran in this pass
 static void auto_host_queue(void);
@@ -1155,6 +1193,7 @@ static void detect_games(void) {
         for (int k = 0; k < nsel; k++) if (!strcmp(d->app, sel_apps[k])) { d->sel = sel_val[k]; d->force = sel_force[k]; break; }
         ndet++;
     }
+    det_other_dlc();
     qsort(det, ndet, sizeof *det, cmp_det);
 }
 
@@ -3166,19 +3205,18 @@ static void shot_setup(const char *name) {
 #endif
 #define TOOLS_TAG "v0.2.9"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
-// (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. At the start, and once the release check says so,
-// the player is asked to install them (once a run); the games are checked again afterwards (status_start)
-static void tools_offer(void) {
-    static int asked;
-    if (asked || !getenv("APPIMAGE")) return;
+// (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. So they go in by themselves at the start, before the games
+// are looked at, with the "Preparing" screen's progress (up to 0.2.9 a question asked for it). One that fails is tried again at the next start, or in Settings
+static int inst_upd;   // the Preparing screen is for that: tools newer than the installed ones, not a first start
+static int tools_inside_newer(void) {
     const char *pk = getenv("NXB_TOOLS_PKG"); char tt[40]; tools_tag(tt, sizeof tt);
-    if (!pk || !is_file(pk) || !strcmp(tt, TOOLS_TAG)) return;
-    asked = 1;
-    if (!upd.tag[0] || ver_num(upd.tag) != ver_num(NXB_VERSION)) snprintf(upd.tag, sizeof upd.tag, "%s", TOOLS_TAG);
-    upd.st = UP_TOOLS;
-    static char q[240]; snprintf(q, sizeof q, "%s%s%s", L("Esta versão traz ferramentas de build novas (", "This version brings new build tools ("), TOOLS_TAG,
-                                 L("). Instalar agora? Os jogos que precisarem são atualizados depois.", "). Install them now? The games that need it are updated afterwards."));
-    ask(q, upd_tools);
+    return getenv("APPIMAGE") && pk && is_file(pk) && strcmp(tt, TOOLS_TAG);
+}
+static void tools_update_start(void) {
+    if (!tools_ok() || !tools_inside_newer()) return;   // (none installed yet: the first start's own way, before this)
+    fprintf(stderr, "nxb: the installed tools are another version's: installing %s\n", TOOLS_TAG);
+    inst_upd = 1; run_installer_ui(); inst_upd = 0;
+    if (tools_ok()) tools_heal();
 }
 
 static struct {
@@ -3390,6 +3428,7 @@ static void inst_pump(void) {
         if (stat(part, &stt) == 0 && stt.st_size > 0) inst.done = (uint64_t)stt.st_size;
     }
 }
+static int inst_inside(void) { const char *pk = getenv("NXB_TOOLS_PKG"); return pk && *pk && !strcmp(pk, inst.pkg); }   // the package comes from the AppImage itself
 static int inst_pct(void) {
     if (inst.extracting || inst.total == 0) return -1;
     int p = (int)(100.0 * (double)inst.done / (double)inst.total);
@@ -3400,23 +3439,24 @@ static void prep_frame(void) {
     fill(0, 0, DW, DH, U_BG);
     vgrad(0, 0, DW, DH, U_HEAD, U_BG);
     text(70, 46, F_BIG, "PEANUTS NATIVE", U_TEXT, 0);
-    text(70, 96, F_SMALL, L("Primeira vez neste aparelho", "First time on this device"), U_DIM, 0);
+    text(70, 96, F_SMALL, inst_upd ? L("Versão nova", "New version") : L("Primeira vez neste aparelho", "First time on this device"), U_DIM, 0);
 }
 static void screen_install(void) {
     prep_frame();
     int cw = 1100, cx = (DW - cw) / 2, cy = 230, chh = 560;
     rrect(cx, cy, cw, chh, 30, U_CARD);
-    text(cx + 60, cy + 50, F_TITLE, L("Preparando o Peanuts", "Getting Peanuts ready"), U_TEXT, cw - 120);
-    text(cx + 60, cy + 124, F_SMALL, L("As ferramentas que instalam os jogos vêm uma vez só. Depois disso, nada mais é baixado.", "The tools that install games come only once. After that nothing else is downloaded."), U_DIM, cw - 120);
+    int in = inst_inside();   // nothing to download: the first step is not there
+    text(cx + 60, cy + 50, F_TITLE, inst_upd ? L("Atualizando o Peanuts", "Updating Peanuts") : L("Preparando o Peanuts", "Getting Peanuts ready"), U_TEXT, cw - 120);
+    text(cx + 60, cy + 124, F_SMALL, inst_upd ? L("As ferramentas desta versão vêm dentro do app. Seus jogos e saves não mudam.", "This version's tools come inside the app. Your games and saves stay as they are.") : L("As ferramentas que instalam os jogos vêm uma vez só. Depois disso, nada mais é baixado.", "The tools that install games come only once. After that nothing else is downloaded."), U_DIM, cw - 120);
     // the steps
     const char *st[3] = {L("Baixar as ferramentas", "Download the tools"), L("Descompactar", "Unpack"), L("Pronto", "Ready")};
     int now = inst.extracting ? 1 : 0;
-    for (int i = 0; i < 3; i++) {
-        int y = cy + 190 + i * 58;
+    for (int i = in; i < 3; i++) {
+        int y = cy + 190 + (i - in) * 58;
         SDL_Color c = i < now ? U_OK : i == now ? U_ACC : U_FAINT;
         circle(cx + 76, y + 18, 15, c);
         if (i < now) check_mark(cx + 63, y + 5, 26);
-        else { char n[4]; snprintf(n, sizeof n, "%d", i + 1); text_center(cx + 76, y + 6, F_TINY, n, (SDL_Color){12, 14, 20, 255}); }
+        else { char n[4]; snprintf(n, sizeof n, "%d", i + 1 - in); text_center(cx + 76, y + 6, F_TINY, n, (SDL_Color){12, 14, 20, 255}); }
         text(cx + 110, y + 2, F_ROW, st[i], i == now ? U_TEXT : U_DIM, 600);
     }
     // the bar
@@ -3443,12 +3483,13 @@ static void screen_install_failed(void) {
     text(cx + 160, cy + 56, F_BIG, L("Não deu para preparar as ferramentas", "The tools could not be set up"), U_TEXT, cw - 220);
     const char *why = strstr(inst.msg, "permiss") ? L("Sem permissão para gravar na pasta do app.", "No permission to write into the app's folder.")
                     : strstr(inst.msg, "download") ? L("O download falhou: confira a conexão com a internet.", "The download failed: check the internet connection.")
+                    : strstr(inst.msg, "extrair") && inst_inside() ? L("O pacote não pôde ser descompactado.", "The package could not be unpacked.")
                     : strstr(inst.msg, "extrair") ? L("O pacote não pôde ser descompactado: falta espaço ou o arquivo veio incompleto.", "The package could not be unpacked: there is no room or the file is incomplete.")
                     : L("A instalação não começou.", "The install did not start.");
     text(cx + 160, cy + 116, F_ROW, why, U_TEXT, cw - 220);
     rrect(cx + 60, cy + 196, cw - 120, 150, 20, U_BG2);
-    text(cx + 90, cy + 214, F_SMALL, L("Sem internet?", "No internet?"), U_TEXT, 0);
-    wrap_text(cx + 90, cy + 254, F_SMALL, L("Copie peanuts-tools.tar.zst para a mesma pasta do AppImage (ou para o cartão SD) e tente de novo.",
+    text(cx + 90, cy + 214, F_SMALL, inst_inside() ? L("Falta espaço?", "No room?") : L("Sem internet?", "No internet?"), U_TEXT, 0);
+    wrap_text(cx + 90, cy + 254, F_SMALL, inst_inside() ? L("As ferramentas ocupam cerca de 2 GB. Libere espaço e tente de novo: seus jogos e saves não mudam.", "The tools take about 2 GB. Free some room and try again: your games and saves stay as they are.") : L("Copie peanuts-tools.tar.zst para a mesma pasta do AppImage (ou para o cartão SD) e tente de novo.",
                                               "Copy peanuts-tools.tar.zst next to the AppImage (or onto the SD card) and try again."), U_DIM, cw - 180, 2, 36);
     size_t len = strlen(inst.err);
     const char *tail = len > 150 ? inst.err + (len - 150) : inst.err;
@@ -3679,6 +3720,7 @@ int main(int argc, char **argv) {
     load_config();
     theme_apply();
     if (ui_scale != 100) fonts_open();
+    if (!getenv("NXB_DRY") && !getenv("NXB_NO_TOOLS")) tools_update_start();   // the tools inside this AppImage are newer than the installed ones (an app update)
     write_controls();   // the games' controls file matches the settings (and exists) before any game starts
     write_app_version();
     mkdir_p(builds_dir);
@@ -3695,7 +3737,6 @@ int main(int argc, char **argv) {
     if (!getenv("NXB_DRY") && !getenv("NXB_NOUPD")) upd_check(1);   // quietly: the Settings row and a note when there is a new version
     ui_start();
     if (!g_noauto && !getenv("NXB_DRY")) generic_warm_start();
-    if (!getenv("NXB_DRY")) tools_offer();   // the tools inside this AppImage are newer than the installed ones (an app update)
     fprintf(stderr, "nxb: font %s (games: %s), %d build(s), %d jogo(s) na pasta\n", ui_font_file[0] ? ui_font_file : font_file, font_file, ngames, ndet);
     if (argc >= 4 && !strcmp(argv[1], "--shot")) {
         g_noauto = 1; g_shot = 1;

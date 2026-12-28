@@ -1282,6 +1282,14 @@ static void inst_panel_uninst(int x, int w, int y) {
                                                     "Deletes the game's folder, with its save. First Peanuts asks whether to keep a copy of the save, which comes back if you install the game again."), U_DIM, w, lh(F_SMALL), 6);
     hit_pad(x, foot - kit_bh(), w, kit_bh(), HP_A); kit_button(x, foot - kit_bh(), w, KB_BAD, 0, "A", L("Desinstalar", "Uninstall"));
 }
+static const char *other_dlc_text(int n) {   // the DLC of another edition of the game (nxb.c det_other_dlc)
+    static char t[400];
+    if (n == 1) snprintf(t, sizeof t, "%s", L("1 DLC na pasta é de outra edição deste jogo (outro código) e não entra nesta. Para usar, é preciso a DLC da mesma edição do jogo.",
+                                              "1 DLC in the folder is another edition's of this game (another code) and does not go into this one. The DLC must be of the game's own edition."));
+    else snprintf(t, sizeof t, L("%d DLCs na pasta são de outra edição deste jogo (outro código) e não entram nesta. Para usar, é preciso a DLC da mesma edição do jogo.",
+                                 "%d DLC in the folder are another edition's of this game (another code) and do not go into this one. The DLC must be of the game's own edition."), n);
+    return t;
+}
 static void inst_panel_game(int x, int w, int y) {   // the game under the focus: what it is, whether it can be installed, its options, and the queue's button
     const det_t *d = inst_cur >= 0 ? &det[inst_cur] : NULL; int foot = kit_foot() - 26, bh = kit_bh(), go = inst_panel_ok(IP_GO);
     if (go) inst_buttons(x, w, foot);
@@ -1318,6 +1326,7 @@ static void inst_panel_game(int x, int w, int y) {   // the game under the focus
     }
     if (gk_placed(d->tid)) { SDL_Color kc; const gkit_t *k = gk_of(d->tid); if (k && y + fh <= lim) { const char *kt = gk_tried(k, &kc); y += kit_fact(x, y, w, "Kit", kt, kc); } }
     else if (d->bringup && det_ok(d) && y + fh <= lim) y += text_wrap(x, y + font_shift[F_SMALL], F_SMALL, L("Perfil em testes: pode não jogar até o fim.", "Bring-up profile: it may not play through."), U_WARN, w, lh(F_SMALL), y + 2 * fh <= lim ? 2 : 1);
+    if (d->nother && y + fh <= lim) { const char *ot = other_dlc_text(d->nother); int ml = (lim - y) / lh(F_SMALL), nl = wrap_count(F_SMALL, ot, w, ml < 5 ? ml : 5); y += 8; y += text_wrap(x, y + font_shift[F_SMALL], F_SMALL, ot, U_WARN, w, lh(F_SMALL), nl); }
     y += 12;
     for (int r = IP_UPD; r <= IP_FORCE; r++) {
         if (!inst_panel_ok(r)) continue;   // one that does not apply here is not drawn
@@ -2579,7 +2588,6 @@ static void tools_tag(char *t, size_t n) {
     FILE *f = fopen(p, "r"); if (!f) return;
     if (!fgets(t, (int)n, f)) t[0] = 0; fclose(f); t[strcspn(t, "\r\n ")] = 0;
 }
-static void tools_offer(void);   // nxb.c, after TOOLS_TAG
 static void upd_parse(void) {
     upd.buf[upd.len] = 0;
     upd.app_url[0] = upd.tools_url[0] = 0; upd.app_size = upd.tools_size = 0;
@@ -2602,7 +2610,6 @@ static void upd_parse(void) {
     else if (upd.tools_url[0] && strcmp(tt, upd.tag) && getenv("APPIMAGE")) upd.st = UP_TOOLS;   // a checkout keeps its own tools (git)
     else upd.st = UP_LATEST;
     if (upd.st == UP_AVAIL && upd.quiet) notes_open();   // what's new, in a window: A updates, B closes
-    if (upd.st == UP_TOOLS && upd.quiet) tools_offer();   // the app was updated but not its build tools: ask, as the start does without a connection
 }
 static void upd_tools(void);
 static void upd_restart(void);
@@ -4028,6 +4035,7 @@ static const char *update_label(const game_t *g, const char **val, SDL_Color *c,
     }
     return L("Refazer o jogo", "Make the game again");
 }
+static int other_dlc(const char *tid) { for (int i = 0; i < ndet; i++) if (!strncmp(det[i].app, tid, 13)) return det[i].nother; return 0; }   // nxb.c det_other_dlc
 static int dlc_count(const char *dir) { char p[1400], ln[64]; int n = 0; snprintf(p, sizeof p, "%s/addons.txt", dir); FILE *f = fopen(p, "r"); while (f && fgets(ln, sizeof ln, f)) if (strlen(ln) > 16) n++; if (f) fclose(f); return n; }
 static void gp_rows(const game_t *g) {   // the open subject's rows
     narow = 0; char v[600]; SDL_Color c; arow_t *r;
@@ -4070,7 +4078,8 @@ static void gp_rows(const game_t *g) {   // the open subject's rows
             row_add(RW_ACT, AC_COPY, L("Copiar para…", "Copy to…"), "", U_TEXT, L("Uma cópia da pasta inteira, com o save. Ela funciona sozinha, até em outro console.", "A copy of the whole folder, with the save. It works on its own, even on another console."));
             row_add(RW_ACT, AC_MOVE, L("Mover para…", "Move to…"), "", U_TEXT, L("Leva a pasta do jogo para outro lugar, como o cartão SD.", "Takes the game's folder somewhere else, such as the SD card."));
             int nd = dlc_count(g->dir); if (nd) snprintf(v, sizeof v, nd == 1 ? L("%d instalada", "%d installed") : L("%d instaladas", "%d installed"), nd); else snprintf(v, sizeof v, "%s", L("Nenhuma", "None"));
-            row_add(RW_INFO, AC_DLC, "DLC", v, U_DIM, L("Para instalar mais, ponha os arquivos na pasta de Updates e DLCs e abra Instalar › Atualizações: só a DLC entra, o jogo não é refeito.",
+            int no = other_dlc(g->tid); size_t vl = strlen(v); if (no) snprintf(v + vl, sizeof v - vl, L("  ·  %d de outra edição", "  ·  %d of another edition"), no);
+            row_add(RW_INFO, AC_DLC, "DLC", v, no ? U_WARN : U_DIM, no ? other_dlc_text(no) : L("Para instalar mais, ponha os arquivos na pasta de Updates e DLCs e abra Instalar › Atualizações: só a DLC entra, o jogo não é refeito.",
                                                         "To install more, put the files in the Updates and DLC folder and open Install › Updates: the DLC alone goes in, the game is not made again."));
             char sz[40]; size_text(game_bytes(g->dir), sz, sizeof sz); row_add(RW_INFO, AC_WHERE, L("Pasta do jogo", "The game's folder"), sz, U_DIM, L("Ela funciona sozinha: dá para copiar para outro console e abrir pelo run.sh.", "It works on its own: copy it to another console and start its run.sh."));
             row_add(RW_ACT, AC_REMOVE, L("Desinstalar o jogo", "Uninstall the game"), "", U_BAD, L("Apaga a pasta do jogo. Dá para guardar uma cópia do save antes. Seus arquivos .nsp e .xci ficam.", "Deletes the game's folder. You can keep a copy of the save first. Your .nsp and .xci files stay."));
