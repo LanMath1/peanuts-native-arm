@@ -13,6 +13,9 @@ command -v rsync >/dev/null || { echo "sem rsync"; exit 1; }
 V=$(sed -n 's/^#define NXB_VERSION "\(.*\)".*/\1/p' "$A_SRC/builder/nxb.c")
 grep -aq "$V" "$A_SRC/builder/nxb" || { echo "o nxb compilado nao diz a versao $V"; exit 1; }
 echo "nxb $V"
+PY="$ROOT/peanuts-port/env/bin/python"
+[ -f "$ROOT/peanuts-port/env/own-python" ] || { echo "peanuts-port/env usa o Python do sistema: rode appimage/make_python.sh $ROOT/peanuts-port/env"; exit 1; }
+"$PY" -c 'import capstone, lz4, zbic, ssl, sqlite3' || { echo "o Python do pacote nao roda"; exit 1; }
 echo "=== runtime aarch64 ==="
 get_runtime
 ls -l "$RUNTIME"
@@ -23,7 +26,7 @@ cp "$A_SRC/builder/nxb" "$A/usr/bin/nxb"
 cp "$A_SRC/host/link7.sh" "$A_SRC/host/build_host.sh" "$A_SRC/host/game_status.py" "$A_SRC/host/pn_mods.py" "$A_SRC/host/pn_dlc.py" "$A_SRC/host/pn_kits.py" "$A_SRC/host/paths.sh" "$A_SRC/host/setup_tools.sh" "$A/usr/share/peanuts/"
 mkdir -p "$A/usr/share/peanuts/port" && cp "$A_SRC/host/port/PnPort.java" "$A/usr/share/peanuts/port/"   # pn_mods.py port: the Android app's mod ports run with Java
 # the port's classes compiled here (a JDK 17+: JAVA_HOME or ~/.local/jdk), so the AppImage runs them with its own Java runtime (peanuts-port/jre, made by appimage/make_jre.sh)
-PEANUTS_ROOT="$ROOT" python3 "$A/usr/share/peanuts/pn_mods.py" precompile "$A/usr/share/peanuts/port/classes" || { echo "precompile do mod port falhou (precisa de um JDK 17+)"; exit 1; }
+PEANUTS_ROOT="$ROOT" "$PY" "$A/usr/share/peanuts/pn_mods.py" precompile "$A/usr/share/peanuts/port/classes" || { echo "precompile do mod port falhou (precisa de um JDK 17+)"; exit 1; }
 [ -x "$ROOT/peanuts-port/jre/bin/java" ] || { echo "sem peanuts-port/jre: rode appimage/make_jre.sh"; exit 1; }
 # the Lexend font inside nxb (builder/ui_font.h) goes with its licence
 mkdir -p "$A/usr/share/peanuts" && cp "$A_SRC/builder/LEXEND-OFL.txt" "$A/usr/share/peanuts/"
@@ -39,8 +42,8 @@ rsync -a --exclude='/.build' --exclude='obj*' --exclude='/.git' --exclude='__pyc
 # the games' large tables (shader_map, shader_pairs, pso_manifest) are not in the tree but in a store in the clone's .git, named by kits/tables
 # (scripts/tables.py): the package carries them in games/<title ID>/, where every tool looks first, and no manifest, so a console needs neither git nor a store
 echo "--- tabelas dos jogos"
-python3 "$ROOT/peanuts-native/scripts/tables.py" get || { echo "scripts/tables.py get falhou"; exit 1; }
-python3 "$ROOT/peanuts-native/scripts/tables.py" paths > "$STAGE/tables.tsv" || { echo "faltam tabelas dos jogos"; exit 1; }
+"$PY" "$ROOT/peanuts-native/scripts/tables.py" get || { echo "scripts/tables.py get falhou"; exit 1; }
+"$PY" "$ROOT/peanuts-native/scripts/tables.py" paths > "$STAGE/tables.tsv" || { echo "faltam tabelas dos jogos"; exit 1; }
 while IFS="$(printf '\t')" read -r TID NAME FILE; do
   [ -n "$FILE" ] || continue
   cp --reflink=auto "$FILE" "$A/usr/share/peanuts/peanuts-native/games/$TID/$NAME" || exit 1
@@ -48,8 +51,8 @@ done < "$STAGE/tables.tsv"
 rm -rf "$A/usr/share/peanuts/peanuts-native/kits/tables"
 echo "$(wc -l < "$STAGE/tables.tsv") tabelas"
 # the Python modules in C (.build/pymod: _nxyaz0, Yaz0 many times faster than its Python loop; _nxaes, Unreal paks), built here (zig, any glibc
-# 2.17+, Python 3.14's ABI): a console without Python's headers (python3-devel, the Odin 3's armadaOS) builds none and decompresses in Python
-python3 - "$ROOT/peanuts-native/scripts" <<'PY' || { echo "os modulos do Python nao compilaram"; exit 1; }
+# 2.17+, for the package's own Python, whose headers are in env/include)
+"$PY" - "$ROOT/peanuts-native/scripts" <<'PY' || { echo "os modulos do Python nao compilaram"; exit 1; }
 import os, sys
 sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
 cc = os.path.join(sys.argv[1], '../../peanuts-port/bin/cc')   # the toolchain's zig: an old glibc is enough
@@ -63,7 +66,7 @@ if [ -d "$ROOT/peanuts-native/.build/pymod" ]; then mkdir -p "$A/usr/share/peanu
 # the importer (.build/nximport/nximport_cli), built here when it is missing or older than its sources: it reads the covers and what a DLC file holds, and imports a DLC,
 # before any game is installed on that console. Without it the first game's installation built it, and until then a DLC could not go in. Only the program: a console that
 # builds it again starts from its own configuration
-python3 - "$ROOT/peanuts-native/scripts" <<'PY' || { echo "o importador nao compilou"; exit 1; }
+"$PY" - "$ROOT/peanuts-native/scripts" <<'PY' || { echo "o importador nao compilou"; exit 1; }
 import os, sys, types
 R = sys.argv[1]; port = os.path.join(R, '../../peanuts-port')
 os.environ['PATH'] = os.pathsep.join([os.path.join(port, d) for d in ('bin', 'cmake/bin')] + [os.environ['PATH']])

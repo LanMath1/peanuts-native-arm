@@ -59,6 +59,8 @@ chmod +x "$W/bin/cc" "$W/bin/gcc" "$W/bin/clang" "$W/bin/g++" "$W/bin/c++" "$W/b
 printf '%s\n' "$Z" > "$W/zig.path"
 
 log "2/6 python 3.14 env (capstone, lz4, zbic)"
+if [ -f "$W/env/own-python" ]; then :   # the package's own Python (appimage/make_python.sh), its modules in it
+else
 if [ ! -x "$W/env/bin/python" ]; then
     PY=$(command -v python3.14 || command -v python3) || fail "no python3"
     "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)' || fail "Python 3.14 or later is needed ($PY is $("$PY" --version))"
@@ -67,6 +69,7 @@ fi
 "$W/env/bin/python" -m pip install --quiet --upgrade pip 2>&1 | tail -1
 "$W/env/bin/python" -m pip install --quiet capstone lz4 2>&1 | tail -2
 "$W/env/bin/python" -m pip install --quiet zbic==1.0.1.post1 2>&1 | tail -3
+fi
 "$W/env/bin/python" -c "import capstone, lz4, zbic; print('capstone', capstone.__version__, '| lz4', lz4.__version__, '| zbic ok')" || fail "python modules"
 
 log "3/6 ninja and cmake"

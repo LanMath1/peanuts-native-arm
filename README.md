@@ -33,6 +33,8 @@ essentials, *More* adds mods, saves, versions and other facts.
 | **Settings** | *Library* (folders, space, view, order, every game to Steam, automatic save copies), *Games*, *Controls* (Xbox or Nintendo, button by button with a drawn controller, button icons, rumble, gyro and its sensitivity), *Installation* (keys, kits for new games, build tools, last log) and *App* (colours, text, detail, language, updates). |
 | **Settings → Games** | How a game starts when it is installed: resolution, upscaling, quality, borders, frame rate cap, FPS counter, volume, languages and the menu's size. **X** applies one option, or all of them, to the games you mark; one you had set yourself says *your setting* and starts unmarked. |
 
+The tools bring their own Python, so an update of the console's system does not break them.
+
 The builder and the in-game menu use the Lexend font (SIL Open Font License, `builder/LEXEND-OFL.txt`); games keep their own.
 
 **New versions of the app.** The app looks for one when it starts and shows what changed; the download's progress stays at the top right. A game started from its own Steam shortcut looks too, and says so for a few seconds at the bottom of the screen.
@@ -52,7 +54,7 @@ A game's host is rebuilt on its own only when it can no longer run; otherwise th
 ## For developers
 
 `builder/` is the app (`build.sh`), `host/` builds one `nxhost` per game (`build_host.sh`, plus the Linux host patch),
-`appimage/` makes the release files (`make_appimage.sh`, `make_tools.sh`, `make_complete.sh`).
+`appimage/` makes the release files (`make_python.sh` and `make_jre.sh` once, then `make_appimage.sh`, `make_tools.sh`, `make_complete.sh`).
 To release: raise `NXB_VERSION` in `builder/nxb.c` and attach `peanuts-native-complete.AppImage` and
 `peanuts-tools.tar.zst` to a new release here.
 The patch (`host/peanuts-native-linux.patch`) applies on igawa6/peanuts-native `bea51f35` (0.2.3.1, 2026-12-25).
@@ -97,6 +99,8 @@ mostra o principal, *Mais* mostra também mods, saves, versões e outros dados.
 | **Configurações** | *Biblioteca* (pastas, espaço, vista, ordem, todos os jogos na Steam, cópia automática do save), *Jogos*, *Controles* (Xbox ou Nintendo, botão por botão com o controle desenhado, ícones dos botões, vibração, giroscópio e a sensibilidade dele), *Instalação* (chaves, kits de jogos novos, ferramentas de build, último log) e *Aplicativo* (cores, texto, detalhes, idioma, atualizações). |
 | **Configurações → Jogos** | Como um jogo começa quando é instalado: resolução, ampliação, qualidade, bordas, limite de FPS, FPS na tela, volume, idiomas e tamanho do menu. **X** aplica uma opção, ou todas, nos jogos que você marcar; o que você mudou à mão aparece como *seu ajuste* e começa desmarcado. |
 
+As ferramentas trazem o próprio Python, então uma atualização do sistema do console não as quebra.
+
 O builder e o menu dentro do jogo usam a fonte Lexend (SIL Open Font License, `builder/LEXEND-OFL.txt`); os jogos mantêm a deles.
 
 **Versões novas do app.** O app procura ao abrir e mostra o que mudou; o progresso do download fica no canto superior direito. Um jogo aberto pelo próprio atalho da Steam também procura, e avisa por alguns segundos na parte de baixo da tela.
@@ -116,7 +120,7 @@ O host de um jogo só é recompilado sozinho quando não roda mais; fora isso, a
 ## Para desenvolvedores
 
 `builder/` é o app (`build.sh`), `host/` compila um `nxhost` por jogo (`build_host.sh`, mais o patch do host Linux),
-`appimage/` gera os arquivos da release (`make_appimage.sh`, `make_tools.sh`, `make_complete.sh`).
+`appimage/` gera os arquivos da release (`make_python.sh` e `make_jre.sh` uma vez, depois `make_appimage.sh`, `make_tools.sh`, `make_complete.sh`).
 Para lançar: aumente `NXB_VERSION` em `builder/nxb.c` e anexe `peanuts-native-complete.AppImage` e
 `peanuts-tools.tar.zst` a uma release nova aqui.
 O patch (`host/peanuts-native-linux.patch`) se aplica sobre o igawa6/peanuts-native `bea51f35` (0.2.3.1, 25/12/2026).

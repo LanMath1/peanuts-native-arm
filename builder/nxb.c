@@ -292,6 +292,7 @@ static void paths_init(void) {
     snprintf(g_app, sizeof g_app, "%s", (root && *root) ? g_root : g_exe_dir);
 
     // python: the toolchain's env, else PEANUTS_PYTHON, else the system's python3
+    g_pysite[0] = 0;
     snprintf(g_python, sizeof g_python, "%s/env/bin/python", g_port);
     if (!is_exec(g_python)) {
         const char *pp = getenv("PEANUTS_PYTHON");
@@ -2283,14 +2284,16 @@ static void status_pump(void) {
 // one dump's files (base + updates/DLC) are already in base_file/upd_sel when this is called
 // The build's python has the modules the rewrite needs (capstone, lz4), checked once a run in the build's own environment: without them an installation
 // imported the whole game first (minutes, gigabytes) and then stopped at "capstone is missing in /usr/bin/python3.14"
+static int py_ok = -1;   // asked once; again after the tools went in
 static int py_modules_ok(void) {
-    static int ok = -1;
+#define ok py_ok
     if (ok >= 0) return ok;
     pid_t p = fork();
     if (p == 0) { build_env(); int nul = open("/dev/null", O_WRONLY); if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); } execl(g_python, g_python, "-c", "import capstone, lz4", (char *)NULL); _exit(127); }
     int st = 0; ok = p > 0 && waitpid(p, &st, 0) == p && WIFEXITED(st) && WEXITSTATUS(st) == 0;
     if (!ok) fprintf(stderr, "nxb: %s cannot import capstone / lz4 (tools env %s): the build tools are incomplete\n", g_python, g_pysite[0] ? g_pysite : "missing");
     return ok;
+#undef ok
 }
 // pn_dlc.py beside build_host.sh (the AppImage's usr/share/peanuts, or host/): an installed game's DLC on its own. shaders: only what the add-ons it has draw with
 static int dlc_build_start(int shaders) {
@@ -2616,12 +2619,12 @@ static void queue_resume(void) {
 }
 // Games that are already built but still have no host of their own get it on their own: the profile is what the
 // host is compiled from, so this is the per-game integration, done as soon as the list is detected.
+static char tried[MAXG][14]; static int ntried;   // a host that failed is not retried on its own in the same session (unless the tools were installed again: main)
 static void auto_host_queue(void) {
     if (autohost_done || bld.active || qactive || !ndet || job_on(NULL)) return;
     for (int i = 0; i < ndet; i++) if (det[i].sel && !(det[i].done && det[i].need_host)) return;   // games the player is marking now: they stay as they are (tried again at the next scan)
     autohost_done = 1;
     int n = 0;
-    static char tried[MAXG][14]; static int ntried;   // a host that failed is not retried on its own in the same session
     for (int i = 0; i < ndet; i++) {
         int todo = det[i].done && det[i].need_host;
         for (int k = 0; todo && k < ntried; k++) if (!strcmp(tried[k], det[i].app)) todo = 0;
@@ -3247,10 +3250,11 @@ static int inst_extract(void) {
         close(pfd[0]); close(pfd[1]);
         // the repo of the tools before goes first (its built importer and modules, .build, kept): extracted over it, the files a newer version no
         // longer has stayed (an Odin 3 from 0.1.x kept hle_mk8_*.c, which then failed to compile and made the generic host look out of date).
+        // peanuts-port/env goes too: up to 0.2.8 it was a venv, whose pyvenv.cfg, left there, sends the package's own Python to the system's modules.
         // Tools up to 0.2.7 kept it in peanuts/.build: that one goes with them (its CMake cache names sources at the old places), and is built again
         execlp("sh", "sh", "-c",
                "if [ -d \"$2/peanuts-native\" ]; then rm -rf \"$2/.build-keep\"; mv \"$2/peanuts-native/.build\" \"$2/.build-keep\" 2>/dev/null; "
-               "rm -rf \"$2/peanuts-native\"; mkdir -p \"$2/peanuts-native\"; mv \"$2/.build-keep\" \"$2/peanuts-native/.build\" 2>/dev/null; fi; "
+               "rm -rf \"$2/peanuts-native\" \"$2/peanuts-port/env\"; mkdir -p \"$2/peanuts-native\"; mv \"$2/.build-keep\" \"$2/peanuts-native/.build\" 2>/dev/null; fi; "
                "tar --zstd -xf \"$1\" -C \"$2\" || zstd -dc \"$1\" | tar -xf - -C \"$2\"",
                "sh", inst.pkg, g_app, (char *)NULL);
         _exit(127);
@@ -3349,7 +3353,7 @@ static void inst_pump(void) {
             inst.active = 0;
             if (ok) {
                 if (inst.downloaded) unlink(inst.pkg);   // the 441 MB package is not needed after extracting
-                snprintf(inst.msg, sizeof inst.msg, "ferramentas instaladas");
+                snprintf(inst.msg, sizeof inst.msg, "ferramentas instaladas"); py_ok = -1; ntried = 0; autohost_done = 0;   // what the old tools could not do is asked again
                 const char *cu = getenv("PEANUTS_TOOLS_URL");
                 if (!cu || !*cu || strstr(cu, "/" TOOLS_TAG "/")) {   // the default package: say which release it is (a custom URL: the caller knows)
                     char tp[1300]; snprintf(tp, sizeof tp, "%s/tools.tag", g_app);
