@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.2.9"
+#define NXB_VERSION "0.2.10"
 #define UPD_API "https://api.github.com/repos/LanMath1/peanuts-native-arm/releases/latest"   // the app's releases: ui.c (upd_check), and run.sh
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
@@ -3203,7 +3203,7 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/" TOOLS_TAG "/peanuts-tools.tar.zst"   // the tools of this version: older ones do not fit it
 #endif
-#define TOOLS_TAG "v0.2.9"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.2.10"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
 // (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. So they go in by themselves at the start, before the games
 // are looked at, with the "Preparing" screen's progress (up to 0.2.9 a question asked for it). One that fails is tried again at the next start, or in Settings
@@ -3447,7 +3447,7 @@ static void screen_install(void) {
     rrect(cx, cy, cw, chh, 30, U_CARD);
     int in = inst_inside();   // nothing to download: the first step is not there
     text(cx + 60, cy + 50, F_TITLE, inst_upd ? L("Atualizando o Peanuts", "Updating Peanuts") : L("Preparando o Peanuts", "Getting Peanuts ready"), U_TEXT, cw - 120);
-    text(cx + 60, cy + 124, F_SMALL, inst_upd ? L("As ferramentas desta versão vêm dentro do app. Seus jogos e saves não mudam.", "This version's tools come inside the app. Your games and saves stay as they are.") : L("As ferramentas que instalam os jogos vêm uma vez só. Depois disso, nada mais é baixado.", "The tools that install games come only once. After that nothing else is downloaded."), U_DIM, cw - 120);
+    text(cx + 60, cy + 124, F_SMALL, inst_upd ? L("Nada é baixado. Seus jogos e saves não mudam.", "Nothing is downloaded. Your games and saves stay as they are.") : L("As ferramentas que instalam os jogos vêm uma vez só.", "The tools that install games come only once."), U_DIM, cw - 120);
     // the steps
     const char *st[3] = {L("Baixar as ferramentas", "Download the tools"), L("Descompactar", "Unpack"), L("Pronto", "Ready")};
     int now = inst.extracting ? 1 : 0;
@@ -3467,7 +3467,7 @@ static void screen_install(void) {
     else if (inst.active) { int seg = bw / 4, pos = (int)((sdl.GetTicks() / 6) % (uint32_t)(bw - seg)); rrect(bx + pos, by, seg, bh, 9, U_ACC); }
     char sline[200];
     if (p >= 0) snprintf(sline, sizeof sline, "%d%%   ·   %llu / %llu MB", p, (unsigned long long)(inst.done >> 20), (unsigned long long)(inst.total >> 20));
-    else snprintf(sline, sizeof sline, "%s", inst.extracting ? L("Descompactando: leva alguns minutos", "Unpacking: it takes a few minutes") : L("Começando…", "Starting…"));
+    else snprintf(sline, sizeof sline, "%s", inst.extracting ? L("Descompactando: pode levar alguns minutos", "Unpacking: it can take a few minutes") : L("Começando…", "Starting…"));
     text(bx, by + 36, F_SMALL, sline, U_TEXT, bw);
     char foot[600]; snprintf(foot, sizeof foot, "%s %s", L("Guardadas em", "Kept in"), g_app);
     text(bx, by + 80, F_TINY, foot, U_FAINT, bw);
@@ -3714,7 +3714,9 @@ int main(int argc, char **argv) {
     if (tools_ok()) tools_heal();
     if (proot && *proot && !tools_ok() && !getenv("NXB_NO_TOOLS")) {
         fprintf(stderr, "nxb: ferramentas ausentes, instalando\n");
-        run_installer_ui();
+        theme_apply();   // the settings are read after this: without the colours the whole Preparing screen was black (up to 0.2.9)
+        const char *lg = getenv("LANG"); int lang = ui_lang; ui_lang = lg && *lg && strncmp(lg, "pt", 2) != 0;   // and the language is asked after it: the console's, for this screen
+        run_installer_ui(); ui_lang = lang;
         if (tools_ok()) tools_heal();
     }
     load_config();

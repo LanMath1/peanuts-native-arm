@@ -1,6 +1,6 @@
 # Estado do desenvolvimento
 
-Versão 0.2.9, sobre o igawa6/peanuts-native 0.2.3.1 (`bea51f35`, 25/12/2026). Vindo da 0.2.8, os jogos instalados só
+Versão 0.2.10 (em teste), sobre o igawa6/peanuts-native 0.2.3.1 (`bea51f35`, 25/12/2026). Vindo da 0.2.9, os jogos instalados só
 trocam o host (o app faz sozinho); nenhum precisa ser refeito. Testados no Odin 2, dentro da partida: Tears of the Kingdom, Breath of the Wild, Mario Kart 8 Deluxe,
 Luigi's Mansion 3, Kirby and the Forgotten Land (também a primeira abertura) e Super Mario Odyssey; Bayonetta 3 até as cenas do começo.
 
@@ -25,9 +25,11 @@ Luigi's Mansion 3, Kirby and the Forgotten Land (também a primeira abertura) e 
   No Odin 3 (ArmadaOS com Python 3.15), numa instalação do zero: Salt and Sanctuary e Minecraft Dungeons a 60 fps. Vindo da 0.2.8: Mario Kart 8 Deluxe e Luigi's
   Mansion 3 a 60 fps.
 - 0.2.9: uma instalação que falha diz qual arquivo está danificado ou incompleto, e cada jogo da fila mostra o seu próprio motivo; o tempo previsto conta os shaders do perfil (Hot Wheels: 6 min previstos, 7 min 21 s).
-- Depois da 0.2.9 (branch `toque-e-ferramentas`), conferido no Odin 2 com toques simulados: toque dentro dos jogos (Bayonetta 2, da abertura ao menu), no menu do
+- 0.2.10, conferido no Odin 2 com toques simulados: toque dentro dos jogos (Bayonetta 2, da abertura ao menu), no menu do
   jogo, na tela de preparar shaders e na caixa de texto. O jogo só lê toque em 720p (modo portátil), como no Switch. Falta conferir com o dedo, no Modo Jogo.
-- Depois da 0.2.9: as ferramentas da versão nova entram sozinhas na abertura, sem pergunta; e o app avisa quando a DLC da pasta é de outra edição do jogo.
+- 0.2.10: as ferramentas da versão nova entram sozinhas na abertura, sem pergunta; e o app avisa quando a DLC da pasta é de outra edição do jogo.
+- 0.2.10 no Odin 3, com toques simulados: vindo da 0.2.9, as ferramentas e os hosts de cinco jogos entraram sozinhos, e Luigi's Mansion 3 e Mario Kart 8 Deluxe
+  abriram a 58 a 60 fps; do zero, o Mario Kart 8 Deluxe foi instalado em 2 min 15 s e abriu. A tela da primeira abertura, que saía preta, aparece.
 
 ## Pendências conhecidas
 
