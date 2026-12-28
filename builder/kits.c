@@ -86,8 +86,9 @@ static void gk_pump(void) {
         if (r > 0) { gk_len += (size_t)r; if (gk_len > sizeof gk_buf - 600) { memmove(gk_buf, gk_buf + gk_len - 300, 300); gk_len = 300; } continue; }
         if (r < 0 && (errno == EAGAIN || errno == EINTR)) {   // kits placed since the last look: their games show now, without waiting for the others
             static uint64_t at; uint64_t now = sdl.GetTicks(); int n = 0; gk_buf[gk_len] = 0;
-            for (const char *q = gk_buf; (q = strstr(q, "kits: placed ")); q++) n++;
-            if (n && now >= at) { at = now + 1000; char *e = strrchr(gk_buf, '\n'); if (e) { gk_len = strlen(e + 1); memmove(gk_buf, e + 1, gk_len + 1); } gk_load(); detect_games(); }
+            for (const char *q = gk_buf; (q = strstr(q, "kits: placed ")); q++) if (strchr(q, '\n')) n++;
+            // the lines counted are only marked: cutting them away took the last line ("kits: done 1") with them when it had come in the same read, and the run looked unanswered
+            if (n && now >= at) { at = now + 1000; for (char *q = gk_buf; (q = strstr(q, "kits: placed ")); q++) if (strchr(q, '\n')) q[6] = 'P'; gk_load(); detect_games(); }
             return;
         }
         break;

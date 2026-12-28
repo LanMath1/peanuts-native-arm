@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NXB_VERSION "0.2.8"
+#define NXB_VERSION "0.2.9"
 #define UPD_API "https://api.github.com/repos/LanMath1/peanuts-native-arm/releases/latest"   // the app's releases: ui.c (upd_check), and run.sh
 
 // ------------------------------------------------------------------ SDL2 (dlopen, minimal)
@@ -911,6 +911,11 @@ static int tid_probe(const char *path, char out[17]) {
     if (!h || !h->n) return 0;
     snprintf(out, 17, "%s", htitle[h->first].tid); return 1;
 }
+static int upd_ver_probe(const char *path) {   // an update's version as the file has it, for a name that does not say it ("[589824]", "[Update v1.0.9]"); -1 unknown
+    hold_files(&path, 1); const held_t *h = held_of(path);
+    for (int k = 0; h && k < h->n; k++) if (htitle[h->first + k].kind == 'u') return (int)htitle[h->first + k].ver;
+    return -1;
+}
 // a dump's title id: from its name, else from the file (tid_probe)
 static int file_tid(const char *path, char out[17]) { return tid_of(path, out) || tid_probe(path, out); }
 // the installed game's add-ons (its folder's addons.txt, "<title ID> v<version>": those its .nup was made with and those pn_dlc.py added in dlc/; none before 0.2.7, when no
@@ -1115,7 +1120,7 @@ static void detect_games(void) {
             char t[17]; if (!file_tid(d->add[k], t)) continue;
             const char *bn = strrchr(d->add[k], '/'); bn = bn ? bn + 1 : d->add[k];
             char ow[14];
-            if (tid_kind(t, ow) != 'D') { int v = ver_of(bn); if (v > d->upd_ver) d->upd_ver = v; if (v < 0 && d->upd_ver < 0) d->upd_ver = 0; }
+            if (tid_kind(t, ow) != 'D') { int v = ver_of(bn); if (v < 0) v = upd_ver_probe(d->add[k]); if (v > d->upd_ver) d->upd_ver = v; if (v < 0 && d->upd_ver < 0) d->upd_ver = 0; }
             else d->ndlc++;
         }
         if (gdone >= 0) det_dlc_mark(d, &games[gdone]);
@@ -1510,7 +1515,9 @@ static struct {
     int seg;             // the step now (SEG_*), -1 before the first
     uint64_t seg_start;  // SDL ticks of its start
     double seg_frac;     // how far into it, 0..1 (-1: the step tells no counts)
+    int est;             // the whole build's estimate (ui.c job_estimate), 0 not asked yet, -1 none
 } prog;
+static int job_estimate(void);   // ui.c: seconds, -1 without one
 static int qtotal;       // games started together in the queue (0 = a single build)
 static char pline[4096]; static size_t plen;   // the line being assembled from the child's output
 
@@ -1598,7 +1605,10 @@ static void prog_tick(uint64_t now) {
     if (el < 4 || prog.pct < 3) return;
     double rest;
     double seg_el = prog.seg >= 0 ? (double)((uint32_t)now - (uint32_t)prog.seg_start) / 1000.0 : 0;
-    if (prog.seg >= 0 && prog.seg_frac > 0.03 && seg_el >= 5) {
+    if (!prog.est) prog.est = job_estimate();
+    // until the shaders are being counted, the estimate made from their number: the import's pace says nothing of them (15 s of 8 minutes for Bravely Default II)
+    if (prog.est > 0 && prog.est > (int)el && (prog.seg < SEG_SHADERS || (prog.seg == SEG_SHADERS && prog.seg_frac <= 0.03))) rest = prog.est - (double)el;
+    else if (prog.seg >= 0 && prog.seg_frac > 0.03 && seg_el >= 5) {
         // the rest of this step at its own pace, then the steps after it at the pace of the build so far
         double here = seg_el * (1.0 - prog.seg_frac) / prog.seg_frac;
         double after = (double)(100 - SEG_LO[prog.seg + 1]) * (double)el / (double)prog.pct;
@@ -3151,7 +3161,7 @@ static void shot_setup(const char *name) {
 #ifndef TOOLS_URL_DEFAULT
 #define TOOLS_URL_DEFAULT "https://github.com/LanMath1/peanuts-native-arm/releases/download/" TOOLS_TAG "/peanuts-tools.tar.zst"   // the tools of this version: older ones do not fit it
 #endif
-#define TOOLS_TAG "v0.2.8"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
+#define TOOLS_TAG "v0.2.9"   // the release those tools come from (and the ones inside the complete AppImage): <root>/tools.tag, read by the update check
 // The complete AppImage carries the build tools of its release (NXB_TOOLS_PKG). After the app updated itself the installed tools are still the old ones
 // (<root>/tools.tag), and the games were checked against those: no host or game showed as out of date. At the start, and once the release check says so,
 // the player is asked to install them (once a run); the games are checked again afterwards (status_start)

@@ -954,15 +954,49 @@ void hist_record(int ok, int canceled, uint64_t start_ms) {
     fprintf(f, "%ld\t%s\t%s\t%d\t%ld\t%d\t%lld\t%s\n", (long)time(NULL), qapp, name[0] ? name : qapp, canceled ? 2 : ok ? 1 : 0, secs, g_dlc_job ? 2 : bld.host_only, d ? det_bytes(d) : 0, why);
     fclose(f);
 }
-// seconds a build of this game should take here, from the builds that went well (its own first, else by size); -1 without any
+// How many shaders a game's profile has: the rows of its shader_map.tsv (the kits' and the app's own tables; 0 without one). Read once, again when the file changes;
+// the file is looked at every 3 seconds at most (the lists ask on every frame)
+static int map_rows(const char *app) {
+    static struct { char app[14]; int n; long long size; uint32_t at; } c[96]; static int nc;
+    uint32_t now = sdl.GetTicks ? (uint32_t)sdl.GetTicks() : 0; int i = 0;
+    while (i < nc && strcmp(c[i].app, app)) i++;
+    if (i < nc && now - c[i].at < 3000) return c[i].n;
+    char p[1400]; snprintf(p, sizeof p, "%s/games/%s000/shader_map.tsv", g_repo, app);
+    struct stat st; long long size = stat(p, &st) ? 0 : (long long)st.st_size;
+    if (i == nc) { if (nc == 96) i = 95; else nc++; snprintf(c[i].app, sizeof c[i].app, "%s", app); c[i].size = -1; }
+    c[i].at = now;
+    if (c[i].size == size) return c[i].n;
+    c[i].size = size; c[i].n = 0;
+    FILE *f = size ? fopen(p, "r") : NULL;
+    if (f) { static char b[65536]; size_t k; while ((k = fread(b, 1, sizeof b, f)) > 0) for (char *q = b; (q = memchr(q, '\n', k - (size_t)(q - b))); q++) c[i].n++; fclose(f); }
+    return c[i].n;
+}
+// a first build by its size and its shaders, on the Odin 2: 6 s, 4 s a GB, 11 s a thousand shaders (GRIS 39 s, Minecraft Dungeons 165, Spyro 570, Bravely Default II 486,
+// Princess Peach 880: 5 GB with 56,594 shaders, which its size alone called 2 minutes)
+static double est_shaders(long long bytes, int rows) { return 6 + 4 * (double)bytes / 1e9 + 11 * rows / 1000.0; }
+// seconds a build of this game should take here, from the builds that went well: its own first, else by its size and shaders, corrected by how the builds so far went on this
+// console, else by its size alone; -1 without any
 static int build_estimate(const det_t *d, int host_only) {
     bh_load();
     for (int i = nbh - 1; i >= 0; i--) if (bh[i].result == 1 && bh[i].host_only == host_only && !strcmp(bh[i].app, d->app)) return bh[i].secs;
-    double sum_s = 0, sum_b = 0; int n = 0;
-    for (int i = 0; i < nbh; i++) if (bh[i].result == 1 && bh[i].host_only == host_only && (host_only || bh[i].bytes > 0)) { sum_s += bh[i].secs; sum_b += (double)bh[i].bytes; n++; }
+    double sum_s = 0, sum_b = 0, map_s = 0, map_e = 0; int n = 0, rows = host_only ? 0 : map_rows(d->app);
+    for (int i = 0; i < nbh; i++) if (bh[i].result == 1 && bh[i].host_only == host_only && (host_only || bh[i].bytes > 0)) {
+        int r = host_only ? 0 : map_rows(bh[i].app);
+        if (r) { map_s += bh[i].secs; map_e += est_shaders(bh[i].bytes, r); if (!rows) continue; }   // a game without a map is not measured by the kits' long ones
+        sum_s += bh[i].secs; sum_b += (double)bh[i].bytes; n++;
+    }
+    if (rows) {
+        double k = map_e > 60 ? map_s / map_e : 1; if (k < 0.4) k = 0.4; if (k > 3) k = 3;
+        return (int)(k * est_shaders(det_bytes(d), rows));
+    }
     if (!n) return -1;
     if (host_only) return (int)(sum_s / n);
     return sum_b > 0 ? (int)(sum_s / sum_b * (double)det_bytes(d)) : -1;
+}
+static int job_estimate(void) {   // nxb.c prog_tick: the whole game being installed now
+    if (bld.host_only || g_dlc_job) return -1;
+    for (int i = 0; i < ndet; i++) if (!strcmp(det[i].app, qapp)) return build_estimate(&det[i], 0);
+    return -1;
 }
 
 static const char *seg_label(int seg) {
