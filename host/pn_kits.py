@@ -30,6 +30,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,6 +40,8 @@ ROOT_KEYS = {'4a264e92aec74b19': 'm1SfvQaoOdRbCh+xG7WIG0TtqNrXZ9RhaQgYAOpOvlk='}
 # What these tools can do that a kit may ask for ([abi] needs, engine_baseline): FEATURES, EPOCH_FLOOR and EPOCH_CURRENT of crates/android-pack-jni/src/lib.rs.
 # They move with the base (peanuts-native): "pn_kits.py check-abi" compares them
 FEATURES = {'kit.options', 'kit.recommend'}
+# ... and what this port's host does before the base has it (host/peanuts-native-linux.patch): goes when the base brings it. md_eos_pts of engine/host/hle_movie.c
+OWN_FEATURES = {'movies.eos-last-time'}
 EPOCH_FLOOR, EPOCH_CURRENT = 0, 3
 # PnkStore.SHADER_TABLES and SEEDS: what a kit may place of its shader set and its seeds
 SHADER_TABLES = {'shader_map.tsv', 'shader_map.tsv.conflicts.tsv', 'shader_facts.tsv', 'shader_facts_manual.tsv', 'shader_pairs.tsv',
@@ -245,7 +248,7 @@ def tested(kit, group):
 
 def blocked(v):
     """Why these tools cannot use this version of a kit, '' when they can"""
-    lacks = [n for n in v.get('needs') or [] if n not in FEATURES]
+    lacks = [n for n in v.get('needs') or [] if n not in FEATURES | OWN_FEATURES]
     if lacks: return 'needs ' + ','.join(lacks)
     b = v.get('engine_baseline', 0)
     if not isinstance(b, int) or b > EPOCH_CURRENT: return f'engine baseline {b}'
@@ -399,27 +402,31 @@ def meta_of(tid):
 def installed(): return sorted(p.name for p in (KITS / 'in').iterdir() if TID.fullmatch(p.name) and meta_of(p.name)) if (KITS / 'in').is_dir() else []
 
 
+def download(tid, k, v, revoked):
+    """One kit from its address, checked, into <root>/kits/in/<titleID>/"""
+    if not good_entry(v): raise KitError('bad', f'{tid}: the list says nothing of its file')
+    print(f'kits: downloading {k.get("name", tid)} {v["kit_version"]} ({int(v.get("size") or 0) >> 10} KB)', flush=True)
+    data = fetch(v['download_url'], MAX_KIT)
+    if hashlib.sha256(data).hexdigest() != v['sha256']: raise KitError('bad', f'{tid}: the file is not the one the list names')
+    dele = (KITS / 'delegations.toml').read_bytes() if (KITS / 'delegations.toml').is_file() else None
+    files, toml = read_kit(data, tid, revoked, feed_keys(dele, revoked))
+    dest, tmp, old = KITS / 'in' / tid, KITS / 'in' / f'.{tid}.new', KITS / 'in' / f'.{tid}.old'
+    for p in (tmp, old): shutil.rmtree(p, ignore_errors=True)
+    for n, b in files.items():
+        f = tmp / n; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b)
+    (tmp / '.installed.json').write_text(json.dumps({'title_id': tid, 'name': toml.get('name', ''), 'version': toml.get('version', ''), 'sha256': v['sha256']}))
+    return tmp, dest, old
+
+
 def get(tid):
     d, revoked = the_feed()
     k = next((x for x in d['kits'] if str(x.get('title_id', '')).upper() == tid), None)
     if k is None or not good_entry(k): raise KitError('none', f'{tid}: no kit of this game')
     v, why = pick(k)
     if v is None: raise KitError('wait', f'{tid}: its kit waits for a newer app ({why})')
-    if not good_entry(v): raise KitError('bad', f'{tid}: the list says nothing of its file')
     m = meta_of(tid)
     if m and m.get('sha256') == v['sha256']: print(f'kits: {k.get("name", tid)} {v["kit_version"]} is here')
-    else:
-        print(f'kits: downloading {k.get("name", tid)} {v["kit_version"]} ({int(v.get("size") or 0) >> 10} KB)', flush=True)
-        data = fetch(v['download_url'], MAX_KIT)
-        if hashlib.sha256(data).hexdigest() != v['sha256']: raise KitError('bad', f'{tid}: the file is not the one the list names')
-        dele = (KITS / 'delegations.toml').read_bytes() if (KITS / 'delegations.toml').is_file() else None
-        files, toml = read_kit(data, tid, revoked, feed_keys(dele, revoked))
-        dest, tmp, old = KITS / 'in' / tid, KITS / 'in' / f'.{tid}.new', KITS / 'in' / f'.{tid}.old'
-        for p in (tmp, old): shutil.rmtree(p, ignore_errors=True)
-        for n, b in files.items():
-            f = tmp / n; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b)
-        (tmp / '.installed.json').write_text(json.dumps({'title_id': tid, 'name': toml.get('name', ''), 'version': toml.get('version', ''), 'sha256': v['sha256']}))
-        swap(tmp, dest, old)
+    else: swap(*download(tid, k, v, revoked))
     place(tid)
 
 
@@ -460,16 +467,24 @@ def sync(tids, offline):
     except KitError as e:
         print(f'kits: [RED] {e.code}: {e}', file=sys.stderr); word = 'offline' if e.code == 'net' else 'refused'
     if word == 'done':
-        d, _ = the_feed(); byt = {str(k.get('title_id', '')).upper(): k for k in d['kits'] if good_entry(k)}
+        d, revoked = the_feed(); byt = {str(k.get('title_id', '')).upper(): k for k in d['kits'] if good_entry(k)}; todo = []
         for t in dict.fromkeys(list(tids) + installed()):
             k = byt.get(t); v = pick(k)[0] if k else None; m = meta_of(t)
             if not v or m and (m.get('sha256') == v['sha256'] or not newer(str(v['kit_version']), str(m.get('version', '')))): continue
-            own = own_version(t)
-            if own and (not newer(str(v['kit_version']), own) or not m and not {str(b.get('version', '')) for b in v.get('builds') or []} - own_builds(t)): continue   # nothing the tools lack
-            try: get(t); changed.append(t)
-            except (KitError, OSError) as e:
-                print(f'kits: [RED] {t}: {e}', file=sys.stderr)
-                if isinstance(e, KitError) and e.code == 'net': word = 'offline'; break
+            own, mine = own_version(t), own_builds(t)
+            if own and not newer(str(v['kit_version']), own): continue
+            if mine and not m and not {str(b.get('version', '')) for b in v.get('builds') or []} - mine: continue   # nothing the tools lack
+            todo.append((t, k, v))
+        with ThreadPoolExecutor(4) as pool:   # four at a time; each is placed as it comes, and the builder shows the game right then ("placed" lines)
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})   # its threads never take the signal: swap() holds it off in this one
+            jobs = {pool.submit(download, t, k, v, revoked): t for t, k, v in todo}
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
+            for j in as_completed(jobs):
+                t = jobs[j]
+                try: swap(*j.result()); place(t); changed.append(t)
+                except (KitError, OSError) as e:
+                    print(f'kits: [RED] {t}: {e}', file=sys.stderr)
+                    if isinstance(e, KitError) and e.code == 'net': word = 'offline'
     print(f'kits: {word} {len(set(changed))}')
 
 
@@ -521,7 +536,7 @@ def place(tid):
     for f in sorted((kit / 'profile').rglob('*.tsv')) + sorted((kit / 'profile' / 'cheats').glob('*.txt')):   # cheats: the text a "cheats" row of game.tsv names
         t = tmp / f.relative_to(kit / 'profile'); t.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(f, t)
     mark.unlink(missing_ok=True); swap(tmp, dest, old); mark.write_text(m['sha256'])
-    print(f'kits: placed {m.get("name") or tid} {m.get("version", "")}')
+    print(f'kits: placed {m.get("name") or tid} {m.get("version", "")}', flush=True)
     return True
 
 

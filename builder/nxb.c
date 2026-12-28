@@ -1031,7 +1031,7 @@ static int cmp_det(const void *a, const void *b) { return strcasecmp(((const det
 static int ver_of(const char *name) {
     for (const char *p = strstr(name, "[v"); p; p = strstr(p + 1, "[v")) {
         char *e; long v = strtol(p + 2, &e, 10);
-        if (e > p + 2 && *e == ']') return (int)v;
+        if (e > p + 2 && (*e == ']' || !*e || (*e == '.' && isalpha((unsigned char)e[1])))) return (int)v;   // "[v327680.nsp": the bracket forgotten
     }
     return -1;
 }
